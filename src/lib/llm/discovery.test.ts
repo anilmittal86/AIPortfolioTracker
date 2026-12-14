@@ -3,6 +3,9 @@ import {
   discoverAvailableModels,
   fetchOpenRouterModels,
   getConfiguredProviders,
+  selectAnthropicModels,
+  selectGoogleModels,
+  selectOpenAiModels,
 } from './discovery';
 
 afterEach(() => {
@@ -111,17 +114,47 @@ describe('LLM Model Discovery by Configured API Keys', () => {
             {
               id: 'openai/gpt-4.1',
               name: 'OpenAI: GPT-4.1',
-              architecture: { modality: 'text+image->text' },
+              architecture: {
+                modality: 'text+image->text',
+                output_modalities: ['text'],
+              },
+              supported_parameters: ['tools', 'structured_outputs'],
+              top_provider: { max_completion_tokens: 32768 },
+            },
+            {
+              id: 'openai/gpt-4.1-nano',
+              name: 'OpenAI: GPT-4.1 Nano',
+              architecture: { modality: 'text->text' },
+              supported_parameters: ['tools', 'structured_outputs'],
             },
             {
               id: 'google/gemini-2.5-pro',
               name: 'Google: Gemini 2.5 Pro',
-              architecture: { modality: 'text+image->text' },
+              architecture: {
+                modality: 'text+image->text',
+                output_modalities: ['text'],
+              },
+              supported_parameters: ['tools', 'response_format'],
+              top_provider: { max_completion_tokens: 65536 },
+            },
+            {
+              id: 'google/gemini-2.5-flash-lite',
+              name: 'Google: Gemini 2.5 Flash Lite',
+              architecture: { modality: 'text->text' },
+              supported_parameters: ['response_format'],
+            },
+            {
+              id: 'meta-llama/llama-3.2-3b-instruct',
+              name: 'Llama 3.2 3B',
+              architecture: { modality: 'text->text' },
             },
             {
               id: 'black-forest-labs/flux-pro',
               name: 'FLUX Pro',
-              architecture: { modality: 'text->image' },
+              architecture: {
+                modality: 'text->image',
+                output_modalities: ['image'],
+              },
             },
           ],
         }),
@@ -137,5 +170,135 @@ describe('LLM Model Discovery by Configured API Keys', () => {
       'openai/gpt-4.1',
     ]);
     expect(models[0].provider).toBe('openrouter');
+  });
+
+  it('excludes Google image, TTS/video, embedding, lite, and low-output-limit models', () => {
+    const selected = selectGoogleModels([
+      {
+        name: 'models/gemini-2.5-pro',
+        displayName: 'Gemini 2.5 Pro',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+      {
+        name: 'models/gemini-3-pro-image',
+        displayName: 'Nano Banana Pro',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 32768,
+      },
+      {
+        name: 'models/gemini-nano-banana-3',
+        displayName: 'Nano Banana 3',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+      {
+        name: 'models/gemini-3.1-flash-lite',
+        displayName: 'Gemini 3.1 Flash Lite',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+      {
+        name: 'models/gemini-2.5-flash-tts',
+        displayName: 'Gemini TTS',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 16384,
+      },
+      {
+        name: 'models/gemini-embedding-001',
+        displayName: 'Gemini Embedding 001',
+        supportedActions: ['embedContent'],
+        outputTokenLimit: 1,
+      },
+      {
+        name: 'models/gemma-4-31b-it',
+        displayName: 'Gemma 4 31B IT',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 32768,
+      },
+      {
+        name: 'models/gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+    ]);
+
+    expect(selected.map((m) => m.id)).toEqual([
+      'gemini-4-neon',
+      'gemini-2.5-pro',
+    ]);
+  });
+
+  it('filters Anthropic models by structured_outputs, web_search, active lifecycle, and tier', () => {
+    const selected = selectAnthropicModels([
+      {
+        id: 'claude-sonnet-4-5-20250929',
+        display_name: 'Claude Sonnet 4.5',
+        created_at: '2025-09-29T00:00:00Z',
+        lifecycle: 'active',
+        line: 'sonnet',
+        max_tokens: 64000,
+        capabilities: {
+          structured_outputs: { supported: true },
+          server_tools: { web_search: { supported: true } },
+        },
+      },
+      {
+        id: 'claude-haiku-4-5-20251001',
+        display_name: 'Claude Haiku 4.5',
+        created_at: '2025-10-01T00:00:00Z',
+        lifecycle: 'active',
+        line: 'haiku',
+        max_tokens: 64000,
+        capabilities: {
+          structured_outputs: { supported: true },
+          server_tools: { web_search: { supported: true } },
+        },
+      },
+      {
+        id: 'claude-opus-no-search',
+        display_name: 'Claude No Search',
+        created_at: '2026-01-01T00:00:00Z',
+        lifecycle: 'active',
+        line: 'opus',
+        max_tokens: 64000,
+        capabilities: {
+          structured_outputs: { supported: true },
+          server_tools: { web_search: { supported: false } },
+        },
+      },
+      {
+        id: 'claude-retired-model',
+        display_name: 'Retired Claude',
+        created_at: '2025-01-01T00:00:00Z',
+        lifecycle: 'retired',
+        line: 'sonnet',
+        max_tokens: 16384,
+      },
+    ]);
+
+    expect(selected.map((m) => m.id)).toEqual(['claude-sonnet-4-5-20250929']);
+  });
+
+  it('filters OpenAI models to flagship chat/reasoning models without tts/sora/nano/mini', () => {
+    const selected = selectOpenAiModels(
+      [
+        'gpt-5',
+        'gpt-4.1',
+        'gpt-4.1-nano',
+        'gpt-4o-mini',
+        'gpt-4o-audio-preview',
+        'gpt-4o-search-preview',
+        'gpt-image-1',
+        'sora-2',
+        'tts-1',
+        'whisper-1',
+        'o3',
+      ],
+      false
+    );
+
+    expect(selected.map((m) => m.id)).toEqual(['gpt-5', 'o3', 'gpt-4.1']);
   });
 });

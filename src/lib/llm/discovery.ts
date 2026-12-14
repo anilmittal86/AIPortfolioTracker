@@ -12,7 +12,11 @@ import {
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 4500;
 const MAX_MODELS_PER_PROVIDER = 6;
-const MAX_OPENROUTER_MODELS = 8;
+const MAX_OPENROUTER_MODELS = 6;
+const MIN_OUTPUT_TOKENS = 8192;
+
+const NON_TEXT_OR_LOW_TIER_REGEX =
+  /(embedding|imagen|veo|sora|tts|speech|native-audio|audio|whisper|transcribe|realtime|live|aqa|bisociate|robotics|computer-use|learnlm|customtools|nano-banana|-image\b|\bimage\b|video|flash-lite|-lite\b|-nano\b|-mini\b|haiku|gemma|moderation|rerank|guard|shield)/i;
 
 const PREFERRED_OPENROUTER_SLUGS: readonly string[] = [
   'google/gemini-2.5-pro',
@@ -113,42 +117,62 @@ function dedupePresets(items: ModelPreset[]): ModelPreset[] {
   return out;
 }
 
-export async function fetchGoogleModels(
-  env: EnvRecord = process.env
-): Promise<ModelPreset[]> {
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return [];
+export interface GoogleRawModel {
+  name?: string;
+  displayName?: string;
+  supportedActions?: string[];
+  outputTokenLimit?: number;
+}
 
-  const preferredId = env.GEMINI_MODEL_ID?.trim() || undefined;
-  const ai = new GoogleGenAI({ apiKey });
-  const pager = await ai.models.list({
-    config: {
-      pageSize: 100,
-      abortSignal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    },
-  });
+export interface AnthropicRawModel {
+  id: string;
+  display_name?: string;
+  created_at: string;
+  deprecated_at?: string | null;
+  lifecycle?: string;
+  line?: string | null;
+  max_tokens?: number | null;
+  capabilities?: {
+    structured_outputs?: { supported?: boolean };
+    server_tools?: { web_search?: { supported?: boolean } };
+  } | null;
+}
 
+export function selectGoogleModels(
+  rawModels: Iterable<GoogleRawModel>,
+  preferredId?: string
+): ModelPreset[] {
   const collected: ModelPreset[] = [];
-  for await (const m of pager) {
+  for (const m of rawModels) {
     const id = (m.name ?? '').replace(/^models\//, '').trim();
-    if (!id || !/^gemini-/i.test(id)) continue;
-    if (
-      Array.isArray(m.supportedActions) &&
-      m.supportedActions.length > 0 &&
-      !m.supportedActions.includes('generateContent')
-    ) {
-      continue;
-    }
-    if (
-      /(embedding|imagen|veo|tts|native-audio|live|aqa|bisociate|robotics|computer-use|learnlm|customtools)/i.test(
-        id
-      )
-    ) {
-      continue;
+    const displayName = m.displayName?.trim() || id;
+    if (!id) continue;
+    const isEnvPinned = Boolean(preferredId && id === preferredId);
+    if (!isEnvPinned) {
+      if (!/^gemini-/i.test(id)) continue;
+      if (
+        Array.isArray(m.supportedActions) &&
+        m.supportedActions.length > 0 &&
+        !m.supportedActions.includes('generateContent')
+      ) {
+        continue;
+      }
+      if (
+        typeof m.outputTokenLimit === 'number' &&
+        m.outputTokenLimit < MIN_OUTPUT_TOKENS
+      ) {
+        continue;
+      }
+      if (
+        NON_TEXT_OR_LOW_TIER_REGEX.test(id) ||
+        NON_TEXT_OR_LOW_TIER_REGEX.test(displayName)
+      ) {
+        continue;
+      }
     }
     collected.push({
       id,
-      label: m.displayName?.trim() || id,
+      label: displayName,
       provider: 'google',
       apiModel: id,
     });
@@ -172,21 +196,62 @@ export async function fetchGoogleModels(
   return sorted.slice(0, MAX_MODELS_PER_PROVIDER);
 }
 
-export async function fetchAnthropicModels(
+export async function fetchGoogleModels(
   env: EnvRecord = process.env
 ): Promise<ModelPreset[]> {
-  const apiKey = env.ANTHROPIC_API_KEY?.trim();
+  const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return [];
 
-  const preferredId = env.ANTHROPIC_MODEL_ID?.trim() || undefined;
-  const client = new Anthropic({ apiKey });
-  const page = await client.models.list(
-    { limit: 50 },
-    { timeout: LOOKUP_TIMEOUT_MS }
-  );
+  const preferredId = env.GEMINI_MODEL_ID?.trim() || undefined;
+  const ai = new GoogleGenAI({ apiKey });
+  const pager = await ai.models.list({
+    config: {
+      pageSize: 100,
+      abortSignal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    },
+  });
 
-  const items = page.data
-    .filter((m) => m.id.startsWith('claude') && !m.deprecated_at)
+  const rows: GoogleRawModel[] = [];
+  for await (const m of pager) {
+    rows.push(m);
+  }
+  return selectGoogleModels(rows, preferredId);
+}
+
+export function selectAnthropicModels(
+  rawModels: readonly AnthropicRawModel[],
+  preferredId?: string
+): ModelPreset[] {
+  const items = rawModels
+    .filter((m) => {
+      if (!m.id.startsWith('claude')) return false;
+      const isEnvPinned = Boolean(preferredId && m.id === preferredId);
+      if (isEnvPinned) return true;
+      if (
+        m.deprecated_at ||
+        m.lifecycle === 'deprecated' ||
+        m.lifecycle === 'retired'
+      ) {
+        return false;
+      }
+      if (typeof m.max_tokens === 'number' && m.max_tokens < MIN_OUTPUT_TOKENS) {
+        return false;
+      }
+      if (m.capabilities) {
+        if (m.capabilities.structured_outputs?.supported === false) return false;
+        if (m.capabilities.server_tools?.web_search?.supported === false) {
+          return false;
+        }
+      }
+      if (
+        m.line === 'haiku' ||
+        /^claude-3(?:\.|-|$)/i.test(m.id) ||
+        NON_TEXT_OR_LOW_TIER_REGEX.test(m.id)
+      ) {
+        return false;
+      }
+      return true;
+    })
     .sort((a, b) => {
       if (preferredId && a.id === preferredId) return -1;
       if (preferredId && b.id === preferredId) return 1;
@@ -213,6 +278,22 @@ export async function fetchAnthropicModels(
   return dedupePresets(items).slice(0, MAX_MODELS_PER_PROVIDER);
 }
 
+export async function fetchAnthropicModels(
+  env: EnvRecord = process.env
+): Promise<ModelPreset[]> {
+  const apiKey = env.ANTHROPIC_API_KEY?.trim();
+  if (!apiKey) return [];
+
+  const preferredId = env.ANTHROPIC_MODEL_ID?.trim() || undefined;
+  const client = new Anthropic({ apiKey });
+  const page = await client.models.list(
+    { limit: 50 },
+    { timeout: LOOKUP_TIMEOUT_MS }
+  );
+
+  return selectAnthropicModels(page.data, preferredId);
+}
+
 export async function fetchOpenRouterModels(
   env: EnvRecord = process.env
 ): Promise<ModelPreset[]> {
@@ -234,7 +315,14 @@ export async function fetchOpenRouterModels(
     data?: Array<{
       id?: string;
       name?: string;
-      architecture?: { modality?: string };
+      architecture?: {
+        modality?: string;
+        output_modalities?: string[];
+      };
+      supported_parameters?: string[];
+      top_provider?: {
+        max_completion_tokens?: number | null;
+      };
     }>;
   };
   const rows = Array.isArray(payload.data) ? payload.data : [];
@@ -243,7 +331,39 @@ export async function fetchOpenRouterModels(
     if (!row.id || row.id.includes(':')) return false;
     const modality = row.architecture?.modality;
     if (modality && !modality.includes('->text')) return false;
-    return !/(image|vision-only|audio|speech|embedding)/i.test(row.id);
+    const outModalities = row.architecture?.output_modalities;
+    if (
+      Array.isArray(outModalities) &&
+      (!outModalities.includes('text') ||
+        outModalities.some((m) => m !== 'text'))
+    ) {
+      return false;
+    }
+    if (
+      typeof row.top_provider?.max_completion_tokens === 'number' &&
+      row.top_provider.max_completion_tokens < MIN_OUTPUT_TOKENS
+    ) {
+      return false;
+    }
+    if (
+      Array.isArray(row.supported_parameters) &&
+      row.supported_parameters.length > 0 &&
+      !row.supported_parameters.some(
+        (p) =>
+          p === 'structured_outputs' ||
+          p === 'response_format' ||
+          p === 'tools'
+      )
+    ) {
+      return false;
+    }
+    if (
+      NON_TEXT_OR_LOW_TIER_REGEX.test(row.id) ||
+      /(?:^|[-_/])(?:1b|3b|7b|8b|14b|free|codex)\b/i.test(row.id)
+    ) {
+      return false;
+    }
+    return true;
   });
 
   const byId = new Map<string, { id: string; name?: string }>();
@@ -270,49 +390,32 @@ export async function fetchOpenRouterModels(
   }
 
   const flagshipRegex =
-    /^(?:google\/gemini-(?:2\.5|3|4)|anthropic\/claude-(?:sonnet|opus)-4|openai\/(?:gpt-5|gpt-4\.1|o3|o4)|deepseek\/deepseek-r1|x-ai\/grok-[34])/i;
+    /^(?:google\/gemini-(?:2\.5|3|4)|anthropic\/claude-(?:sonnet|opus|fable|mythos)-4|openai\/(?:gpt-5|gpt-4\.1|gpt-4o|o3|o4)|deepseek\/deepseek-r1|x-ai\/grok-[34])/i;
   for (const row of textModels) {
     if (!row.id || !flagshipRegex.test(row.id)) continue;
     selected.push(toOpenRouterPreset(row.id, row.name));
   }
 
-  if (selected.length === 0) {
-    for (const row of textModels.slice(0, MAX_OPENROUTER_MODELS)) {
-      if (row.id) selected.push(toOpenRouterPreset(row.id, row.name));
-    }
-  }
-
   return dedupePresets(selected).slice(0, MAX_OPENROUTER_MODELS);
 }
 
-export async function fetchOpenAiModels(
-  env: EnvRecord = process.env
-): Promise<ModelPreset[]> {
-  const apiKey = env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return [];
-
-  const baseURL = env.OPENAI_BASE_URL?.trim() || undefined;
-  const client = new OpenAI({
-    apiKey,
-    baseURL,
-    timeout: LOOKUP_TIMEOUT_MS,
-  });
-  const page = await client.models.list();
-  const rawIds = page.data.map((m) => m.id).filter(Boolean);
-
+export function selectOpenAiModels(
+  rawIds: readonly string[],
+  hasCustomBaseUrl: boolean
+): ModelPreset[] {
   let filtered: string[];
-  if (baseURL) {
+  if (hasCustomBaseUrl) {
     filtered = rawIds.filter(
       (id) =>
-        !/embed|whisper|tts|dall-e|moderation|rerank|guard|audio/i.test(id)
+        !NON_TEXT_OR_LOW_TIER_REGEX.test(id) &&
+        !/(?:^|[-_/])(?:1b|3b|7b|8b|14b)\b/i.test(id)
     );
   } else {
     const chatIds = rawIds.filter(
       (id) =>
-        /^(?:gpt-5|gpt-4\.1|gpt-4o|o1|o3|o4|chatgpt-4o)/i.test(id) &&
-        !/(audio|realtime|transcribe|tts|search|image|dall|embedding|moderation|instruct|codex)/i.test(
-          id
-        )
+        /^(?:gpt-5|gpt-4\.1|gpt-4o|o1|o3|o4)(?:$|-)/i.test(id) &&
+        !NON_TEXT_OR_LOW_TIER_REGEX.test(id) &&
+        !/search|codex|instruct/i.test(id)
     );
     const nonDated = chatIds.filter((id) => !/-\d{4}-\d{2}-\d{2}$/.test(id));
     filtered = nonDated.length > 0 ? nonDated : chatIds;
@@ -329,6 +432,23 @@ export async function fetchOpenAiModels(
       apiModel: id,
     }))
   ).slice(0, MAX_MODELS_PER_PROVIDER);
+}
+
+export async function fetchOpenAiModels(
+  env: EnvRecord = process.env
+): Promise<ModelPreset[]> {
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return [];
+
+  const baseURL = env.OPENAI_BASE_URL?.trim() || undefined;
+  const client = new OpenAI({
+    apiKey,
+    baseURL,
+    timeout: LOOKUP_TIMEOUT_MS,
+  });
+  const page = await client.models.list();
+  const rawIds = page.data.map((m) => m.id).filter(Boolean);
+  return selectOpenAiModels(rawIds, Boolean(baseURL));
 }
 
 const DEFAULT_FETCHERS: ProviderFetchers = {
