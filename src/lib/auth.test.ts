@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  deriveSessionToken,
+  isPasswordGateEnabled,
+  isPublicMiddlewarePath,
+  verifyCronBearerAuth,
+  verifyPasswordInput,
+  verifySessionCookie,
+} from './auth';
+
+describe('APP_PASSWORD & CRON_SECRET Auth', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('allows open access when APP_PASSWORD is unset', async () => {
+    delete process.env.APP_PASSWORD;
+    expect(isPasswordGateEnabled()).toBe(false);
+    expect(await verifySessionCookie(undefined)).toBe(true);
+  });
+
+  it('signs and verifies session tokens when APP_PASSWORD is configured', async () => {
+    process.env.APP_PASSWORD = 'correct-horse-battery';
+    expect(isPasswordGateEnabled()).toBe(true);
+    expect(await verifyPasswordInput('correct-horse-battery')).toBe(true);
+    expect(await verifyPasswordInput('wrong-password')).toBe(false);
+
+    const token = await deriveSessionToken('correct-horse-battery');
+    expect(await verifySessionCookie(token)).toBe(true);
+    expect(await verifySessionCookie('tampered-token')).toBe(false);
+    expect(await verifySessionCookie(undefined)).toBe(false);
+  });
+
+  it('exempts login, static assets, and cron paths in middleware helper', () => {
+    expect(isPublicMiddlewarePath('/login')).toBe(true);
+    expect(isPublicMiddlewarePath('/api/auth/login')).toBe(true);
+    expect(isPublicMiddlewarePath('/api/cron/update-nav')).toBe(true);
+    expect(isPublicMiddlewarePath('/_next/static/chunk.js')).toBe(true);
+    expect(isPublicMiddlewarePath('/')).toBe(false);
+    expect(isPublicMiddlewarePath('/api/portfolios')).toBe(false);
+  });
+
+  it('validates CRON_SECRET bearer header strictly', () => {
+    process.env.CRON_SECRET = 'cron-top-secret';
+    expect(verifyCronBearerAuth('Bearer cron-top-secret')).toBe(true);
+    expect(verifyCronBearerAuth('Bearer wrong-secret')).toBe(false);
+    expect(verifyCronBearerAuth(null)).toBe(false);
+  });
+});

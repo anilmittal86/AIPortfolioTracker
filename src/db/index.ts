@@ -1,0 +1,111 @@
+import postgres from 'postgres';
+import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import * as schema from './schema';
+
+export type AppDatabase = PostgresJsDatabase<typeof schema>;
+
+const globalForDb = globalThis as unknown as {
+  __pgClient?: postgres.Sql;
+  __drizzleDb?: AppDatabase;
+};
+
+export function getDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) {
+    throw new Error(
+      'DATABASE_URL environment variable is required to connect to PostgreSQL.'
+    );
+  }
+  return url;
+}
+
+export function getSqlClient(): postgres.Sql {
+  if (!globalForDb.__pgClient) {
+    const url = getDatabaseUrl();
+    globalForDb.__pgClient = postgres(url, {
+      prepare: false, // Required for Neon / Supabase transaction poolers
+      max: 5,
+    });
+  }
+  return globalForDb.__pgClient;
+}
+
+export function getDb(): AppDatabase {
+  if (!globalForDb.__drizzleDb) {
+    globalForDb.__drizzleDb = drizzle(getSqlClient(), { schema });
+  }
+  return globalForDb.__drizzleDb;
+}
+
+export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS nse_symbols (
+    symbol TEXT PRIMARY KEY,
+    yf_ticker TEXT NOT NULL UNIQUE,
+    company_name TEXT NOT NULL,
+    isin TEXT,
+    index_membership JSONB NOT NULL,
+    sector TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_nse_symbols_active ON nse_symbols (is_active)`,
+  `CREATE TABLE IF NOT EXISTS portfolios (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    prompt_text TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    model_provider TEXT NOT NULL,
+    web_search_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    generation_mode TEXT NOT NULL,
+    target_universe TEXT NOT NULL,
+    benchmark_symbol TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    t0_price_date DATE NOT NULL,
+    initial_capital NUMERIC(14, 2) NOT NULL DEFAULT 1000000.00,
+    rejected_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    out_of_universe_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    is_demo_seed BOOLEAN NOT NULL DEFAULT FALSE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_benchmark ON portfolios (benchmark_symbol)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
+  `CREATE TABLE IF NOT EXISTS portfolio_holdings (
+    id SERIAL PRIMARY KEY,
+    portfolio_id UUID NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    symbol TEXT NOT NULL,
+    yf_ticker TEXT NOT NULL,
+    company_name TEXT NOT NULL,
+    weight_pct NUMERIC(7, 4) NOT NULL,
+    entry_price NUMERIC(12, 4) NOT NULL,
+    units NUMERIC(16, 6) NOT NULL,
+    rationale TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_portfolio_holdings_symbol ON portfolio_holdings (portfolio_id, symbol)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolio_holdings_portfolio_id ON portfolio_holdings (portfolio_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolio_holdings_yf_ticker ON portfolio_holdings (yf_ticker)`,
+  `CREATE TABLE IF NOT EXISTS daily_prices (
+    yf_ticker TEXT NOT NULL,
+    trade_date DATE NOT NULL,
+    adj_close NUMERIC(12, 4) NOT NULL,
+    PRIMARY KEY (yf_ticker, trade_date)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_daily_prices_trade_date ON daily_prices (trade_date)`,
+  `CREATE TABLE IF NOT EXISTS portfolio_nav_history (
+    portfolio_id UUID NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+    trade_date DATE NOT NULL,
+    nav NUMERIC(14, 4) NOT NULL,
+    benchmark_nav NUMERIC(14, 4) NOT NULL,
+    PRIMARY KEY (portfolio_id, trade_date)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolio_nav_trade_date ON portfolio_nav_history (trade_date)`,
+  `CREATE TABLE IF NOT EXISTS sync_logs (
+    id SERIAL PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at TIMESTAMPTZ,
+    tickers_requested INTEGER NOT NULL DEFAULT 0,
+    tickers_failed_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status TEXT NOT NULL
+  )`,
+];
+
+export { schema };
