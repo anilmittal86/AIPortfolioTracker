@@ -1,12 +1,42 @@
-export default function HomePage() {
+import { DashboardClient } from '@/components/dashboard-client';
+import { getDb } from '@/db';
+import { isPasswordGateEnabled } from '@/lib/auth';
+import {
+  listPortfoliosSummary,
+  type ListPortfoliosResult,
+} from '@/lib/portfolios/service';
+
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage() {
+  const passwordGateEnabled = isPasswordGateEnabled();
+
+  let initialData: ListPortfoliosResult = {
+    portfolios: [],
+    last_sync_at: null,
+    available_models: [],
+  };
+  let initialDbWarning: string | null = null;
+
+  if (!process.env.DATABASE_URL?.trim()) {
+    initialDbWarning =
+      'DATABASE_URL is not configured yet. Configure PostgreSQL in .env and run npm run db:push && npm run db:seed.';
+  } else {
+    try {
+      initialData = await listPortfoliosSummary(getDb());
+    } catch (err) {
+      initialDbWarning =
+        err instanceof Error
+          ? `Database connection warning: ${err.message}`
+          : 'Unable to query PostgreSQL database.';
+    }
+  }
+
   return (
-    <main className="mx-auto max-w-[1440px] px-6 py-10">
-      <h1 className="text-lg font-semibold tracking-tight text-[#111827]">
-        AI Portfolio Benchmark
-      </h1>
-      <p className="mt-2 text-xs text-[#6B7280]">
-        Phase 1 scaffold initialized (Next.js 15+ App Router + Drizzle PostgreSQL).
-      </p>
-    </main>
+    <DashboardClient
+      initialData={initialData}
+      passwordGateEnabled={passwordGateEnabled}
+      initialDbWarning={initialDbWarning}
+    />
   );
 }

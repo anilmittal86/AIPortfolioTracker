@@ -20,7 +20,7 @@
 - `src/middleware.ts`, `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/login/login-form.tsx`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/logout/route.ts`
 
 ### Next Concrete Step
-- Begin **Phase 4**: Build the Swiss-editorial UI views (`/`, `/portfolio/[slug]`, `/new`, and `/login`) adhering strictly to Section 4 of `AGENTS.md`.
+- Begin **Phase 5**: Create `.env.example` and `README.md` with Vercel + Neon/Supabase deployment instructions, run full verification (`typecheck`, `lint`, `test`, `build`), finalize `PROGRESS.md`, and create the final git commit.
 
 ## Phase 2: Quantitative NAV Engine & `yahoo-finance2` EOD Sync Service [COMPLETE]
 - [x] Implemented `src/lib/market-data/yahoo.ts` (`new YahooFinance()` v3 client, `chart()` module `adjclose`, incremental Postgres fetch in chunks of 15 with retry/backoff & `AbortSignal.timeout(10000)`, `sync_logs`, `verifyAndFetchLatestEod`, `importNseCsv`)
@@ -52,12 +52,22 @@
 - `src/lib/portfolios/validator.ts`, `src/lib/portfolios/validator.test.ts`, `src/lib/portfolios/service.ts`
 - `src/app/api/portfolios/route.ts`, `src/app/api/portfolios/[slug]/route.ts`, `src/app/api/portfolios/preview/route.ts`, `src/app/api/portfolios/lock/route.ts`, `src/app/api/sync/prices/route.ts`, `src/app/api/cron/update-nav/route.ts`, `src/app/api/cron/update-nav/route.test.ts`, `src/app/api/sync/universe/route.ts`
 
-## Phase 4: Minimalist Swiss-Editorial Frontend
-- [ ] Build `/login` password screen
-- [ ] Build `/` Main Dashboard (top bar, model filter pills, search, benchmark selector, Refresh Prices with timestamp, Sync Universe CSV modal, `+ New Portfolio`, sortable leaderboard, lower split verbatim prompt + Recharts Base-100 chart + compact holdings)
-- [ ] Build `/portfolio/[slug]` Detail View (prompt, metadata, audit badges, KPI strip, full NAV chart, full sortable holdings table, Delete Portfolio)
-- [ ] Build `/new` Workspace (`Run via API` tab with Web Search toggle & multi-model side-by-side, `Manual JSON Import` tab, shared Pre-Lock Validation Preview gate)
-- [ ] Run `npm run typecheck`, `npm run lint`, `npm test`, update `PROGRESS.md`, and commit Phase 4
+## Phase 4: Minimalist Swiss-Editorial Frontend [COMPLETE]
+- [x] Verified `/login` minimal password screen (`src/app/login/page.tsx`, `src/app/login/login-form.tsx`)
+- [x] Built `/` Main Dashboard (`src/app/page.tsx`, `src/components/dashboard-client.tsx`) with top bar, model filter pills, search, benchmark selector, Refresh Prices with last sync timestamp, Sync Universe CSV modal (`src/components/sync-universe-modal.tsx`), `+ New Portfolio`, sortable leaderboard, and lower split verbatim prompt + Base-100 dual-line Recharts chart (`src/components/nav-chart.tsx`) + compact holdings
+- [x] Built `/portfolio/[slug]` Detail View (`src/app/portfolio/[slug]/page.tsx`, `src/components/portfolio-detail-client.tsx`) with verbatim prompt, metadata, audit badges, KPI strip, full NAV chart, full sortable holdings table, and Delete Portfolio
+- [x] Built `/new` Workspace (`src/app/new/page.tsx`, `src/components/new-portfolio-client.tsx`, `src/lib/llm/models.ts`) with `Run via API` (Web Search toggle & multi-model side-by-side), `Manual JSON Import`, and shared Pre-Lock Validation Preview gate
+
+### Phase 4 Verification Output
+- `npm run typecheck`: passed (`tsc --noEmit`)
+- `npm run lint`: passed (`eslint .`)
+- `npm test`: 8 test files, 21 tests passed
+- `npm run build`: passed (`next build` 15.5.29, all UI routes and API endpoints compiled cleanly)
+
+### Phase 4 Artifacts
+- `src/lib/format.ts`, `src/lib/llm/models.ts`
+- `src/components/nav-chart.tsx`, `src/components/sync-universe-modal.tsx`, `src/components/dashboard-client.tsx`, `src/components/portfolio-detail-client.tsx`, `src/components/new-portfolio-client.tsx`
+- `src/app/page.tsx`, `src/app/portfolio/[slug]/page.tsx`, `src/app/new/page.tsx`
 
 ## Phase 5: Verification, Build Check & Vercel Deployment Guide
 - [ ] Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` cleanly
