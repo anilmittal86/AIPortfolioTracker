@@ -1,12 +1,9 @@
 import { config as loadEnv } from 'dotenv';
 import { eq, sql } from 'drizzle-orm';
-
-loadEnv({ path: '.env.local' });
-loadEnv();
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { getDb } from '@/db';
 import {
-  buildBenchmarkUniverse,
+  BENCHMARK_SEED_SPEC,
   STARTER_EQUITIES,
   type EquityUniverseSpec,
 } from '@/db/nse-universe';
@@ -18,6 +15,10 @@ import {
   portfolioNavHistory,
   portfolios,
 } from '@/db/schema';
+import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
+
+loadEnv({ path: '.env.local' });
+loadEnv();
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -101,7 +102,6 @@ function generateDeterministicPrices(
 ): { tradingDays: string[]; prices: Map<string, Map<string, number>> } {
   const startDate = addCalendarDays(referenceDate, -430);
   const tradingDays = generateTradingCalendar(startDate, referenceDate);
-  const benchmarks = buildBenchmarkUniverse();
 
   const mktGen = createGaussian('NSE_MARKET_FACTOR_V1');
   const smGen = createGaussian('NSE_SMALLCAP_FACTOR_V1');
@@ -132,10 +132,11 @@ function generateDeterministicPrices(
 
   const prices = new Map<string, Map<string, number>>();
 
-  for (const b of benchmarks) {
-    const gen = createGaussian(`BENCH_${b.yf_ticker}`);
+  // Single Nifty 500 benchmark (^CRSLDX)
+  {
+    const gen = createGaussian(`BENCH_${BENCHMARK_SEED_SPEC.yf_ticker}`);
     const series = new Map<string, number>();
-    let px = b.base_price;
+    let px = BENCHMARK_SEED_SPEC.base_price;
 
     for (let i = 0; i < tradingDays.length; i++) {
       const day = tradingDays[i];
@@ -143,16 +144,12 @@ function generateDeterministicPrices(
         series.set(day, roundTo(px, 2));
         continue;
       }
-      const size = b.yf_ticker.includes('SMALLCAP')
-        ? smReturns[i]
-        : b.yf_ticker.includes('MID150')
-          ? 0.25 * smReturns[i]
-          : 0;
-      const ret = b.beta * mktReturns[i] + size + 0.0018 * gen();
+      const ret =
+        BENCHMARK_SEED_SPEC.beta * mktReturns[i] + 0.0018 * gen();
       px = Math.max(50, px * Math.exp(ret));
       series.set(day, roundTo(px, 2));
     }
-    prices.set(b.yf_ticker, series);
+    prices.set(BENCHMARK_SEED_SPEC.yf_ticker, series);
   }
 
   for (const eq of STARTER_EQUITIES) {
@@ -198,9 +195,7 @@ interface DemoSpec {
   model_id: string;
   model_provider: string;
   web_search_enabled: boolean;
-  generation_mode: 'api_web_search' | 'api_grounded_csv' | 'manual_import';
-  target_universe: string;
-  benchmark_symbol: string;
+  generation_mode: 'api_web_search' | 'manual_import';
   days_ago_target: number;
   holdings: Array<{ symbol: string; weight_pct: number; rationale: string }>;
 }
@@ -287,8 +282,6 @@ function buildDemoSpecs(): DemoSpec[] {
       model_provider: 'google',
       web_search_enabled: true,
       generation_mode: 'api_web_search',
-      target_universe: 'NIFTY SMALLCAP 250',
-      benchmark_symbol: 'HDFCSML250.NS',
       days_ago_target: 400,
       holdings: smallcap20,
     },
@@ -302,8 +295,6 @@ function buildDemoSpecs(): DemoSpec[] {
       model_provider: 'anthropic',
       web_search_enabled: true,
       generation_mode: 'api_web_search',
-      target_universe: 'NIFTY 500',
-      benchmark_symbol: '^CRSLDX',
       days_ago_target: 405,
       holdings: nifty500Fii100,
     },
@@ -317,8 +308,6 @@ function buildDemoSpecs(): DemoSpec[] {
       model_provider: 'google',
       web_search_enabled: true,
       generation_mode: 'api_web_search',
-      target_universe: 'NIFTY 200',
-      benchmark_symbol: '^CNX200',
       days_ago_target: 395,
       holdings: nifty250LowRisk30,
     },
@@ -350,34 +339,25 @@ export async function seedDatabase(
     getTodayIstIso();
 
   const { tradingDays, prices } = generateDeterministicPrices(referenceDate);
-  const benchmarks = buildBenchmarkUniverse();
   const equityBySymbol = new Map<string, EquityUniverseSpec>(
     STARTER_EQUITIES.map((e) => [e.symbol, e])
   );
 
-  // Clean existing demo portfolios for deterministic idempotency
   await database.delete(portfolios).where(eq(portfolios.is_demo_seed, true));
 
-  // Upsert NSE equity & benchmark symbol master in a single multi-row upsert
   const allSymbolRows = [
     ...STARTER_EQUITIES.map((eqSpec) => ({
       symbol: eqSpec.symbol,
       yf_ticker: eqSpec.yf_ticker,
       company_name: eqSpec.company_name,
-      isin: null,
-      index_membership: eqSpec.index_membership,
-      sector: eqSpec.sector,
       is_active: true,
     })),
-    ...benchmarks.map((bSpec) => ({
-      symbol: bSpec.symbol,
-      yf_ticker: bSpec.yf_ticker,
-      company_name: bSpec.company_name,
-      isin: null,
-      index_membership: bSpec.index_membership,
-      sector: bSpec.sector,
+    {
+      symbol: BENCHMARK_SEED_SPEC.symbol,
+      yf_ticker: BENCHMARK_SEED_SPEC.yf_ticker,
+      company_name: BENCHMARK_SEED_SPEC.company_name,
       is_active: true,
-    })),
+    },
   ];
 
   await insertBatched(allSymbolRows, 200, async (batch) => {
@@ -389,14 +369,11 @@ export async function seedDatabase(
         set: {
           yf_ticker: sql`excluded.yf_ticker`,
           company_name: sql`excluded.company_name`,
-          index_membership: sql`excluded.index_membership`,
-          sector: sql`excluded.sector`,
           is_active: sql`excluded.is_active`,
         },
       });
   });
 
-  // Upsert 14 months of daily prices in safe Postgres batches
   const priceRows: Array<{
     yf_ticker: string;
     trade_date: string;
@@ -416,9 +393,9 @@ export async function seedDatabase(
     await database.insert(dailyPrices).values(batch).onConflictDoNothing();
   });
 
-  // Insert 3 demo portfolios with exact T0 unit allocation and rebased Base-100 NAV series
   const specs = buildDemoSpecs();
   const initialCapital = 1_000_000;
+  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
 
   for (const spec of specs) {
     const weightSum = spec.holdings.reduce((acc, h) => acc + h.weight_pct, 0);
@@ -440,21 +417,15 @@ export async function seedDatabase(
       model_provider: spec.model_provider,
       web_search_enabled: spec.web_search_enabled,
       generation_mode: spec.generation_mode,
-      target_universe: spec.target_universe,
-      benchmark_symbol: spec.benchmark_symbol,
+      benchmark_symbol: benchmarkTicker,
       created_at: new Date(`${t0Date}T10:00:00.000Z`),
       t0_price_date: t0Date,
       initial_capital: initialCapital.toFixed(2),
       rejected_symbols_json: [],
-      out_of_universe_symbols_json: [],
       is_demo_seed: true,
     });
 
-    const allocated: Array<{
-      yf_ticker: string;
-      units: number;
-    }> = [];
-
+    const allocated: Array<{ yf_ticker: string; units: number }> = [];
     const holdingRows = spec.holdings.map((h) => {
       const eq = equityBySymbol.get(h.symbol);
       if (!eq) throw new Error(`Missing equity ${h.symbol} in STARTER_EQUITIES`);
@@ -483,11 +454,11 @@ export async function seedDatabase(
       await database.insert(portfolioHoldings).values(batch);
     });
 
-    const benchSeries = prices.get(spec.benchmark_symbol);
+    const benchSeries = prices.get(benchmarkTicker);
     const benchT0 = benchSeries?.get(t0Date);
     if (!benchSeries || !benchT0) {
       throw new Error(
-        `Missing benchmark ${spec.benchmark_symbol} T0 price on ${t0Date}`
+        `Missing benchmark ${benchmarkTicker} T0 price on ${t0Date}`
       );
     }
 
@@ -518,7 +489,7 @@ export async function seedDatabase(
 
   return {
     equities: STARTER_EQUITIES.length,
-    benchmarks: benchmarks.length,
+    benchmarks: 1,
     prices: priceRows.length,
     portfolios: specs.length,
   };
@@ -534,7 +505,7 @@ if (isCli) {
   seedDatabase(db)
     .then((res) => {
       console.log(
-        `Seeded PostgreSQL: ${res.equities} equities, ${res.benchmarks} benchmarks, ${res.prices} daily prices, ${res.portfolios} demo portfolios.`
+        `Seeded PostgreSQL: ${res.equities} equities, ${res.benchmarks} benchmark (^CRSLDX), ${res.prices} daily prices, ${res.portfolios} demo portfolios.`
       );
       process.exit(0);
     })

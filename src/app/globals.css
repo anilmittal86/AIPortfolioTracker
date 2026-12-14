@@ -7,10 +7,11 @@
 
 :root {
   --background: #ffffff;
-  --foreground: #111827;
-  --muted-surface: #f8f9fa;
-  --border-hairline: #e5e7eb;
+  --foreground: #111111;
+  --muted-surface: #fafafa;
+  --border-hairline: #eaeaea;
   --text-secondary: #6b7280;
+  --text-muted: #9ca3af;
   --positive: #15803d;
   --negative: #b91c1c;
 }

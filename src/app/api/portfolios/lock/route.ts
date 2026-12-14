@@ -15,9 +15,6 @@ const lockRequestSchema = z.object({
   model_provider: z.string().trim().min(1),
   web_search_enabled: z.boolean().default(true),
   generation_mode: z.enum(GENERATION_MODES),
-  target_universe: z.string().trim().min(2),
-  benchmark_symbol: z.string().trim().optional(),
-  reconcile_mode: z.enum(['strict', 'normalize']).default('strict'),
   holdings: z
     .array(
       z.object({

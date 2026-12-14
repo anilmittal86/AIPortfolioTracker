@@ -23,7 +23,7 @@ export function getSqlClient(): postgres.Sql {
   if (!globalForDb.__pgClient) {
     const url = getDatabaseUrl();
     globalForDb.__pgClient = postgres(url, {
-      prepare: false, // Required for Neon / Supabase transaction poolers
+      prepare: false,
       max: 5,
     });
   }
@@ -42,9 +42,6 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     symbol TEXT PRIMARY KEY,
     yf_ticker TEXT NOT NULL UNIQUE,
     company_name TEXT NOT NULL,
-    isin TEXT,
-    index_membership JSONB NOT NULL,
-    sector TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nse_symbols_active ON nse_symbols (is_active)`,
@@ -57,17 +54,14 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     model_provider TEXT NOT NULL,
     web_search_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     generation_mode TEXT NOT NULL,
-    target_universe TEXT NOT NULL,
-    benchmark_symbol TEXT NOT NULL,
+    benchmark_symbol TEXT NOT NULL DEFAULT '^CRSLDX',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     t0_price_date DATE NOT NULL,
     initial_capital NUMERIC(14, 2) NOT NULL DEFAULT 1000000.00,
     rejected_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-    out_of_universe_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     is_demo_seed BOOLEAN NOT NULL DEFAULT FALSE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_portfolios_benchmark ON portfolios (benchmark_symbol)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
   `CREATE TABLE IF NOT EXISTS portfolio_holdings (
     id SERIAL PRIMARY KEY,

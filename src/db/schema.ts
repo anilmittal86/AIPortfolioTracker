@@ -14,12 +14,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-export const GENERATION_MODES = [
-  'api_web_search',
-  'api_grounded_csv',
-  'manual_import',
-] as const;
-
+export const GENERATION_MODES = ['api_web_search', 'manual_import'] as const;
 export type GenerationMode = (typeof GENERATION_MODES)[number];
 
 export interface RejectedSymbolAudit {
@@ -28,23 +23,12 @@ export interface RejectedSymbolAudit {
   reason: string;
 }
 
-export interface OutOfUniverseSymbolAudit {
-  symbol: string;
-  yf_ticker: string;
-  weight_pct: number;
-  actual_indices: string[];
-  target_universe: string;
-}
-
 export const nseSymbols = pgTable(
   'nse_symbols',
   {
     symbol: text('symbol').primaryKey(),
     yf_ticker: text('yf_ticker').notNull().unique(),
     company_name: text('company_name').notNull(),
-    isin: text('isin'),
-    index_membership: jsonb('index_membership').$type<string[]>().notNull(),
-    sector: text('sector').notNull(),
     is_active: boolean('is_active').notNull().default(true),
   },
   (table) => [index('idx_nse_symbols_active').on(table.is_active)]
@@ -63,8 +47,7 @@ export const portfolios = pgTable(
     generation_mode: text('generation_mode', {
       enum: GENERATION_MODES,
     }).notNull(),
-    target_universe: text('target_universe').notNull(),
-    benchmark_symbol: text('benchmark_symbol').notNull(),
+    benchmark_symbol: text('benchmark_symbol').notNull().default('^CRSLDX'),
     created_at: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -76,15 +59,10 @@ export const portfolios = pgTable(
       .$type<RejectedSymbolAudit[]>()
       .notNull()
       .default([]),
-    out_of_universe_symbols_json: jsonb('out_of_universe_symbols_json')
-      .$type<OutOfUniverseSymbolAudit[]>()
-      .notNull()
-      .default([]),
     is_demo_seed: boolean('is_demo_seed').notNull().default(false),
   },
   (table) => [
     index('idx_portfolios_model_id').on(table.model_id),
-    index('idx_portfolios_benchmark').on(table.benchmark_symbol),
     index('idx_portfolios_t0_date').on(table.t0_price_date),
   ]
 );

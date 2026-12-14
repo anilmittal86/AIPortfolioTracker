@@ -1,6 +1,5 @@
 import { DashboardClient } from '@/components/dashboard-client';
 import { getDb } from '@/db';
-import { isPasswordGateEnabled } from '@/lib/auth';
 import {
   listPortfoliosSummary,
   type ListPortfoliosResult,
@@ -9,25 +8,31 @@ import {
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const passwordGateEnabled = isPasswordGateEnabled();
-
   let initialData: ListPortfoliosResult = {
     portfolios: [],
+    nifty500_baseline: {
+      return_1m: null,
+      return_3m: null,
+      return_6m: null,
+      return_1y: null,
+      as_of_date: null,
+    },
     last_sync_at: null,
+    latest_eod_date: null,
     available_models: [],
   };
   let initialDbWarning: string | null = null;
 
   if (!process.env.DATABASE_URL?.trim()) {
     initialDbWarning =
-      'DATABASE_URL is not configured yet. Configure PostgreSQL in .env and run npm run db:push && npm run db:seed.';
+      'DATABASE_URL is not configured. Set PostgreSQL connection details and run npm run db:push && npm run db:seed.';
   } else {
     try {
       initialData = await listPortfoliosSummary(getDb());
     } catch (err) {
       initialDbWarning =
         err instanceof Error
-          ? `Database connection warning: ${err.message}`
+          ? `Database connection error: ${err.message}`
           : 'Unable to query PostgreSQL database.';
     }
   }
@@ -35,7 +40,6 @@ export default async function HomePage() {
   return (
     <DashboardClient
       initialData={initialData}
-      passwordGateEnabled={passwordGateEnabled}
       initialDbWarning={initialDbWarning}
     />
   );

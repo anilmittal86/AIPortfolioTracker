@@ -1,0 +1,608 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState, type FormEvent } from 'react';
+import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
+import {
+  formatDisplayDate,
+  formatModelLabel,
+  formatTimestampCompact,
+} from '@/lib/format';
+import { MODEL_PRESETS } from '@/lib/llm/models';
+import type { PortfolioSummaryItem } from '@/lib/portfolios/service';
+
+const SAMPLE_MANUAL_JSON = `[
+  { "symbol": "CDSL", "weight_pct": 25, "rationale": "Debt-free monopoly depository." },
+  { "symbol": "MCX", "weight_pct": 25, "rationale": "Net-cash commodity exchange." },
+  { "symbol": "IEX", "weight_pct": 25, "rationale": "Zero-debt power exchange." },
+  { "symbol": "DATAPATTNS", "weight_pct": 25, "rationale": "Cash-rich defense electronics." }
+]`;
+
+interface AdminClientProps {
+  initialPortfolios: PortfolioSummaryItem[];
+  initialLastSyncAt: string | null;
+  passwordGateEnabled: boolean;
+}
+
+export function AdminClient({
+  initialPortfolios,
+  initialLastSyncAt,
+  passwordGateEnabled,
+}: AdminClientProps) {
+  const router = useRouter();
+
+  // Section 1: Add Portfolio
+  const [promptText, setPromptText] = useState('');
+  const [selectedModels, setSelectedModels] = useState<string[]>([
+    'gemini-4-neon',
+  ]);
+  const [showManual, setShowManual] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualModelId, setManualModelId] = useState('gemini-4-neon');
+  const [manualJsonText, setManualJsonText] = useState(SAMPLE_MANUAL_JSON);
+
+  // Section 2: Preview & Lock
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previews, setPreviews] = useState<PreviewItemResponse[]>([]);
+  const [activePreviewIdx, setActivePreviewIdx] = useState(0);
+  const [lockingModelId, setLockingModelId] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Section 3: Manage & Sync
+  const [portfolios, setPortfolios] =
+    useState<PortfolioSummaryItem[]>(initialPortfolios);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(
+    initialLastSyncAt
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(
+    null
+  );
+  const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
+
+  function toggleModel(modelId: string) {
+    setSelectedModels((prev) =>
+      prev.includes(modelId)
+        ? prev.filter((id) => id !== modelId)
+        : [...prev, modelId]
+    );
+  }
+
+  async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!promptText.trim()) {
+      setFormError('Enter an investment prompt first.');
+      return;
+    }
+    if (selectedModels.length === 0) {
+      setFormError('Select at least one model.');
+      return;
+    }
+
+    setLoadingPreview(true);
+    try {
+      const res = await fetch('/api/portfolios/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'api',
+          prompt_text: promptText.trim(),
+          models: selectedModels,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        previews?: PreviewItemResponse[];
+      };
+      if (!res.ok) {
+        setFormError(body.error ?? 'Failed to generate portfolio preview.');
+      } else {
+        setPreviews(body.previews ?? []);
+        setActivePreviewIdx(0);
+      }
+    } catch {
+      setFormError('Network error while generating portfolio.');
+    } finally {
+      setLoadingPreview(false);
+    }
+  }
+
+  async function handleManualValidate() {
+    setFormError(null);
+    if (!promptText.trim()) {
+      setFormError('Enter the verbatim prompt in the Prompt box above.');
+      return;
+    }
+
+    let parsedHoldings: unknown;
+    try {
+      const parsed = JSON.parse(manualJsonText);
+      parsedHoldings = Array.isArray(parsed)
+        ? parsed
+        : (parsed as { holdings?: unknown }).holdings;
+      if (!Array.isArray(parsedHoldings)) {
+        throw new Error('JSON must be an array of holdings.');
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Invalid JSON payload.'
+      );
+      return;
+    }
+
+    setLoadingPreview(true);
+    try {
+      const modelId = manualModelId.trim() || 'manual-import';
+      const title =
+        manualTitle.trim() || promptText.trim().slice(0, 64);
+
+      const res = await fetch('/api/portfolios/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'manual',
+          title,
+          prompt_text: promptText.trim(),
+          model_id: modelId,
+          model_provider: modelId.includes('claude')
+            ? 'anthropic'
+            : modelId.includes('gemini')
+              ? 'google'
+              : 'manual',
+          holdings: parsedHoldings,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        previews?: PreviewItemResponse[];
+      };
+      if (!res.ok) {
+        setFormError(body.error ?? 'Failed to validate manual JSON.');
+      } else {
+        setPreviews(body.previews ?? []);
+        setActivePreviewIdx(0);
+      }
+    } catch {
+      setFormError('Network error while validating JSON.');
+    } finally {
+      setLoadingPreview(false);
+    }
+  }
+
+  async function handleLockPortfolio(
+    item: Extract<PreviewItemResponse, { status: 'ok' }>
+  ) {
+    setLockingModelId(item.model_id);
+    setFormError(null);
+    const p = item.preview;
+
+    try {
+      const res = await fetch('/api/portfolios/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: p.title,
+          prompt_text: p.prompt_text,
+          model_id: p.model_id,
+          model_provider: p.model_provider,
+          web_search_enabled: p.web_search_enabled,
+          generation_mode: p.generation_mode,
+          holdings: p.valid_holdings.map((h) => ({
+            symbol: h.symbol,
+            weight_pct: h.weight_pct,
+            rationale: h.rationale,
+          })),
+        }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        portfolio?: { slug: string };
+      };
+      if (!res.ok || !body.portfolio) {
+        setFormError(body.error ?? 'Failed to lock portfolio.');
+        setLockingModelId(null);
+        return;
+      }
+
+      router.push(`/portfolio/${body.portfolio.slug}`);
+      router.refresh();
+    } catch {
+      setFormError('Network error while locking portfolio.');
+      setLockingModelId(null);
+    }
+  }
+
+  async function handleRefreshPrices() {
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch('/api/sync/prices', { method: 'POST' });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        sync?: {
+          tickersSucceeded: number;
+          rowsUpserted: number;
+          latestTradeDate: string | null;
+        };
+      };
+      if (!res.ok) {
+        setSyncMessage(body.error ?? 'Price refresh failed.');
+      } else {
+        setLastSyncAt(new Date().toISOString());
+        setSyncMessage(
+          `Synced ${body.sync?.tickersSucceeded ?? 0} tickers (${body.sync?.rowsUpserted ?? 0} bars).`
+        );
+      }
+    } catch {
+      setSyncMessage('Network error during price refresh.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleDelete(slug: string) {
+    setDeletingSlug(slug);
+    try {
+      const res = await fetch(`/api/portfolios/${slug}`, { method: 'DELETE' });
+      if (res.ok) {
+        setPortfolios((prev) => prev.filter((p) => p.slug !== slug));
+        setConfirmDeleteSlug(null);
+      }
+    } finally {
+      setDeletingSlug(null);
+    }
+  }
+
+  async function handleSignOut() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/login';
+  }
+
+  const activePreview = previews[activePreviewIdx];
+
+  return (
+    <div className="min-h-screen bg-[#FFFFFF] text-[#111111]">
+      <main className="mx-auto max-w-2xl space-y-12 px-6 py-12">
+        {/* Top Navigation */}
+        <header className="flex items-center justify-between border-b border-[#EAEAEA] pb-5">
+          <div>
+            <Link
+              href="/"
+              className="text-xs text-[#6B7280] transition-colors hover:text-[#111111]"
+            >
+              ← Back to comparison
+            </Link>
+            <h1 className="mt-2 text-lg font-medium tracking-tight text-[#111111]">
+              Admin
+            </h1>
+          </div>
+          {passwordGateEnabled ? (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="text-xs text-[#6B7280] hover:text-[#111111]"
+            >
+              Sign out
+            </button>
+          ) : null}
+        </header>
+
+        {/* Section 1: Add Portfolio */}
+        <section className="space-y-5">
+          <h2 className="text-xs font-medium uppercase tracking-wider text-[#9CA3AF]">
+            Add Portfolio
+          </h2>
+
+          <form onSubmit={handleGenerateSubmit} className="space-y-4">
+            <textarea
+              rows={4}
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              placeholder="Find 20 smallcap companies which have low debt, high growth and high profits."
+              aria-label="Investment prompt"
+              className="w-full rounded border border-[#EAEAEA] bg-white p-3.5 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              {MODEL_PRESETS.map((preset) => {
+                const checked = selectedModels.includes(preset.id);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => toggleModel(preset.id)}
+                    className={`rounded border px-3 py-1.5 text-xs transition-colors ${
+                      checked
+                        ? 'border-[#111111] bg-[#111111] text-white'
+                        : 'border-[#EAEAEA] bg-white text-[#6B7280] hover:border-[#111111] hover:text-[#111111]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {formError ? (
+              <p className="text-xs text-[#B91C1C]">{formError}</p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="submit"
+                disabled={loadingPreview}
+                className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {loadingPreview ? 'Generating & Verifying...' : 'Generate Portfolio'}
+              </button>
+            </div>
+          </form>
+
+          {/* Collapsible Manual JSON Import */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowManual((v) => !v)}
+              className="text-xs text-[#6B7280] underline underline-offset-4 hover:text-[#111111]"
+            >
+              Or paste JSON manually
+            </button>
+
+            {showManual ? (
+              <div className="mt-4 space-y-3 rounded border border-[#EAEAEA] bg-[#FAFAFA] p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="Portfolio title (optional)"
+                    aria-label="Portfolio title"
+                    className="h-8 rounded border border-[#EAEAEA] bg-white px-2.5 text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={manualModelId}
+                    onChange={(e) => setManualModelId(e.target.value)}
+                    placeholder="Model name (e.g. gemini-4-neon)"
+                    aria-label="Model name"
+                    className="h-8 rounded border border-[#EAEAEA] bg-white px-2.5 font-mono text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+                  />
+                </div>
+
+                <textarea
+                  rows={6}
+                  value={manualJsonText}
+                  onChange={(e) => setManualJsonText(e.target.value)}
+                  aria-label="Manual JSON holdings"
+                  className="w-full rounded border border-[#EAEAEA] bg-white p-2.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
+                />
+
+                <button
+                  type="button"
+                  disabled={loadingPreview}
+                  onClick={handleManualValidate}
+                  className="h-8 rounded border border-[#EAEAEA] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111] disabled:opacity-50"
+                >
+                  Validate JSON
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* Section 2: Preview & Lock (Hidden Until Generated/Parsed) */}
+        {previews.length > 0 ? (
+          <section className="space-y-4 border-t border-[#EAEAEA] pt-10">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-medium uppercase tracking-wider text-[#9CA3AF]">
+                Preview &amp; Lock
+              </h2>
+              {previews.length > 1 ? (
+                <div className="flex flex-wrap gap-2">
+                  {previews.map((item, idx) => (
+                    <button
+                      key={`${item.model_id}-${idx}`}
+                      type="button"
+                      onClick={() => setActivePreviewIdx(idx)}
+                      className={`text-xs ${
+                        idx === activePreviewIdx
+                          ? 'font-medium text-[#111111] underline underline-offset-4'
+                          : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {formatModelLabel(item.model_id)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {activePreview?.status === 'error' ? (
+              <p className="text-xs text-[#B91C1C]">
+                {activePreview.model_id}: {activePreview.error}
+              </p>
+            ) : activePreview?.status === 'ok' ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm font-medium text-[#111111]">
+                    {activePreview.preview.title}
+                  </p>
+                  <p className="font-mono text-xs tabular-nums text-[#6B7280]">
+                    T0: {formatDisplayDate(activePreview.preview.t0_price_date)} ·
+                    Weight sum:{' '}
+                    {activePreview.preview.weight_validation.sumPct.toFixed(2)}%
+                  </p>
+                </div>
+
+                {activePreview.preview.rejected_symbols.length > 0 ? (
+                  <p className="text-xs text-[#6B7280]">
+                    Omitted {activePreview.preview.rejected_symbols.length} ticker
+                    {activePreview.preview.rejected_symbols.length === 1 ? '' : 's'}{' '}
+                    without Yahoo Finance .NS EOD data (
+                    {activePreview.preview.rejected_symbols
+                      .map((r) => r.symbol)
+                      .join(', ')}
+                    ); remaining weights normalized pro-rata to 100.00%.
+                  </p>
+                ) : null}
+
+                <div className="max-h-80 overflow-y-auto border-y border-[#EAEAEA]">
+                  <table className="w-full border-collapse text-xs">
+                    <thead className="sticky top-0 border-b border-[#EAEAEA] bg-white text-[11px] uppercase tracking-wider text-[#9CA3AF]">
+                      <tr>
+                        <th className="py-2.5 pr-3 text-left font-medium">
+                          Ticker
+                        </th>
+                        <th className="px-3 py-2.5 text-left font-medium">
+                          Company
+                        </th>
+                        <th className="px-3 py-2.5 text-right font-medium">
+                          Weight
+                        </th>
+                        <th className="py-2.5 pl-3 text-right font-medium">
+                          EOD Close
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePreview.preview.valid_holdings.map((h) => (
+                        <tr
+                          key={h.symbol}
+                          className="border-b border-[#EAEAEA] last:border-b-0"
+                        >
+                          <td className="py-2.5 pr-3 font-mono font-medium text-[#111111]">
+                            {h.yf_ticker}
+                          </td>
+                          <td className="max-w-[200px] truncate px-3 py-2.5 text-[#6B7280]">
+                            {h.company_name}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#111111]">
+                            {h.weight_pct.toFixed(2)}%
+                          </td>
+                          <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-[#111111]">
+                            {h.entry_price.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {!activePreview.preview.can_lock ? (
+                  <p className="text-xs text-[#B91C1C]">
+                    {activePreview.preview.blocking_errors[0]}
+                  </p>
+                ) : null}
+
+                <div className="flex items-center gap-4 pt-1">
+                  <button
+                    type="button"
+                    disabled={
+                      !activePreview.preview.can_lock ||
+                      lockingModelId === activePreview.model_id
+                    }
+                    onClick={() => handleLockPortfolio(activePreview)}
+                    className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {lockingModelId === activePreview.model_id
+                      ? 'Locking...'
+                      : 'Lock Portfolio'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviews([])}
+                    className="text-xs text-[#6B7280] hover:text-[#111111]"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {/* Section 3: Manage & Sync */}
+        <section className="space-y-6 border-t border-[#EAEAEA] pt-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-mono text-xs tabular-nums text-[#6B7280]">
+                Last EOD price sync: {formatTimestampCompact(lastSyncAt)}
+              </p>
+              {syncMessage ? (
+                <p className="mt-1 text-xs text-[#6B7280]">{syncMessage}</p>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRefreshPrices}
+              disabled={syncing}
+              className="h-8 rounded border border-[#EAEAEA] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] disabled:opacity-50"
+            >
+              {syncing ? 'Refreshing...' : 'Refresh Prices'}
+            </button>
+          </div>
+
+          <div className="divide-y divide-[#EAEAEA] border-t border-[#EAEAEA]">
+            {portfolios.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-4 py-3.5"
+              >
+                <div className="min-w-0">
+                  <Link
+                    href={`/portfolio/${p.slug}`}
+                    className="block truncate text-sm font-medium text-[#111111] hover:underline"
+                  >
+                    {p.title}
+                  </Link>
+                  <p className="mt-0.5 font-mono text-xs tabular-nums text-[#9CA3AF]">
+                    {formatModelLabel(p.model_id)} ·{' '}
+                    {formatDisplayDate(p.t0_price_date)} · {p.stocks_count}{' '}
+                    stocks
+                    {p.is_demo_seed ? ' · Demo' : ''}
+                  </p>
+                </div>
+
+                <div className="shrink-0 text-xs">
+                  {confirmDeleteSlug === p.slug ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={deletingSlug === p.slug}
+                        onClick={() => handleDelete(p.slug)}
+                        className="font-medium text-[#B91C1C] hover:underline disabled:opacity-50"
+                      >
+                        {deletingSlug === p.slug ? 'Deleting...' : 'Confirm'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSlug(null)}
+                        className="text-[#6B7280] hover:text-[#111111]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSlug(p.slug)}
+                      className="text-[#6B7280] transition-colors hover:text-[#B91C1C]"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

@@ -58,10 +58,22 @@ export interface HorizonMetrics {
   return_6m: number | null;
   return_1y: number | null;
   return_itd: number | null;
+  benchmark_1m: number | null;
+  benchmark_3m: number | null;
+  benchmark_6m: number | null;
+  benchmark_1y: number | null;
   benchmark_itd: number | null;
   alpha: number | null;
   max_drawdown: number | null;
   elapsed_days: number;
+  as_of_date: string | null;
+}
+
+export interface BenchmarkWindowReturns {
+  return_1m: number | null;
+  return_3m: number | null;
+  return_6m: number | null;
+  return_1y: number | null;
   as_of_date: string | null;
 }
 
@@ -89,8 +101,7 @@ export function addCalendarDays(isoDate: string, days: number): string {
 export function calendarDaysBetween(startIso: string, endIso: string): number {
   const [sy, sm, sd] = startIso.split('-').map(Number);
   const [ey, em, ed] = endIso.split('-').map(Number);
-  const ms =
-    Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd);
+  const ms = Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd);
   return Math.round(ms / 86_400_000);
 }
 
@@ -151,11 +162,17 @@ export function normalizeWeightsProRata<T extends WeightedSymbol>(
   }
 
   const positiveTotal = items.reduce(
-    (acc, item) => acc + (Number.isFinite(item.weight_pct) && item.weight_pct > 0 ? item.weight_pct : 0),
+    (acc, item) =>
+      acc +
+      (Number.isFinite(item.weight_pct) && item.weight_pct > 0
+        ? item.weight_pct
+        : 0),
     0
   );
   if (positiveTotal <= 0) {
-    throw new Error('Cannot normalize weights when total positive weight is 0.');
+    throw new Error(
+      'Cannot normalize weights when total positive weight is 0.'
+    );
   }
 
   const normalized = items.map((item) => ({
@@ -163,7 +180,6 @@ export function normalizeWeightsProRata<T extends WeightedSymbol>(
     weight_pct: roundTo((item.weight_pct / positiveTotal) * 100, 4),
   }));
 
-  // Absorb tiny 4-decimal rounding residue into the largest weight holding
   const currentSum = roundTo(
     normalized.reduce((acc, item) => acc + item.weight_pct, 0),
     4
@@ -222,7 +238,6 @@ export function computeDailyNavSeries(params: {
     throw new Error(`Missing price series for benchmark ${benchmarkTicker}`);
   }
 
-  // Anchor T0 benchmark price on t0Date or nearest prior trading day
   const benchDatesSorted = Array.from(benchSeries.keys()).sort();
   let benchT0Price: number | undefined = benchSeries.get(t0Date);
   if (benchT0Price === undefined) {
@@ -239,7 +254,6 @@ export function computeDailyNavSeries(params: {
     );
   }
 
-  // Collect all unique trading dates >= t0Date across benchmark and holdings
   const dateSet = new Set<string>();
   for (const d of benchSeries.keys()) {
     if (d >= t0Date) dateSet.add(d);
@@ -360,6 +374,10 @@ export function computeHorizonMetrics(
       return_6m: null,
       return_1y: null,
       return_itd: null,
+      benchmark_1m: null,
+      benchmark_3m: null,
+      benchmark_6m: null,
+      benchmark_1y: null,
       benchmark_itd: null,
       alpha: null,
       max_drawdown: null,
@@ -378,12 +396,18 @@ export function computeHorizonMetrics(
     calendarDaysBetween(t0Date, latest.trade_date)
   );
 
-  const horizonReturn = (windowDays: number): number | null => {
+  const horizonReturn = (
+    windowDays: number,
+    selector: (pt: NavHistoryPoint) => number
+  ): number | null => {
     if (elapsedDays < windowDays) return null;
     const targetDate = addCalendarDays(latest.trade_date, -windowDays);
     const anchor = findNearestPriorPoint(sorted, targetDate);
-    if (!anchor || anchor.nav <= 0) return null;
-    return roundTo(((latest.nav / anchor.nav) - 1) * 100, 2);
+    if (!anchor) return null;
+    const anchorVal = selector(anchor);
+    const latestVal = selector(latest);
+    if (anchorVal <= 0) return null;
+    return roundTo(((latestVal / anchorVal) - 1) * 100, 2);
   };
 
   const itd = roundTo(((latest.nav / first.nav) - 1) * 100, 2);
@@ -393,15 +417,53 @@ export function computeHorizonMetrics(
   );
 
   return {
-    return_1m: horizonReturn(HORIZON_WINDOWS['1M']),
-    return_3m: horizonReturn(HORIZON_WINDOWS['3M']),
-    return_6m: horizonReturn(HORIZON_WINDOWS['6M']),
-    return_1y: horizonReturn(HORIZON_WINDOWS['1Y']),
+    return_1m: horizonReturn(HORIZON_WINDOWS['1M'], (p) => p.nav),
+    return_3m: horizonReturn(HORIZON_WINDOWS['3M'], (p) => p.nav),
+    return_6m: horizonReturn(HORIZON_WINDOWS['6M'], (p) => p.nav),
+    return_1y: horizonReturn(HORIZON_WINDOWS['1Y'], (p) => p.nav),
     return_itd: itd,
+    benchmark_1m: horizonReturn(HORIZON_WINDOWS['1M'], (p) => p.benchmark_nav),
+    benchmark_3m: horizonReturn(HORIZON_WINDOWS['3M'], (p) => p.benchmark_nav),
+    benchmark_6m: horizonReturn(HORIZON_WINDOWS['6M'], (p) => p.benchmark_nav),
+    benchmark_1y: horizonReturn(HORIZON_WINDOWS['1Y'], (p) => p.benchmark_nav),
     benchmark_itd: benchItd,
     alpha: roundTo(itd - benchItd, 2),
     max_drawdown: computeMaxDrawdown(sorted),
     elapsed_days: elapsedDays,
+    as_of_date: latest.trade_date,
+  };
+}
+
+export function computeBenchmarkWindowReturns(
+  pricesMap: ReadonlyMap<string, number>
+): BenchmarkWindowReturns {
+  if (pricesMap.size === 0) {
+    return {
+      return_1m: null,
+      return_3m: null,
+      return_6m: null,
+      return_1y: null,
+      as_of_date: null,
+    };
+  }
+
+  const series: NavHistoryPoint[] = Array.from(pricesMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([trade_date, px]) => ({
+      trade_date,
+      nav: px,
+      benchmark_nav: px,
+    }));
+
+  const first = series[0];
+  const latest = series[series.length - 1];
+  const metrics = computeHorizonMetrics(series, first.trade_date);
+
+  return {
+    return_1m: metrics.return_1m,
+    return_3m: metrics.return_3m,
+    return_6m: metrics.return_6m,
+    return_1y: metrics.return_1y,
     as_of_date: latest.trade_date,
   };
 }

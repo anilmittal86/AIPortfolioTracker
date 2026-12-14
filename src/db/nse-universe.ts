@@ -1,11 +1,10 @@
-import { BENCHMARK_DEFINITIONS } from '@/lib/benchmarks';
+import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 
 export interface EquityUniverseSpec {
   symbol: string;
   yf_ticker: string;
   company_name: string;
   tier: 'LARGE' | 'MID' | 'SMALL';
-  index_membership: string[];
   sector: string;
   base_price: number;
   annual_drift: number;
@@ -17,8 +16,6 @@ export interface BenchmarkUniverseSpec {
   symbol: string;
   yf_ticker: string;
   company_name: string;
-  index_membership: string[];
-  sector: string;
   base_price: number;
   annual_drift: number;
   annual_vol: number;
@@ -37,7 +34,7 @@ interface RawEquityItem {
 }
 
 const RAW_EQUITIES: readonly RawEquityItem[] = [
-  // Tier 1: Nifty 50 / Largecap (45)
+  // Tier 1: Largecap (45)
   { symbol: 'RELIANCE', company_name: 'Reliance Industries Ltd', tier: 'LARGE', sector: 'Energy', base_price: 1310, annual_drift: 0.13, annual_vol: 0.2, beta: 1.05 },
   { symbol: 'TCS', company_name: 'Tata Consultancy Services Ltd', tier: 'LARGE', sector: 'Information Technology', base_price: 4120, annual_drift: 0.14, annual_vol: 0.17, beta: 0.82 },
   { symbol: 'HDFCBANK', company_name: 'HDFC Bank Ltd', tier: 'LARGE', sector: 'Financial Services', base_price: 1765, annual_drift: 0.15, annual_vol: 0.16, beta: 0.92 },
@@ -84,7 +81,7 @@ const RAW_EQUITIES: readonly RawEquityItem[] = [
   { symbol: 'INDIGO', company_name: 'InterGlobe Aviation Ltd', tier: 'LARGE', sector: 'Services', base_price: 4410, annual_drift: 0.2, annual_vol: 0.26, beta: 1.05 },
   { symbol: 'BPCL', company_name: 'Bharat Petroleum Corporation Ltd', tier: 'LARGE', sector: 'Energy', base_price: 312, annual_drift: 0.11, annual_vol: 0.25, beta: 1.02 },
 
-  // Tier 2: Nifty Next 50 / Nifty Midcap 150 (45)
+  // Tier 2: Midcap (45)
   { symbol: 'HAL', company_name: 'Hindustan Aeronautics Ltd', tier: 'MID', sector: 'Capital Goods', base_price: 4390, annual_drift: 0.22, annual_vol: 0.27, beta: 1.15 },
   { symbol: 'DMART', company_name: 'Avenue Supermarts Ltd', tier: 'MID', sector: 'Consumer Services', base_price: 3920, annual_drift: 0.15, annual_vol: 0.21, beta: 0.82 },
   { symbol: 'PIDILITIND', company_name: 'Pidilite Industries Ltd', tier: 'MID', sector: 'Chemicals', base_price: 3080, annual_drift: 0.15, annual_vol: 0.17, beta: 0.76 },
@@ -131,7 +128,7 @@ const RAW_EQUITIES: readonly RawEquityItem[] = [
   { symbol: 'PIIND', company_name: 'PI Industries Ltd', tier: 'MID', sector: 'Chemicals', base_price: 4190, annual_drift: 0.16, annual_vol: 0.2, beta: 0.82 },
   { symbol: 'SRF', company_name: 'SRF Ltd', tier: 'MID', sector: 'Chemicals', base_price: 2340, annual_drift: 0.14, annual_vol: 0.22, beta: 0.92 },
 
-  // Tier 3: Nifty Smallcap 250 (30)
+  // Tier 3: Smallcap (30)
   { symbol: 'CDSL', company_name: 'Central Depository Services India Ltd', tier: 'SMALL', sector: 'Financial Services', base_price: 1620, annual_drift: 0.28, annual_vol: 0.3, beta: 1.26 },
   { symbol: 'MCX', company_name: 'Multi Commodity Exchange of India Ltd', tier: 'SMALL', sector: 'Financial Services', base_price: 5980, annual_drift: 0.29, annual_vol: 0.31, beta: 1.22 },
   { symbol: 'ANGELONE', company_name: 'Angel One Ltd', tier: 'SMALL', sector: 'Financial Services', base_price: 2890, annual_drift: 0.24, annual_vol: 0.34, beta: 1.35 },
@@ -169,12 +166,6 @@ export const STARTER_EQUITIES: EquityUniverseSpec[] = RAW_EQUITIES.map((item) =>
   yf_ticker: `${item.symbol}.NS`,
   company_name: item.company_name,
   tier: item.tier,
-  index_membership:
-    item.tier === 'LARGE'
-      ? ['NIFTY 500', 'NIFTY 50', 'NIFTY 200']
-      : item.tier === 'MID'
-        ? ['NIFTY 500', 'NIFTY MIDCAP 150', 'NIFTY 200']
-        : ['NIFTY 500', 'NIFTY SMALLCAP 250'],
   sector: item.sector,
   base_price: item.base_price,
   annual_drift: item.annual_drift,
@@ -182,42 +173,12 @@ export const STARTER_EQUITIES: EquityUniverseSpec[] = RAW_EQUITIES.map((item) =>
   beta: item.beta,
 }));
 
-export function buildBenchmarkUniverse(): BenchmarkUniverseSpec[] {
-  const params: Record<string, [number, number, number, number]> = {
-    '^CRSLDX': [22450, 0.135, 0.145, 1.0],
-    '^NSEI': [24150, 0.125, 0.135, 0.92],
-    'NIFTYBEES.NS': [268, 0.125, 0.135, 0.92],
-    'MID150BEES.NS': [208, 0.15, 0.175, 1.08],
-    'HDFCSML250.NS': [168, 0.16, 0.21, 1.22],
-    'SMALLCAP.NS': [175, 0.16, 0.21, 1.22],
-    '^CNX200': [13420, 0.138, 0.148, 0.98],
-  };
-
-  const out: BenchmarkUniverseSpec[] = [];
-  const seen = new Set<string>();
-
-  for (const b of BENCHMARK_DEFINITIONS) {
-    for (const [ticker, label] of [
-      [b.yfTicker, b.displayName],
-      [b.fallbackYfTicker, `${b.displayName} (Fallback)`],
-    ] as const) {
-      if (!ticker || seen.has(ticker)) continue;
-      seen.add(ticker);
-      const [base_price, annual_drift, annual_vol, beta] = params[ticker] ?? [
-        10000, 0.14, 0.16, 1.0,
-      ];
-      out.push({
-        symbol: ticker,
-        yf_ticker: ticker,
-        company_name: label,
-        index_membership: ['BENCHMARK', b.universe],
-        sector: 'Benchmark',
-        base_price,
-        annual_drift,
-        annual_vol,
-        beta,
-      });
-    }
-  }
-  return out;
-}
+export const BENCHMARK_SEED_SPEC: BenchmarkUniverseSpec = {
+  symbol: NIFTY_500_BENCHMARK.yfTicker,
+  yf_ticker: NIFTY_500_BENCHMARK.yfTicker,
+  company_name: NIFTY_500_BENCHMARK.name,
+  base_price: 22450,
+  annual_drift: 0.135,
+  annual_vol: 0.145,
+  beta: 1.0,
+};

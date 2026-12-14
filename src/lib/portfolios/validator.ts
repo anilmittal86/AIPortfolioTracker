@@ -4,7 +4,6 @@ import * as schema from '@/db/schema';
 import {
   nseSymbols,
   type GenerationMode,
-  type OutOfUniverseSymbolAudit,
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
@@ -15,7 +14,7 @@ import {
   validateWeights,
   type WeightValidationResult,
 } from '@/lib/analytics/nav';
-import { resolveBenchmarkByUniverse } from '@/lib/benchmarks';
+import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import {
   toNseSymbol,
   toYfTicker,
@@ -36,9 +35,6 @@ export interface ValidatedHoldingPreview {
   symbol: string;
   yf_ticker: string;
   company_name: string;
-  sector: string;
-  index_membership: string[];
-  in_target_universe: boolean;
   weight_pct: number;
   original_weight_pct: number;
   entry_price: number;
@@ -54,17 +50,14 @@ export interface PortfolioValidationPreview {
   model_provider: string;
   web_search_enabled: boolean;
   generation_mode: GenerationMode;
-  target_universe: string;
   benchmark_symbol: string;
   t0_price_date: string | null;
   initial_capital: number;
-  reconcile_mode: 'strict' | 'normalize';
   valid_holdings: ValidatedHoldingPreview[];
   rejected_symbols: RejectedSymbolAudit[];
-  out_of_universe_symbols: OutOfUniverseSymbolAudit[];
   weight_validation: WeightValidationResult;
   raw_valid_weight_sum: number;
-  requires_reconciliation: boolean;
+  auto_normalized: boolean;
   can_lock: boolean;
   blocking_errors: string[];
   fetched_bars: PriceBar[];
@@ -79,10 +72,7 @@ export async function validatePortfolioCandidate(
     model_provider: string;
     web_search_enabled: boolean;
     generation_mode: GenerationMode;
-    target_universe: string;
-    benchmark_symbol?: string;
     holdings: CandidateHoldingInput[];
-    reconcile_mode?: 'strict' | 'normalize';
   },
   options?: {
     yahooClient?: YahooChartClient;
@@ -91,16 +81,11 @@ export async function validatePortfolioCandidate(
     retryDelayMs?: number;
   }
 ): Promise<PortfolioValidationPreview> {
-  const reconcileMode = input.reconcile_mode ?? 'strict';
-  const normalizedTarget = input.target_universe.trim().toUpperCase();
-  const defaultBench = resolveBenchmarkByUniverse(normalizedTarget);
-  const requestedBenchmark =
-    input.benchmark_symbol?.trim() || defaultBench.yfTicker;
-
+  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
   const rejectedSymbols: RejectedSymbolAudit[] = [];
-  const outOfUniverseSymbols: OutOfUniverseSymbolAudit[] = [];
   const dedupedCandidates: Array<{
     symbol: string;
+    yf_ticker: string;
     weight_pct: number;
     rationale: string;
   }> = [];
@@ -108,7 +93,7 @@ export async function validatePortfolioCandidate(
 
   for (const h of input.holdings) {
     const sym = toNseSymbol(h.symbol);
-    if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym)) {
+    if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
       rejectedSymbols.push({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
@@ -127,73 +112,30 @@ export async function validatePortfolioCandidate(
     seenSymbols.add(sym);
     dedupedCandidates.push({
       symbol: sym,
+      yf_ticker: toYfTicker(sym),
       weight_pct: h.weight_pct,
       rationale: h.rationale.trim() || 'Model selection',
     });
   }
 
+  // Optional cache lookup in nse_symbols for clean company names (never blocks valid .NS tickers)
   const candidateSymbols = dedupedCandidates.map((c) => c.symbol);
-  const dbSymbols =
+  const cachedRows =
     candidateSymbols.length > 0
       ? await db
           .select()
           .from(nseSymbols)
           .where(inArray(nseSymbols.symbol, candidateSymbols))
       : [];
+  const cachedNameMap = new Map(
+    cachedRows.map((r) => [r.symbol, r.company_name])
+  );
 
-  const nseMap = new Map(dbSymbols.map((r) => [r.symbol, r]));
-  const masterMatched: Array<{
-    symbol: string;
-    yf_ticker: string;
-    company_name: string;
-    sector: string;
-    index_membership: string[];
-    weight_pct: number;
-    rationale: string;
-  }> = [];
-
-  for (const c of dedupedCandidates) {
-    const row = nseMap.get(c.symbol);
-    if (!row || !row.is_active) {
-      rejectedSymbols.push({
-        symbol: c.symbol,
-        weight_pct: c.weight_pct,
-        reason: 'Not found in active NSE symbol master (nse_symbols)',
-      });
-      continue;
-    }
-    const indices = (row.index_membership ?? []).map((x) => x.toUpperCase());
-    if (indices.includes('BENCHMARK')) {
-      rejectedSymbols.push({
-        symbol: c.symbol,
-        weight_pct: c.weight_pct,
-        reason: 'Benchmark index proxy cannot be held as an equity constituent',
-      });
-      continue;
-    }
-
-    masterMatched.push({
-      symbol: row.symbol,
-      yf_ticker: row.yf_ticker || toYfTicker(row.symbol),
-      company_name: row.company_name,
-      sector: row.sector,
-      index_membership: indices,
-      weight_pct: c.weight_pct,
-      rationale: c.rationale,
-    });
-  }
-
-  // Verify live Yahoo Finance EOD availability for matched equities + benchmark
+  // Verify live Yahoo Finance EOD availability for all .NS equities + ^CRSLDX
   const tickersToVerify = [
-    ...masterMatched.map((m) => m.yf_ticker),
-    requestedBenchmark,
+    ...dedupedCandidates.map((c) => c.yf_ticker),
+    benchmarkTicker,
   ];
-  if (
-    defaultBench.fallbackYfTicker &&
-    requestedBenchmark === defaultBench.yfTicker
-  ) {
-    tickersToVerify.push(defaultBench.fallbackYfTicker);
-  }
 
   const { verified } = await verifyAndFetchLatestEod(tickersToVerify, {
     client: options?.yahooClient,
@@ -202,67 +144,44 @@ export async function validatePortfolioCandidate(
     retryDelayMs: options?.retryDelayMs,
   });
 
-  let activeBenchmarkTicker = requestedBenchmark;
-  let benchmarkEod = verified.get(requestedBenchmark);
-  if (!benchmarkEod && defaultBench.fallbackYfTicker) {
-    const fb = verified.get(defaultBench.fallbackYfTicker);
-    if (fb) {
-      activeBenchmarkTicker = defaultBench.fallbackYfTicker;
-      benchmarkEod = fb;
-    }
+  const benchmarkEod = verified.get(benchmarkTicker);
+  const fetchedBars: PriceBar[] = [];
+  if (benchmarkEod) {
+    fetchedBars.push(...benchmarkEod.bars);
   }
 
   const eodVerifiedHoldings: Array<{
     symbol: string;
     yf_ticker: string;
     company_name: string;
-    sector: string;
-    index_membership: string[];
-    in_target_universe: boolean;
     weight_pct: number;
     original_weight_pct: number;
     entry_price: number;
     price_date: string;
     rationale: string;
   }> = [];
-  const fetchedBars: PriceBar[] = [];
 
-  if (benchmarkEod) {
-    fetchedBars.push(...benchmarkEod.bars);
-  }
-
-  for (const m of masterMatched) {
-    const eod = verified.get(m.yf_ticker);
+  for (const c of dedupedCandidates) {
+    const eod = verified.get(c.yf_ticker);
     if (!eod || !Number.isFinite(eod.adjClose) || eod.adjClose <= 0) {
       rejectedSymbols.push({
-        symbol: m.symbol,
-        weight_pct: m.weight_pct,
-        reason: `No valid Yahoo Finance EOD adjclose for ${m.yf_ticker}`,
+        symbol: c.symbol,
+        weight_pct: c.weight_pct,
+        reason: `No valid Yahoo Finance EOD adjclose for ${c.yf_ticker}`,
       });
       continue;
     }
 
     fetchedBars.push(...eod.bars);
-    const inUniverse =
-      normalizedTarget === 'ALL' ||
-      m.index_membership.includes(normalizedTarget);
-
-    if (!inUniverse) {
-      outOfUniverseSymbols.push({
-        symbol: m.symbol,
-        yf_ticker: m.yf_ticker,
-        weight_pct: m.weight_pct,
-        actual_indices: m.index_membership,
-        target_universe: normalizedTarget,
-      });
-    }
-
     eodVerifiedHoldings.push({
-      ...m,
-      in_target_universe: inUniverse,
-      original_weight_pct: m.weight_pct,
+      symbol: c.symbol,
+      yf_ticker: c.yf_ticker,
+      company_name: cachedNameMap.get(c.symbol) ?? eod.companyName,
+      weight_pct: c.weight_pct,
+      original_weight_pct: c.weight_pct,
       entry_price: eod.adjClose,
       price_date: eod.tradeDate,
+      rationale: c.rationale,
     });
   }
 
@@ -272,8 +191,15 @@ export async function validatePortfolioCandidate(
   );
 
   let workingHoldings = eodVerifiedHoldings;
-  if (reconcileMode === 'normalize' && eodVerifiedHoldings.length > 0) {
+  let autoNormalized = false;
+
+  // Automatically pro-rata normalize valid weights to 100.00% if any tickers failed or sum drifts
+  if (
+    eodVerifiedHoldings.length > 0 &&
+    !validateWeights(eodVerifiedHoldings).valid
+  ) {
     workingHoldings = normalizeWeightsProRata(eodVerifiedHoldings);
+    autoNormalized = true;
   }
 
   const weightValidation = validateWeights(workingHoldings);
@@ -293,22 +219,17 @@ export async function validatePortfolioCandidate(
   const blockingErrors: string[] = [];
   if (validHoldings.length === 0) {
     blockingErrors.push(
-      'Zero holdings passed NSE symbol master and live Yahoo Finance verification.'
+      'Zero holdings returned valid .NS EOD prices from Yahoo Finance.'
     );
   }
   if (!benchmarkEod) {
     blockingErrors.push(
-      `Unable to fetch latest EOD close for benchmark ${requestedBenchmark}.`
+      `Unable to fetch latest EOD close for Nifty 500 (${benchmarkTicker}).`
     );
   }
   if (!weightValidation.valid) {
     blockingErrors.push(...weightValidation.errors);
   }
-
-  const requiresReconciliation =
-    validHoldings.length > 0 &&
-    !validateWeights(eodVerifiedHoldings).valid &&
-    reconcileMode !== 'normalize';
 
   const t0PriceDate =
     benchmarkEod?.tradeDate ??
@@ -326,17 +247,14 @@ export async function validatePortfolioCandidate(
     model_provider: input.model_provider.trim(),
     web_search_enabled: input.web_search_enabled,
     generation_mode: input.generation_mode,
-    target_universe: normalizedTarget,
-    benchmark_symbol: activeBenchmarkTicker,
+    benchmark_symbol: benchmarkTicker,
     t0_price_date: t0PriceDate,
     initial_capital: INITIAL_CAPITAL,
-    reconcile_mode: reconcileMode,
     valid_holdings: validHoldings,
     rejected_symbols: rejectedSymbols,
-    out_of_universe_symbols: outOfUniverseSymbols,
     weight_validation: weightValidation,
     raw_valid_weight_sum: rawValidWeightSum,
-    requires_reconciliation: requiresReconciliation,
+    auto_normalized: autoNormalized,
     can_lock: blockingErrors.length === 0,
     blocking_errors: blockingErrors,
     fetched_bars: fetchedBars,

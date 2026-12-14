@@ -6,7 +6,7 @@ import {
 } from './router';
 
 describe('LLM Router & Structured JSON Extraction', () => {
-  it('detects 50+ stock prompts, enforces <=15-word rationales, and retries malformed JSON automatically', async () => {
+  it('detects 50+ stock prompts, enforces <=15-word rationales, enables web search, and retries malformed JSON', async () => {
     expect(
       detectRequestedStockCount(
         'Find 100 companies out of Nifty 500 which have the highest FII buying.'
@@ -42,7 +42,6 @@ describe('LLM Router & Structured JSON Extraction', () => {
       {
         promptText:
           'Find 100 companies out of Nifty 500 which have the highest FII buying.',
-        targetUniverse: 'NIFTY 500',
         modelId: 'anthropic/claude-sonnet-4',
         webSearchEnabled: true,
       },
@@ -51,41 +50,12 @@ describe('LLM Router & Structured JSON Extraction', () => {
 
     expect(result.attempts).toBe(2);
     expect(result.conciseRationaleEnforced).toBe(true);
+    expect(result.generationMode).toBe('api_web_search');
     expect(result.apiModelUsed).toBe('anthropic/claude-sonnet-4:online');
     expect(result.holdings[0].symbol).toBe('TCS');
     expect(result.holdings[0].rationale.split(/\s+/).length).toBeLessThanOrEqual(
       15
     );
     expect(calls[0].systemPrompt).toContain('<= 15 words maximum');
-  });
-
-  it('supports grounded screener CSV mode with SHA-256 dataset hash', async () => {
-    const mockCaller = vi.fn(async (input: ProviderCallInput) => {
-      expect(input.userPrompt).toContain('Grounded Screener Dataset');
-      expect(input.userPrompt).toContain('CDSL');
-      return JSON.stringify({
-        title: 'Grounded Smallcap 2',
-        holdings: [
-          { symbol: 'CDSL', weight_pct: 60, rationale: 'High ROCE.' },
-          { symbol: 'MCX', weight_pct: 40, rationale: 'Strong cash.' },
-        ],
-      });
-    });
-
-    const csv = 'Symbol,ROE\nCDSL,28.5\nMCX,24.1\n';
-    const result = await generatePortfolioWithLlm(
-      {
-        promptText: 'Pick 2 high ROCE stocks from attached screener.',
-        targetUniverse: 'NIFTY SMALLCAP 250',
-        modelId: 'gemini-4-neon',
-        webSearchEnabled: false,
-        screenerCsvText: csv,
-      },
-      mockCaller
-    );
-
-    expect(result.generationMode).toBe('api_grounded_csv');
-    expect(result.screenerDatasetHash).toMatch(/^[a-f0-9]{64}$/);
-    expect(result.webSearchEnabled).toBe(false);
   });
 });

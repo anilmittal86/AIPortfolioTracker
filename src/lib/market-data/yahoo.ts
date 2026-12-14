@@ -3,7 +3,7 @@ import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import YahooFinance from 'yahoo-finance2';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import * as schema from '@/db/schema';
-import { dailyPrices, nseSymbols, syncLogs } from '@/db/schema';
+import { dailyPrices, syncLogs } from '@/db/schema';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -35,6 +35,7 @@ export interface PriceBar {
 export interface VerifiedTickerEod {
   yfTicker: string;
   symbol: string;
+  companyName: string;
   tradeDate: string;
   adjClose: number;
   bars: PriceBar[];
@@ -47,13 +48,6 @@ export interface SyncPricesResult {
   tickersFailed: string[];
   rowsUpserted: number;
   latestTradeDate: string | null;
-}
-
-export interface ImportNseCsvResult {
-  parsedRows: number;
-  upsertedSymbols: number;
-  skippedRows: number;
-  targetIndex: string;
 }
 
 let sharedYahooClient: YahooChartClient | null = null;
@@ -105,7 +99,7 @@ function round4(value: number): number {
   return Math.round((value + Number.EPSILON) * 10_000) / 10_000;
 }
 
-export async function fetchChartBarsWithRetry(
+export async function fetchChartWithRetry(
   yfTicker: string,
   period1: string,
   period2: string,
@@ -115,7 +109,7 @@ export async function fetchChartBarsWithRetry(
     retryDelayMs?: number;
     timeoutMs?: number;
   }
-): Promise<PriceBar[]> {
+): Promise<{ bars: PriceBar[]; companyName: string }> {
   const client = options?.client ?? getYahooClient();
   const maxRetries = options?.maxRetries ?? YAHOO_MAX_RETRIES;
   const retryDelayMs = options?.retryDelayMs ?? 500;
@@ -148,9 +142,17 @@ export async function fetchChartBarsWithRetry(
         });
       }
 
-      return Array.from(deduped.values()).sort((a, b) =>
-        a.tradeDate.localeCompare(b.tradeDate)
-      );
+      const rawName =
+        result.meta?.longName?.trim() ||
+        result.meta?.shortName?.trim() ||
+        toNseSymbol(yfTicker);
+
+      return {
+        bars: Array.from(deduped.values()).sort((a, b) =>
+          a.tradeDate.localeCompare(b.tradeDate)
+        ),
+        companyName: rawName,
+      };
     } catch (err) {
       lastError = err;
       if (attempt < maxRetries) {
@@ -162,6 +164,21 @@ export async function fetchChartBarsWithRetry(
   throw lastError instanceof Error
     ? lastError
     : new Error(`Failed to fetch Yahoo chart for ${yfTicker}`);
+}
+
+export async function fetchChartBarsWithRetry(
+  yfTicker: string,
+  period1: string,
+  period2: string,
+  options?: {
+    client?: YahooChartClient;
+    maxRetries?: number;
+    retryDelayMs?: number;
+    timeoutMs?: number;
+  }
+): Promise<PriceBar[]> {
+  const { bars } = await fetchChartWithRetry(yfTicker, period1, period2, options);
+  return bars;
 }
 
 export async function verifyAndFetchLatestEod(
@@ -193,10 +210,15 @@ export async function verifyAndFetchLatestEod(
     const batch = uniqueTickers.slice(i, i + batchSize);
     const settled = await Promise.allSettled(
       batch.map(async (yfTicker) => {
-        const bars = await fetchChartBarsWithRetry(yfTicker, period1, period2, {
-          client: options?.client,
-          retryDelayMs: options?.retryDelayMs,
-        });
+        const { bars, companyName } = await fetchChartWithRetry(
+          yfTicker,
+          period1,
+          period2,
+          {
+            client: options?.client,
+            retryDelayMs: options?.retryDelayMs,
+          }
+        );
         if (bars.length === 0) {
           throw new Error(`No EOD bars available for ${yfTicker}`);
         }
@@ -204,6 +226,7 @@ export async function verifyAndFetchLatestEod(
         return {
           yfTicker,
           symbol: toNseSymbol(yfTicker),
+          companyName,
           tradeDate: latest.tradeDate,
           adjClose: latest.adjClose,
           bars,
@@ -294,10 +317,7 @@ export async function syncIncrementalPrices(
           retryDelayMs: options?.retryDelayMs,
         });
 
-        const freshBars = lastCached
-          ? bars.filter((b) => b.tradeDate >= lastCached)
-          : bars;
-        return freshBars;
+        return lastCached ? bars.filter((b) => b.tradeDate >= lastCached) : bars;
       })
     );
 
@@ -365,187 +385,5 @@ export async function syncIncrementalPrices(
     tickersFailed,
     rowsUpserted,
     latestTradeDate,
-  };
-}
-
-function parseCsvLine(line: string): string[] {
-  const fields: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      fields.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  fields.push(current.trim());
-  return fields;
-}
-
-export function parseNseConstituentCsv(
-  csvText: string,
-  targetIndexLabel: string
-): Array<{
-  symbol: string;
-  yf_ticker: string;
-  company_name: string;
-  isin: string | null;
-  sector: string;
-  targetIndex: string;
-}> {
-  const cleaned = csvText.replace(/^\uFEFF/, '').trim();
-  if (!cleaned) return [];
-
-  const lines = cleaned
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  if (lines.length < 2) return [];
-
-  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().trim());
-  const symbolIdx = headers.findIndex((h) => h === 'symbol' || h === 'ticker');
-  const companyIdx = headers.findIndex(
-    (h) => h === 'company name' || h === 'company' || h === 'name'
-  );
-  const sectorIdx = headers.findIndex(
-    (h) => h === 'industry' || h === 'sector'
-  );
-  const isinIdx = headers.findIndex(
-    (h) => h === 'isin code' || h === 'isin'
-  );
-  const seriesIdx = headers.findIndex((h) => h === 'series');
-
-  if (symbolIdx === -1) {
-    throw new Error(
-      'Invalid NSE constituent CSV: missing required "Symbol" column.'
-    );
-  }
-
-  const normalizedIndex = targetIndexLabel.trim().toUpperCase();
-  const rows: Array<{
-    symbol: string;
-    yf_ticker: string;
-    company_name: string;
-    isin: string | null;
-    sector: string;
-    targetIndex: string;
-  }> = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseCsvLine(lines[i]);
-    const rawSymbol = (cols[symbolIdx] ?? '').trim().toUpperCase();
-    if (!rawSymbol || !/^[A-Z0-9&-]{1,24}$/.test(rawSymbol)) continue;
-
-    const series = seriesIdx >= 0 ? (cols[seriesIdx] ?? '').trim().toUpperCase() : 'EQ';
-    if (series && series !== 'EQ' && series !== 'BE' && series !== 'SM') {
-      continue;
-    }
-
-    const companyName =
-      companyIdx >= 0 && cols[companyIdx] ? cols[companyIdx].trim() : rawSymbol;
-    const sector =
-      sectorIdx >= 0 && cols[sectorIdx] ? cols[sectorIdx].trim() : 'Equities';
-    const isin = isinIdx >= 0 && cols[isinIdx] ? cols[isinIdx].trim() : null;
-
-    rows.push({
-      symbol: rawSymbol,
-      yf_ticker: toYfTicker(rawSymbol),
-      company_name: companyName,
-      isin,
-      sector,
-      targetIndex: normalizedIndex,
-    });
-  }
-
-  return rows;
-}
-
-export async function importNseCsv(
-  db: AnyPgDb,
-  csvText: string,
-  targetIndexLabel: string
-): Promise<ImportNseCsvResult> {
-  const parsed = parseNseConstituentCsv(csvText, targetIndexLabel);
-  if (parsed.length === 0) {
-    return {
-      parsedRows: 0,
-      upsertedSymbols: 0,
-      skippedRows: 0,
-      targetIndex: targetIndexLabel.trim().toUpperCase(),
-    };
-  }
-
-  const symbolKeys = parsed.map((r) => r.symbol);
-  const existing = await db
-    .select({
-      symbol: nseSymbols.symbol,
-      index_membership: nseSymbols.index_membership,
-    })
-    .from(nseSymbols)
-    .where(inArray(nseSymbols.symbol, symbolKeys));
-
-  const existingIndicesMap = new Map<string, string[]>(
-    existing.map((e) => [e.symbol, e.index_membership ?? []])
-  );
-
-  const mergedRows = parsed.map((row) => {
-    const prev = existingIndicesMap.get(row.symbol) ?? [];
-    const nextSet = new Set<string>(prev.map((x) => x.toUpperCase()));
-    nextSet.add(row.targetIndex);
-    // All Nifty 50 / Midcap 150 / Smallcap 250 / Nifty 200 constituents also belong to NIFTY 500
-    if (
-      row.targetIndex === 'NIFTY 50' ||
-      row.targetIndex === 'NIFTY 200' ||
-      row.targetIndex === 'NIFTY MIDCAP 150' ||
-      row.targetIndex === 'NIFTY SMALLCAP 250'
-    ) {
-      nextSet.add('NIFTY 500');
-    }
-
-    return {
-      symbol: row.symbol,
-      yf_ticker: row.yf_ticker,
-      company_name: row.company_name,
-      isin: row.isin,
-      index_membership: Array.from(nextSet),
-      sector: row.sector,
-      is_active: true,
-    };
-  });
-
-  for (let i = 0; i < mergedRows.length; i += 250) {
-    const chunk = mergedRows.slice(i, i + 250);
-    await db
-      .insert(nseSymbols)
-      .values(chunk)
-      .onConflictDoUpdate({
-        target: nseSymbols.symbol,
-        set: {
-          yf_ticker: sql`excluded.yf_ticker`,
-          company_name: sql`excluded.company_name`,
-          isin: sql`COALESCE(excluded.isin, ${nseSymbols.isin})`,
-          index_membership: sql`excluded.index_membership`,
-          sector: sql`excluded.sector`,
-          is_active: true,
-        },
-      });
-  }
-
-  return {
-    parsedRows: parsed.length,
-    upsertedSymbols: mergedRows.length,
-    skippedRows: 0,
-    targetIndex: targetIndexLabel.trim().toUpperCase(),
   };
 }

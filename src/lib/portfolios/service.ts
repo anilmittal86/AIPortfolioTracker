@@ -3,23 +3,24 @@ import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
   dailyPrices,
+  nseSymbols,
   portfolioHoldings,
   portfolioNavHistory,
   portfolios,
   syncLogs,
-  type OutOfUniverseSymbolAudit,
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
+  computeBenchmarkWindowReturns,
   computeDailyNavSeries,
   computeHoldingsAnalytics,
   computeHorizonMetrics,
-  roundTo,
   type AllocatedHolding,
+  type BenchmarkWindowReturns,
   type HorizonMetrics,
   type NavHistoryPoint,
 } from '@/lib/analytics/nav';
-import { BENCHMARK_DEFINITIONS, resolveBenchmarkByTicker } from '@/lib/benchmarks';
+import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import {
   syncIncrementalPrices,
   type SyncPricesResult,
@@ -29,7 +30,7 @@ import type { PortfolioValidationPreview } from '@/lib/portfolios/validator';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-export interface PortfolioCompactHolding {
+export interface PortfolioHoldingItem {
   symbol: string;
   yf_ticker: string;
   company_name: string;
@@ -50,20 +51,13 @@ export interface PortfolioSummaryItem {
   model_id: string;
   model_provider: string;
   web_search_enabled: boolean;
-  generation_mode: 'api_web_search' | 'api_grounded_csv' | 'manual_import';
-  target_universe: string;
-  benchmark_symbol: string;
-  active_benchmark_symbol: string;
-  active_benchmark_name: string;
+  generation_mode: 'api_web_search' | 'manual_import';
   t0_price_date: string;
   created_at: string;
   is_demo_seed: boolean;
   stocks_count: number;
   rejected_count: number;
-  out_of_universe_count: number;
   metrics: HorizonMetrics;
-  nav_series: NavHistoryPoint[];
-  compact_holdings: PortfolioCompactHolding[];
 }
 
 export interface PortfolioDetailResponse {
@@ -75,26 +69,23 @@ export interface PortfolioDetailResponse {
     model_id: string;
     model_provider: string;
     web_search_enabled: boolean;
-    generation_mode: 'api_web_search' | 'api_grounded_csv' | 'manual_import';
-    target_universe: string;
+    generation_mode: 'api_web_search' | 'manual_import';
     benchmark_symbol: string;
-    active_benchmark_symbol: string;
-    active_benchmark_name: string;
     created_at: string;
     t0_price_date: string;
     initial_capital: number;
     is_demo_seed: boolean;
     rejected_symbols: RejectedSymbolAudit[];
-    out_of_universe_symbols: OutOfUniverseSymbolAudit[];
   };
   metrics: HorizonMetrics;
-  nav_series: NavHistoryPoint[];
-  holdings: PortfolioCompactHolding[];
+  holdings: PortfolioHoldingItem[];
 }
 
 export interface ListPortfoliosResult {
   portfolios: PortfolioSummaryItem[];
+  nifty500_baseline: BenchmarkWindowReturns;
   last_sync_at: string | null;
+  latest_eod_date: string | null;
   available_models: string[];
 }
 
@@ -156,48 +147,6 @@ async function loadPricesMap(
   return map;
 }
 
-function rebaseNavSeriesToBenchmark(
-  baseSeries: readonly NavHistoryPoint[],
-  t0Date: string,
-  overrideBenchmarkTicker: string,
-  pricesMap: ReadonlyMap<string, ReadonlyMap<string, number>>
-): NavHistoryPoint[] {
-  const benchPrices = pricesMap.get(overrideBenchmarkTicker);
-  if (!benchPrices || benchPrices.size === 0 || baseSeries.length === 0) {
-    return [...baseSeries];
-  }
-
-  const datesSorted = Array.from(benchPrices.keys()).sort();
-  let anchorPx = benchPrices.get(t0Date);
-  if (anchorPx === undefined) {
-    for (let i = datesSorted.length - 1; i >= 0; i--) {
-      if (datesSorted[i] <= t0Date) {
-        anchorPx = benchPrices.get(datesSorted[i]);
-        break;
-      }
-    }
-  }
-  if (anchorPx === undefined) {
-    anchorPx = benchPrices.get(datesSorted[0]);
-  }
-  if (!anchorPx || anchorPx <= 0) {
-    return [...baseSeries];
-  }
-
-  let lastKnown = anchorPx;
-  return baseSeries.map((pt) => {
-    const px = benchPrices.get(pt.trade_date);
-    if (px !== undefined && px > 0) {
-      lastKnown = px;
-    }
-    return {
-      trade_date: pt.trade_date,
-      nav: pt.nav,
-      benchmark_nav: roundTo((lastKnown / anchorPx) * 100, 4),
-    };
-  });
-}
-
 export async function lockValidatedPortfolio(
   db: AnyPgDb,
   preview: PortfolioValidationPreview
@@ -217,7 +166,29 @@ export async function lockValidatedPortfolio(
   const slug = await generateUniqueSlug(db, preview.title);
   const t0Date = preview.t0_price_date;
 
-  // Persist verified Yahoo Finance bars into daily_prices first
+  // Cache resolved company names in nse_symbols
+  if (preview.valid_holdings.length > 0) {
+    await db
+      .insert(nseSymbols)
+      .values(
+        preview.valid_holdings.map((h) => ({
+          symbol: h.symbol,
+          yf_ticker: h.yf_ticker,
+          company_name: h.company_name,
+          is_active: true,
+        }))
+      )
+      .onConflictDoUpdate({
+        target: nseSymbols.symbol,
+        set: {
+          yf_ticker: sql`excluded.yf_ticker`,
+          company_name: sql`excluded.company_name`,
+          is_active: true,
+        },
+      });
+  }
+
+  // Persist verified Yahoo Finance bars into daily_prices
   for (let i = 0; i < preview.fetched_bars.length; i += 1000) {
     const chunk = preview.fetched_bars.slice(i, i + 1000);
     await db
@@ -245,12 +216,10 @@ export async function lockValidatedPortfolio(
       model_provider: preview.model_provider,
       web_search_enabled: preview.web_search_enabled,
       generation_mode: preview.generation_mode,
-      target_universe: preview.target_universe,
       benchmark_symbol: preview.benchmark_symbol,
       t0_price_date: t0Date,
       initial_capital: preview.initial_capital.toFixed(2),
       rejected_symbols_json: preview.rejected_symbols,
-      out_of_universe_symbols_json: preview.out_of_universe_symbols,
       is_demo_seed: false,
     })
     .returning({
@@ -273,7 +242,6 @@ export async function lockValidatedPortfolio(
     }))
   );
 
-  // Compute initial NAV history from t0Date through latest available bars
   const allTickers = [
     ...preview.valid_holdings.map((h) => h.yf_ticker),
     preview.benchmark_symbol,
@@ -344,14 +312,7 @@ export async function refreshAllPortfoliosAndPrices(
   const allPortfolios = await db.select().from(portfolios);
   const allHoldings = await db.select().from(portfolioHoldings);
 
-  const tickerSet = new Set<string>();
-  for (const b of BENCHMARK_DEFINITIONS) {
-    tickerSet.add(b.yfTicker);
-    if (b.fallbackYfTicker) tickerSet.add(b.fallbackYfTicker);
-  }
-  for (const p of allPortfolios) {
-    tickerSet.add(p.benchmark_symbol);
-  }
+  const tickerSet = new Set<string>([NIFTY_500_BENCHMARK.yfTicker]);
   for (const h of allHoldings) {
     tickerSet.add(h.yf_ticker);
   }
@@ -396,7 +357,7 @@ export async function refreshAllPortfoliosAndPrices(
     const navRes = computeDailyNavSeries({
       t0Date,
       holdings: allocated,
-      benchmarkTicker: p.benchmark_symbol,
+      benchmarkTicker: p.benchmark_symbol || NIFTY_500_BENCHMARK.yfTicker,
       pricesByTicker: pricesMap,
     });
 
@@ -435,7 +396,6 @@ export async function listPortfoliosSummary(
   db: AnyPgDb,
   params?: {
     model?: string;
-    benchmarkOverride?: string;
     search?: string;
     sort?: string;
     dir?: 'asc' | 'desc';
@@ -462,17 +422,29 @@ export async function listPortfoliosSummary(
       ? lastLog.started_at.toISOString()
       : null;
 
+  // Load Nifty 500 (^CRSLDX) price series for the pinned baseline row
+  const niftyPriceMap = await loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker]);
+  const niftySeries =
+    niftyPriceMap.get(NIFTY_500_BENCHMARK.yfTicker) ?? new Map<string, number>();
+  const nifty500Baseline = computeBenchmarkWindowReturns(niftySeries);
+
   if (allPortfolios.length === 0) {
     return {
       portfolios: [],
+      nifty500_baseline: nifty500Baseline,
       last_sync_at: lastSyncAt,
+      latest_eod_date: nifty500Baseline.as_of_date,
       available_models: [],
     };
   }
 
   const portfolioIds = allPortfolios.map((p) => p.id);
   const allHoldings = await db
-    .select()
+    .select({
+      portfolio_id: portfolioHoldings.portfolio_id,
+      symbol: portfolioHoldings.symbol,
+      company_name: portfolioHoldings.company_name,
+    })
     .from(portfolioHoldings)
     .where(inArray(portfolioHoldings.portfolio_id, portfolioIds));
 
@@ -482,113 +454,66 @@ export async function listPortfoliosSummary(
     .where(inArray(portfolioNavHistory.portfolio_id, portfolioIds))
     .orderBy(asc(portfolioNavHistory.trade_date));
 
-  const holdingsByPortfolio = new Map<string, typeof allHoldings>();
-  const allTickers = new Set<string>();
+  const holdingsByPortfolio = new Map<
+    string,
+    Array<{ symbol: string; company_name: string }>
+  >();
   for (const h of allHoldings) {
     const arr = holdingsByPortfolio.get(h.portfolio_id) ?? [];
-    arr.push(h);
+    arr.push({ symbol: h.symbol, company_name: h.company_name });
     holdingsByPortfolio.set(h.portfolio_id, arr);
-    allTickers.add(h.yf_ticker);
-  }
-
-  const benchmarkOverride = params?.benchmarkOverride?.trim() || null;
-  if (benchmarkOverride) {
-    allTickers.add(benchmarkOverride);
   }
 
   const navByPortfolio = new Map<string, NavHistoryPoint[]>();
+  let latestNavDate: string | null = nifty500Baseline.as_of_date;
   for (const n of allNavRows) {
+    const td = String(n.trade_date).slice(0, 10);
+    if (!latestNavDate || td > latestNavDate) {
+      latestNavDate = td;
+    }
     const arr = navByPortfolio.get(n.portfolio_id) ?? [];
     arr.push({
-      trade_date: String(n.trade_date).slice(0, 10),
+      trade_date: td,
       nav: Number(n.nav),
       benchmark_nav: Number(n.benchmark_nav),
     });
     navByPortfolio.set(n.portfolio_id, arr);
   }
 
-  const minT0 = allPortfolios
-    .map((p) => String(p.t0_price_date).slice(0, 10))
-    .sort()[0];
-  const pricesMap = await loadPricesMap(db, Array.from(allTickers), minT0);
-
-  let summaries: PortfolioSummaryItem[] = allPortfolios.map((p) => {
+  let summaries: Array<{
+    item: PortfolioSummaryItem;
+    holdingTokens: Array<{ symbol: string; company_name: string }>;
+  }> = allPortfolios.map((p) => {
     const pHoldings = holdingsByPortfolio.get(p.id) ?? [];
     const t0Date = String(p.t0_price_date).slice(0, 10);
-    const rawSeries = navByPortfolio.get(p.id) ?? [];
-    const activeBenchmark = benchmarkOverride ?? p.benchmark_symbol;
-    const navSeries = benchmarkOverride
-      ? rebaseNavSeriesToBenchmark(
-          rawSeries,
-          t0Date,
-          benchmarkOverride,
-          pricesMap
-        )
-      : rawSeries;
-
+    const navSeries = navByPortfolio.get(p.id) ?? [];
     const metrics = computeHorizonMetrics(navSeries, t0Date);
-    const asOfDate = metrics.as_of_date ?? t0Date;
-
-    const allocated: AllocatedHolding[] = pHoldings.map((h) => ({
-      symbol: h.symbol,
-      yf_ticker: h.yf_ticker,
-      weight_pct: Number(h.weight_pct),
-      entry_price: Number(h.entry_price),
-      units: Number(h.units),
-    }));
-
-    const analytics = computeHoldingsAnalytics(allocated, pricesMap, asOfDate);
-    const analyticsMap = new Map(analytics.map((a) => [a.symbol, a]));
-
-    const compactHoldings: PortfolioCompactHolding[] = pHoldings
-      .map((h) => {
-        const a = analyticsMap.get(h.symbol);
-        return {
-          symbol: h.symbol,
-          yf_ticker: h.yf_ticker,
-          company_name: h.company_name,
-          weight_pct: Number(h.weight_pct),
-          entry_price: Number(h.entry_price),
-          latest_price: a?.latest_price ?? Number(h.entry_price),
-          stock_return_pct: a?.stock_return_pct ?? 0,
-          contribution_pct: a?.contribution_pct ?? 0,
-          units: Number(h.units),
-          rationale: h.rationale,
-        };
-      })
-      .sort((a, b) => b.weight_pct - a.weight_pct);
-
-    const benchMeta = resolveBenchmarkByTicker(activeBenchmark);
 
     return {
-      id: p.id,
-      slug: p.slug,
-      title: p.title,
-      prompt_text: p.prompt_text,
-      model_id: p.model_id,
-      model_provider: p.model_provider,
-      web_search_enabled: p.web_search_enabled,
-      generation_mode: p.generation_mode,
-      target_universe: p.target_universe,
-      benchmark_symbol: p.benchmark_symbol,
-      active_benchmark_symbol: activeBenchmark,
-      active_benchmark_name: benchMeta?.displayName ?? activeBenchmark,
-      t0_price_date: t0Date,
-      created_at: p.created_at.toISOString(),
-      is_demo_seed: p.is_demo_seed,
-      stocks_count: pHoldings.length,
-      rejected_count: (p.rejected_symbols_json ?? []).length,
-      out_of_universe_count: (p.out_of_universe_symbols_json ?? []).length,
-      metrics,
-      nav_series: navSeries,
-      compact_holdings: compactHoldings,
+      item: {
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        prompt_text: p.prompt_text,
+        model_id: p.model_id,
+        model_provider: p.model_provider,
+        web_search_enabled: p.web_search_enabled,
+        generation_mode: p.generation_mode,
+        t0_price_date: t0Date,
+        created_at: p.created_at.toISOString(),
+        is_demo_seed: p.is_demo_seed,
+        stocks_count: pHoldings.length,
+        rejected_count: (p.rejected_symbols_json ?? []).length,
+        metrics,
+      },
+      holdingTokens: pHoldings,
     };
   });
 
   if (params?.model && params.model !== 'ALL') {
     const modelFilter = params.model.toLowerCase();
     summaries = summaries.filter(
-      (s) => s.model_id.toLowerCase() === modelFilter
+      (s) => s.item.model_id.toLowerCase() === modelFilter
     );
   }
 
@@ -596,9 +521,9 @@ export async function listPortfoliosSummary(
     const q = params.search.trim().toLowerCase();
     summaries = summaries.filter(
       (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.prompt_text.toLowerCase().includes(q) ||
-        s.compact_holdings.some(
+        s.item.title.toLowerCase().includes(q) ||
+        s.item.prompt_text.toLowerCase().includes(q) ||
+        s.holdingTokens.some(
           (h) =>
             h.symbol.toLowerCase().includes(q) ||
             h.company_name.toLowerCase().includes(q)
@@ -609,7 +534,9 @@ export async function listPortfoliosSummary(
   const sortField = params?.sort ?? 'itd';
   const dir = params?.dir === 'asc' ? 1 : -1;
 
-  summaries.sort((a, b) => {
+  summaries.sort((aWrap, bWrap) => {
+    const a = aWrap.item;
+    const b = bWrap.item;
     const numCmp = (av: number | null, bv: number | null): number => {
       if (av === null && bv === null) return 0;
       if (av === null) return 1;
@@ -634,8 +561,6 @@ export async function listPortfoliosSummary(
         return numCmp(a.metrics.return_6m, b.metrics.return_6m);
       case '1y':
         return numCmp(a.metrics.return_1y, b.metrics.return_1y);
-      case 'alpha':
-        return numCmp(a.metrics.alpha, b.metrics.alpha);
       case 'itd':
       default:
         return numCmp(a.metrics.return_itd, b.metrics.return_itd);
@@ -643,16 +568,17 @@ export async function listPortfoliosSummary(
   });
 
   return {
-    portfolios: summaries,
+    portfolios: summaries.map((s) => s.item),
+    nifty500_baseline: nifty500Baseline,
     last_sync_at: lastSyncAt,
+    latest_eod_date: latestNavDate,
     available_models: allModels,
   };
 }
 
 export async function getPortfolioDetail(
   db: AnyPgDb,
-  slug: string,
-  benchmarkOverride?: string | null
+  slug: string
 ): Promise<PortfolioDetailResponse | null> {
   const [p] = await db
     .select()
@@ -672,29 +598,17 @@ export async function getPortfolioDetail(
     .orderBy(asc(portfolioNavHistory.trade_date));
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
-  const activeBenchmark = benchmarkOverride?.trim() || p.benchmark_symbol;
+  const pricesMap = await loadPricesMap(
+    db,
+    pHoldings.map((h) => h.yf_ticker),
+    t0Date
+  );
 
-  const tickerList = [
-    ...pHoldings.map((h) => h.yf_ticker),
-    activeBenchmark,
-  ];
-  const pricesMap = await loadPricesMap(db, tickerList, t0Date);
-
-  const baseSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
+  const navSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
     trade_date: String(n.trade_date).slice(0, 10),
     nav: Number(n.nav),
     benchmark_nav: Number(n.benchmark_nav),
   }));
-
-  const navSeries =
-    benchmarkOverride && benchmarkOverride !== p.benchmark_symbol
-      ? rebaseNavSeriesToBenchmark(
-          baseSeries,
-          t0Date,
-          activeBenchmark,
-          pricesMap
-        )
-      : baseSeries;
 
   const metrics = computeHorizonMetrics(navSeries, t0Date);
   const asOfDate = metrics.as_of_date ?? t0Date;
@@ -710,7 +624,7 @@ export async function getPortfolioDetail(
   const analytics = computeHoldingsAnalytics(allocated, pricesMap, asOfDate);
   const analyticsMap = new Map(analytics.map((a) => [a.symbol, a]));
 
-  const holdings: PortfolioCompactHolding[] = pHoldings
+  const holdings: PortfolioHoldingItem[] = pHoldings
     .map((h) => {
       const a = analyticsMap.get(h.symbol);
       return {
@@ -728,8 +642,6 @@ export async function getPortfolioDetail(
     })
     .sort((a, b) => b.weight_pct - a.weight_pct);
 
-  const benchMeta = resolveBenchmarkByTicker(activeBenchmark);
-
   return {
     portfolio: {
       id: p.id,
@@ -740,19 +652,14 @@ export async function getPortfolioDetail(
       model_provider: p.model_provider,
       web_search_enabled: p.web_search_enabled,
       generation_mode: p.generation_mode,
-      target_universe: p.target_universe,
       benchmark_symbol: p.benchmark_symbol,
-      active_benchmark_symbol: activeBenchmark,
-      active_benchmark_name: benchMeta?.displayName ?? activeBenchmark,
       created_at: p.created_at.toISOString(),
       t0_price_date: t0Date,
       initial_capital: Number(p.initial_capital),
       is_demo_seed: p.is_demo_seed,
       rejected_symbols: p.rejected_symbols_json ?? [],
-      out_of_universe_symbols: p.out_of_universe_symbols_json ?? [],
     },
     metrics,
-    nav_series: navSeries,
     holdings,
   };
 }
@@ -766,33 +673,4 @@ export async function deletePortfolioBySlug(
     .where(eq(portfolios.slug, slug))
     .returning({ id: portfolios.id });
   return deleted.length > 0;
-}
-
-export async function getLatestSyncInfo(db: AnyPgDb): Promise<{
-  last_sync_at: string | null;
-  status: string | null;
-  tickers_requested: number;
-  tickers_failed: string[];
-}> {
-  const [row] = await db
-    .select()
-    .from(syncLogs)
-    .orderBy(desc(syncLogs.id))
-    .limit(1);
-
-  if (!row) {
-    return {
-      last_sync_at: null,
-      status: null,
-      tickers_requested: 0,
-      tickers_failed: [],
-    };
-  }
-
-  return {
-    last_sync_at: (row.finished_at ?? row.started_at).toISOString(),
-    status: row.status,
-    tickers_requested: row.tickers_requested,
-    tickers_failed: row.tickers_failed_json ?? [],
-  };
 }

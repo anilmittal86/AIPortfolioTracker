@@ -1,5 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import { SCHEMA_DDL_STATEMENTS } from '@/db';
@@ -17,7 +18,8 @@ import { validatePortfolioCandidate } from './validator';
 
 function makeBars(
   symbol: string,
-  entries: Array<[string, number]>
+  entries: Array<[string, number]>,
+  longName?: string
 ): ChartResultArray {
   return {
     meta: {
@@ -25,6 +27,7 @@ function makeBars(
       symbol,
       exchangeName: 'NSI',
       instrumentType: 'EQUITY',
+      longName,
       firstTradeDate: new Date('2020-01-01T03:45:00Z'),
       regularMarketTime: new Date('2026-12-11T10:00:00Z'),
       gmtoffset: 19800,
@@ -54,51 +57,12 @@ function makeBars(
 }
 
 describe('Portfolio Validator & Lifecycle Service', () => {
-  it('audits hallucinated/out-of-universe tickers, enforces weight reconciliation, locks T0, refreshes NAV, and deletes cleanly', async () => {
+  it('validates directly via Yahoo Finance without blocking unseeded symbols, auto-normalizes dropped weights, locks T0, caches names, and refreshes NAV', async () => {
     const client = new PGlite();
     for (const ddl of SCHEMA_DDL_STATEMENTS) {
       await client.exec(ddl);
     }
     const db = drizzle(client, { schema });
-
-    await db.insert(nseSymbols).values([
-      {
-        symbol: 'CDSL',
-        yf_ticker: 'CDSL.NS',
-        company_name: 'CDSL Ltd',
-        isin: null,
-        index_membership: ['NIFTY 500', 'NIFTY SMALLCAP 250'],
-        sector: 'Financial Services',
-        is_active: true,
-      },
-      {
-        symbol: 'RELIANCE',
-        yf_ticker: 'RELIANCE.NS',
-        company_name: 'Reliance Industries Ltd',
-        isin: null,
-        index_membership: ['NIFTY 500', 'NIFTY 50', 'NIFTY 200'],
-        sector: 'Energy',
-        is_active: true,
-      },
-      {
-        symbol: 'HDFCSML250.NS',
-        yf_ticker: 'HDFCSML250.NS',
-        company_name: 'Nifty Smallcap 250',
-        isin: null,
-        index_membership: ['BENCHMARK', 'NIFTY SMALLCAP 250'],
-        sector: 'Benchmark',
-        is_active: true,
-      },
-      {
-        symbol: '^CRSLDX',
-        yf_ticker: '^CRSLDX',
-        company_name: 'Nifty 500',
-        isin: null,
-        index_membership: ['BENCHMARK', 'NIFTY 500'],
-        sector: 'Benchmark',
-        is_active: true,
-      },
-    ]);
 
     let priceDay2 = false;
     const mockYahoo: YahooChartClient = {
@@ -111,10 +75,11 @@ describe('Portfolio Validator & Lifecycle Service', () => {
                   ['2026-12-10', 1500],
                   ['2026-12-11', 1650],
                 ]
-              : [['2026-12-10', 1500]]
+              : [['2026-12-10', 1500]],
+            'Central Depository Services (India) Limited'
           );
         }
-        if (symbol === 'RELIANCE.NS') {
+        if (symbol === 'NEWIPO.NS') {
           return makeBars(
             symbol,
             priceDay2
@@ -122,18 +87,8 @@ describe('Portfolio Validator & Lifecycle Service', () => {
                   ['2026-12-10', 1300],
                   ['2026-12-11', 1365],
                 ]
-              : [['2026-12-10', 1300]]
-          );
-        }
-        if (symbol === 'HDFCSML250.NS') {
-          return makeBars(
-            symbol,
-            priceDay2
-              ? [
-                  ['2026-12-10', 170],
-                  ['2026-12-11', 173.4],
-                ]
-              : [['2026-12-10', 170]]
+              : [['2026-12-10', 1300]],
+            'New NSE Listing Limited'
           );
         }
         if (symbol === '^CRSLDX') {
@@ -144,56 +99,53 @@ describe('Portfolio Validator & Lifecycle Service', () => {
                   ['2026-12-10', 22000],
                   ['2026-12-11', 22220],
                 ]
-              : [['2026-12-10', 22000]]
+              : [['2026-12-10', 22000]],
+            'Nifty 500'
           );
         }
         throw new Error(`Unknown ${symbol}`);
       },
     };
 
-    const candidate = {
-      title: 'Smallcap Mix Audit',
-      prompt_text: 'Find smallcap stocks.',
-      model_id: 'gemini-4-neon',
-      model_provider: 'google',
-      web_search_enabled: true,
-      generation_mode: 'api_web_search' as const,
-      target_universe: 'NIFTY SMALLCAP 250',
-      holdings: [
-        { symbol: 'CDSL', weight_pct: 60, rationale: 'Core smallcap' },
-        { symbol: 'RELIANCE', weight_pct: 20, rationale: 'Largecap slip' },
-        { symbol: 'HALLUCINATED', weight_pct: 20, rationale: 'Fake stock' },
-      ],
-    };
-
-    const strictPreview = await validatePortfolioCandidate(
+    const preview = await validatePortfolioCandidate(
       db,
-      { ...candidate, reconcile_mode: 'strict' },
+      {
+        title: 'Direct Yahoo Validation Mix',
+        prompt_text: 'Find quality growth stocks.',
+        model_id: 'gemini-4-neon',
+        model_provider: 'google',
+        web_search_enabled: true,
+        generation_mode: 'api_web_search',
+        holdings: [
+          { symbol: 'CDSL', weight_pct: 60, rationale: 'Core depository' },
+          { symbol: 'NEWIPO', weight_pct: 20, rationale: 'Unseeded valid .NS listing' },
+          { symbol: 'HALLUCINATED', weight_pct: 20, rationale: 'Invalid symbol' },
+        ],
+      },
       { yahooClient: mockYahoo, todayIso: '2026-12-10', batchDelayMs: 0, retryDelayMs: 0 }
     );
 
-    expect(strictPreview.rejected_symbols).toHaveLength(1);
-    expect(strictPreview.rejected_symbols[0].symbol).toBe('HALLUCINATED');
-    expect(strictPreview.out_of_universe_symbols).toHaveLength(1);
-    expect(strictPreview.out_of_universe_symbols[0].symbol).toBe('RELIANCE');
-    expect(strictPreview.raw_valid_weight_sum).toBe(80);
-    expect(strictPreview.requires_reconciliation).toBe(true);
-    expect(strictPreview.can_lock).toBe(false);
-
-    const normalizedPreview = await validatePortfolioCandidate(
-      db,
-      { ...candidate, reconcile_mode: 'normalize' },
-      { yahooClient: mockYahoo, todayIso: '2026-12-10', batchDelayMs: 0, retryDelayMs: 0 }
+    expect(preview.rejected_symbols).toHaveLength(1);
+    expect(preview.rejected_symbols[0].symbol).toBe('HALLUCINATED');
+    expect(preview.auto_normalized).toBe(true);
+    expect(preview.can_lock).toBe(true);
+    expect(preview.weight_validation.sumPct).toBe(100);
+    expect(preview.valid_holdings[0].weight_pct).toBe(75);
+    expect(preview.valid_holdings[1].weight_pct).toBe(25);
+    expect(preview.valid_holdings[1].company_name).toBe(
+      'New NSE Listing Limited'
     );
 
-    expect(normalizedPreview.can_lock).toBe(true);
-    expect(normalizedPreview.weight_validation.sumPct).toBe(100);
-    expect(normalizedPreview.valid_holdings[0].weight_pct).toBe(75);
-    expect(normalizedPreview.valid_holdings[1].weight_pct).toBe(25);
-
-    const locked = await lockValidatedPortfolio(db, normalizedPreview);
+    const locked = await lockValidatedPortfolio(db, preview);
     expect(locked.holdings_count).toBe(2);
     expect(locked.t0_price_date).toBe('2026-12-10');
+
+    // Verify NEWIPO was cached in nse_symbols on lock
+    const [cachedNewIpo] = await db
+      .select()
+      .from(nseSymbols)
+      .where(eq(nseSymbols.symbol, 'NEWIPO'));
+    expect(cachedNewIpo?.company_name).toBe('New NSE Listing Limited');
 
     // Advance prices to day 2 and run refreshAllPortfoliosAndPrices
     priceDay2 = true;
@@ -207,17 +159,14 @@ describe('Portfolio Validator & Lifecycle Service', () => {
 
     const detail = await getPortfolioDetail(db, locked.slug);
     expect(detail).not.toBeNull();
-    // 75% * +10% (CDSL 1500->1650) + 25% * +5% (RELIANCE 1300->1365) = +8.75%
+    // 75% * +10% (CDSL) + 25% * +5% (NEWIPO) = +8.75%
     expect(detail!.metrics.return_itd).toBeCloseTo(8.75, 2);
-    // Benchmark +2% (170->173.4) => Alpha = +6.75%
-    expect(detail!.metrics.alpha).toBeCloseTo(6.75, 2);
+    // Nifty 500 (^CRSLDX) moved +1.00%
+    expect(detail!.metrics.benchmark_itd).toBeCloseTo(1.0, 2);
 
-    const listWithOverride = await listPortfoliosSummary(db, {
-      benchmarkOverride: '^CRSLDX',
-    });
-    expect(listWithOverride.portfolios).toHaveLength(1);
-    // ^CRSLDX +1% (22000->22220) => Alpha = +7.75%
-    expect(listWithOverride.portfolios[0].metrics.alpha).toBeCloseTo(7.75, 2);
+    const listRes = await listPortfoliosSummary(db);
+    expect(listRes.portfolios).toHaveLength(1);
+    expect(listRes.latest_eod_date).toBe('2026-12-11');
 
     const deleted = await deletePortfolioBySlug(db, locked.slug);
     expect(deleted).toBe(true);

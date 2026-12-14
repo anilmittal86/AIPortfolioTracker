@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   allocateUnitsAtT0,
+  computeBenchmarkWindowReturns,
   computeDailyNavSeries,
   computeHoldingsAnalytics,
   computeHorizonMetrics,
@@ -179,8 +180,19 @@ describe('Quantitative NAV Accounting Engine', () => {
     expect(metrics.return_6m).toBeCloseTo(((138.6 / 110) - 1) * 100, 2); // +26.00% (used June 12, not June 15)
     expect(metrics.return_3m).toBeCloseTo(((138.6 / 125) - 1) * 100, 2); // +10.88% (used Sep 11, not Sep 14)
     expect(metrics.return_1m).toBeCloseTo(((138.6 / 132) - 1) * 100, 2); // +5.00%
+    expect(metrics.benchmark_1y).toBeCloseTo(((120 / 102) - 1) * 100, 2);
+    expect(metrics.benchmark_6m).toBeCloseTo(((120 / 108) - 1) * 100, 2);
+    expect(metrics.benchmark_3m).toBeCloseTo(((120 / 114) - 1) * 100, 2);
+    expect(metrics.benchmark_1m).toBeCloseTo(((120 / 118) - 1) * 100, 2);
     expect(metrics.return_itd).toBe(38.6);
     expect(metrics.alpha).toBe(18.6);
     expect(metrics.max_drawdown).toBe(-15);
+
+    const benchWindow = computeBenchmarkWindowReturns(
+      new Map(series.map((s) => [s.trade_date, s.benchmark_nav]))
+    );
+    expect(benchWindow.return_1m).toBe(metrics.benchmark_1m);
+    expect(benchWindow.return_1y).toBe(metrics.benchmark_1y);
+    expect(benchWindow.as_of_date).toBe('2026-12-11');
   });
 });

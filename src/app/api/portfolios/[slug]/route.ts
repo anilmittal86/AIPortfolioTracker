@@ -9,17 +9,12 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
   try {
     const { slug } = await context.params;
-    const benchmarkOverride = request.nextUrl.searchParams.get('benchmark');
-    const detail = await getPortfolioDetail(
-      getDb(),
-      slug,
-      benchmarkOverride
-    );
+    const detail = await getPortfolioDetail(getDb(), slug);
     if (!detail) {
       return NextResponse.json(
         { error: `Portfolio "${slug}" not found` },

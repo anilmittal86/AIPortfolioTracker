@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenAI } from '@google/genai';
 import OpenAI from 'openai';
@@ -27,11 +26,9 @@ export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
 export interface LlmGenerationRequest {
   promptText: string;
-  targetUniverse: string;
   modelId: string;
   provider?: LlmProvider;
   webSearchEnabled?: boolean;
-  screenerCsvText?: string;
   maxRetries?: number;
 }
 
@@ -42,11 +39,9 @@ export interface LlmGenerationResult {
   modelProvider: LlmProvider;
   apiModelUsed: string;
   webSearchEnabled: boolean;
-  generationMode: 'api_web_search' | 'api_grounded_csv';
-  screenerDatasetHash: string | null;
+  generationMode: 'api_web_search';
   conciseRationaleEnforced: boolean;
   attempts: number;
-  rawResponsePreview: string;
 }
 
 export interface ProviderCallInput {
@@ -120,32 +115,6 @@ export function buildSystemPrompt(conciseMode: boolean): string {
     'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
     '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
   ].join('\n');
-}
-
-export function buildUserPrompt(params: {
-  promptText: string;
-  targetUniverse: string;
-  screenerCsvText?: string;
-}): { userPrompt: string; screenerHash: string | null } {
-  const parts = [
-    `Investment Prompt: ${params.promptText}`,
-    `Target NSE Universe: ${params.targetUniverse}`,
-  ];
-
-  let screenerHash: string | null = null;
-  if (params.screenerCsvText && params.screenerCsvText.trim().length > 0) {
-    const trimmedCsv = params.screenerCsvText.trim();
-    screenerHash = crypto.createHash('sha256').update(trimmedCsv).digest('hex');
-    const boundedCsv =
-      trimmedCsv.length > 48_000
-        ? `${trimmedCsv.slice(0, 48_000)}\n... [truncated]`
-        : trimmedCsv;
-    parts.push(
-      `Grounded Screener Dataset (SHA-256: ${screenerHash}):\nSelect ONLY from symbols present in this screener dataset when possible.\n\`\`\`csv\n${boundedCsv}\n\`\`\``
-    );
-  }
-
-  return { userPrompt: parts.join('\n\n'), screenerHash };
 }
 
 export function extractJsonObjectText(rawText: string): string {
@@ -319,18 +288,13 @@ export async function generatePortfolioWithLlm(
     req.provider
   );
   const systemPrompt = buildSystemPrompt(conciseMode);
-  const { userPrompt, screenerHash } = buildUserPrompt({
-    promptText: req.promptText,
-    targetUniverse: req.targetUniverse,
-    screenerCsvText: req.screenerCsvText,
-  });
+  const baseUserPrompt = `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`;
 
-  let lastRaw = '';
   let lastError: Error | null = null;
-  let currentPrompt = userPrompt;
+  let currentPrompt = baseUserPrompt;
 
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
-    lastRaw = await callProvider({
+    const raw = await callProvider({
       provider,
       apiModel,
       systemPrompt,
@@ -339,7 +303,7 @@ export async function generatePortfolioWithLlm(
     });
 
     try {
-      const parsed = parseAndValidateLlmJson(lastRaw, conciseMode);
+      const parsed = parseAndValidateLlmJson(raw, conciseMode);
       const effectiveModel =
         provider === 'openrouter' &&
         webSearchEnabled &&
@@ -354,17 +318,15 @@ export async function generatePortfolioWithLlm(
         modelProvider: provider,
         apiModelUsed: effectiveModel,
         webSearchEnabled,
-        generationMode: screenerHash ? 'api_grounded_csv' : 'api_web_search',
-        screenerDatasetHash: screenerHash,
+        generationMode: 'api_web_search',
         conciseRationaleEnforced: conciseMode,
         attempts: attempt,
-        rawResponsePreview: lastRaw.slice(0, 600),
       };
     } catch (err) {
       lastError =
         err instanceof Error ? err : new Error('Malformed LLM JSON response');
       currentPrompt = [
-        userPrompt,
+        baseUserPrompt,
         `Your previous output failed JSON/schema validation with error: ${lastError.message}.`,
         'Respond ONLY with valid raw JSON matching { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
       ].join('\n\n');

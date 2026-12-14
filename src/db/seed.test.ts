@@ -14,7 +14,7 @@ import {
 import { seedDatabase } from '../../scripts/seed';
 
 describe('PostgreSQL Schema & Deterministic Seed Script', () => {
-  it('creates all 6 Postgres tables and seeds 120+ symbols, 14m weekday prices, and 3 demo portfolios idempotently', async () => {
+  it('creates all 6 Postgres tables and seeds 120 equities, Nifty 500 benchmark, 14m weekday prices, and 3 demo portfolios idempotently', async () => {
     const client = new PGlite();
     for (const ddl of SCHEMA_DDL_STATEMENTS) {
       await client.exec(ddl);
@@ -26,11 +26,11 @@ describe('PostgreSQL Schema & Deterministic Seed Script', () => {
 
     expect(res1).toEqual(res2);
     expect(res1.equities).toBe(120);
-    expect(res1.benchmarks).toBe(7);
+    expect(res1.benchmarks).toBe(1);
     expect(res1.portfolios).toBe(3);
 
     const symbols = await db.select().from(nseSymbols);
-    expect(symbols.length).toBe(127);
+    expect(symbols.length).toBe(121);
 
     const seededPortfolios = await db.select().from(portfolios);
     expect(seededPortfolios.length).toBe(3);
@@ -47,7 +47,7 @@ describe('PostgreSQL Schema & Deterministic Seed Script', () => {
     )!;
 
     expect(p1.model_id).toBe('gemini-4-neon');
-    expect(p1.benchmark_symbol).toBe('HDFCSML250.NS');
+    expect(p1.benchmark_symbol).toBe('^CRSLDX');
     expect(p1.is_demo_seed).toBe(true);
 
     expect(p2.model_id).toBe('claude-fable-5-2');
@@ -55,7 +55,7 @@ describe('PostgreSQL Schema & Deterministic Seed Script', () => {
     expect(p2.is_demo_seed).toBe(true);
 
     expect(p3.model_id).toBe('gemini-4-neon');
-    expect(p3.benchmark_symbol).toBe('^CNX200');
+    expect(p3.benchmark_symbol).toBe('^CRSLDX');
     expect(p3.is_demo_seed).toBe(true);
 
     for (const [portfolio, expectedCount] of [

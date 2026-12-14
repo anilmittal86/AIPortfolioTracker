@@ -9,14 +9,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const sp = request.nextUrl.searchParams;
     const model = sp.get('model') ?? undefined;
-    const benchmarkOverride = sp.get('benchmark') ?? undefined;
     const search = sp.get('search') ?? undefined;
     const sort = sp.get('sort') ?? 'itd';
     const dir = sp.get('dir') === 'asc' ? 'asc' : 'desc';
 
     const data = await listPortfoliosSummary(getDb(), {
       model,
-      benchmarkOverride,
       search,
       sort,
       dir,

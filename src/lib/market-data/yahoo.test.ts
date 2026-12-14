@@ -1,14 +1,11 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
-import { dailyPrices, nseSymbols, syncLogs } from '@/db/schema';
+import { dailyPrices, syncLogs } from '@/db/schema';
 import {
-  importNseCsv,
-  parseNseConstituentCsv,
   syncIncrementalPrices,
   toNseSymbol,
   toYfTicker,
@@ -18,7 +15,8 @@ import {
 
 function makeChartResult(
   symbol: string,
-  bars: Array<{ date: string; adjclose: number }>
+  bars: Array<{ date: string; adjclose: number }>,
+  longName?: string
 ): ChartResultArray {
   return {
     meta: {
@@ -26,6 +24,7 @@ function makeChartResult(
       symbol,
       exchangeName: 'NSI',
       instrumentType: 'EQUITY',
+      longName,
       firstTradeDate: new Date('2020-01-01T03:45:00Z'),
       regularMarketTime: new Date('2026-12-11T10:00:00Z'),
       gmtoffset: 19800,
@@ -54,7 +53,7 @@ function makeChartResult(
   };
 }
 
-describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
+describe('Yahoo Finance v3 Market Data', () => {
   it('normalizes NSE tickers and preserves benchmark symbols', () => {
     expect(toYfTicker('reliance')).toBe('RELIANCE.NS');
     expect(toYfTicker('TCS.NS')).toBe('TCS.NS');
@@ -62,7 +61,7 @@ describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
     expect(toNseSymbol('CDSL.NS')).toBe('CDSL');
   });
 
-  it('verifies tickers in batches of 15 with retry and flags failed symbols', async () => {
+  it('verifies tickers in batches of 15, extracts companyName, retries transient errors, and flags failed symbols', async () => {
     let failOnce = true;
     const mockChart = vi.fn(async (symbol: string) => {
       if (symbol === 'BADTICKER.NS') {
@@ -72,10 +71,14 @@ describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
         failOnce = false;
         throw new Error('Transient 429');
       }
-      return makeChartResult(symbol, [
-        { date: '2026-12-10', adjclose: 1000 },
-        { date: '2026-12-11', adjclose: 1025.5 },
-      ]);
+      return makeChartResult(
+        symbol,
+        [
+          { date: '2026-12-10', adjclose: 1000 },
+          { date: '2026-12-11', adjclose: 1025.5 },
+        ],
+        symbol === 'TCS.NS' ? 'Tata Consultancy Services Limited' : undefined
+      );
     });
 
     const client: YahooChartClient = { chart: mockChart };
@@ -94,6 +97,9 @@ describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
 
     expect(res.verified.get('TCS.NS')?.adjClose).toBe(1025.5);
     expect(res.verified.get('TCS.NS')?.tradeDate).toBe('2026-12-11');
+    expect(res.verified.get('TCS.NS')?.companyName).toBe(
+      'Tata Consultancy Services Limited'
+    );
     expect(res.verified.size).toBe(17);
     expect(res.failed).toEqual(['BADTICKER.NS']);
   });
@@ -141,7 +147,7 @@ describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
     );
 
     expect(observedPeriod1.get('RELIANCE.NS')).toBe('2026-12-08');
-    expect(observedPeriod1.get('TCS.NS')).toBe('2025-10-07'); // 430d lookback
+    expect(observedPeriod1.get('TCS.NS')).toBe('2025-10-07');
     expect(syncRes.tickersSucceeded).toBe(2);
     expect(syncRes.tickersFailed).toEqual([]);
     expect(syncRes.rowsUpserted).toBe(5);
@@ -150,46 +156,6 @@ describe('Yahoo Finance v3 Market Data & NSE CSV Importer', () => {
     const logs = await db.select().from(syncLogs);
     expect(logs.length).toBe(1);
     expect(logs[0].status).toBe('SUCCESS');
-
-    await client.close();
-  });
-
-  it('parses NSE constituent CSVs with quoted commas and merges index_membership cleanly', async () => {
-    const client = new PGlite();
-    for (const ddl of SCHEMA_DDL_STATEMENTS) {
-      await client.exec(ddl);
-    }
-    const db = drizzle(client, { schema });
-
-    await db.insert(nseSymbols).values({
-      symbol: 'CDSL',
-      yf_ticker: 'CDSL.NS',
-      company_name: 'CDSL',
-      isin: null,
-      index_membership: ['NIFTY 500'],
-      sector: 'Financial Services',
-      is_active: true,
-    });
-
-    const csv = `\uFEFFCompany Name,Industry,Symbol,Series,ISIN Code
-"Central Depository Services (India) Ltd.",Financial Services,CDSL,EQ,INE736A01011
-"Larsen & Toubro, Ltd.",Construction,LT,EQ,INE018A01030
-`;
-
-    const parsed = parseNseConstituentCsv(csv, 'NIFTY SMALLCAP 250');
-    expect(parsed.length).toBe(2);
-    expect(parsed[1].company_name).toBe('Larsen & Toubro, Ltd.');
-
-    const res = await importNseCsv(db, csv, 'NIFTY SMALLCAP 250');
-    expect(res.upsertedSymbols).toBe(2);
-
-    const [cdsl] = await db
-      .select()
-      .from(nseSymbols)
-      .where(eq(nseSymbols.symbol, 'CDSL'));
-    expect(cdsl.index_membership).toContain('NIFTY 500');
-    expect(cdsl.index_membership).toContain('NIFTY SMALLCAP 250');
-    expect(cdsl.isin).toBe('INE736A01011');
 
     await client.close();
   });
