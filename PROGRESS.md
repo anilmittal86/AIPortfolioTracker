@@ -20,13 +20,21 @@
 - `src/middleware.ts`, `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/login/login-form.tsx`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/logout/route.ts`
 
 ### Next Concrete Step
-- Begin **Phase 2**: Implement `src/lib/market-data/yahoo.ts` (`yahoo-finance2` v3 incremental `chart()` sync, `verifyAndFetchLatestEod`, `importNseCsv`) and `src/lib/analytics/nav.ts` (weight validation/normalization, `T0` unit allocation, Base-100 NAV & Benchmark series, horizon mapping, Alpha, Contribution to Return, Max Drawdown) with comprehensive Vitest tests.
+- Begin **Phase 3**: Implement `src/lib/llm/router.ts`, `src/lib/portfolios/validator.ts`, Next.js App Router API endpoints, and `vercel.json` weekday cron.
 
-## Phase 2: Quantitative NAV Engine & `yahoo-finance2` EOD Sync Service
-- [ ] Implement `src/lib/market-data/yahoo.ts` (`new YahooFinance()` v3 client, `chart()` module `adjclose`, incremental Postgres fetch in chunks of 15 with retry/backoff & `AbortSignal.timeout(10000)`, `sync_logs`, `verifyAndFetchLatestEod`, `importNseCsv`)
-- [ ] Implement `src/lib/analytics/nav.ts` (weight validation `100.00% ± 0.01%`, pro-rata normalization, `T0` unit allocation, Base-100 NAV & benchmark series with missing-bar carry-forward, `1M`/`3M`/`6M`/`1Y`/`ITD` returns returning `null` if elapsed < horizon, Alpha, Contribution to Return, Max Drawdown)
-- [ ] Write comprehensive Vitest unit tests in `src/lib/analytics/nav.test.ts` and market-data tests
-- [ ] Run `npm run typecheck`, `npm run lint`, `npm test`, update `PROGRESS.md`, and commit Phase 2
+## Phase 2: Quantitative NAV Engine & `yahoo-finance2` EOD Sync Service [COMPLETE]
+- [x] Implemented `src/lib/market-data/yahoo.ts` (`new YahooFinance()` v3 client, `chart()` module `adjclose`, incremental Postgres fetch in chunks of 15 with retry/backoff & `AbortSignal.timeout(10000)`, `sync_logs`, `verifyAndFetchLatestEod`, `importNseCsv`)
+- [x] Implemented `src/lib/analytics/nav.ts` (weight validation `100.00% ± 0.01%`, pro-rata normalization, `T0` unit allocation, Base-100 NAV & benchmark series with missing-bar carry-forward, `1M`/`3M`/`6M`/`1Y`/`ITD` returns returning `null` if elapsed < horizon, Alpha, Contribution to Return, Max Drawdown)
+- [x] Wrote comprehensive Vitest unit tests in `src/lib/analytics/nav.test.ts` and `src/lib/market-data/yahoo.test.ts`
+
+### Phase 2 Verification Output
+- `npm run typecheck`: passed (`tsc --noEmit`)
+- `npm run lint`: passed (`eslint .`)
+- `npm test`: 5 test files, 16 tests passed in 3.00s (`nav.test.ts`: 5, `yahoo.test.ts`: 4, `auth.test.ts`: 4, `benchmarks.test.ts`: 2, `seed.test.ts`: 1)
+
+### Phase 2 Artifacts
+- `src/lib/market-data/yahoo.ts`, `src/lib/market-data/yahoo.test.ts`
+- `src/lib/analytics/nav.ts`, `src/lib/analytics/nav.test.ts`
 
 ## Phase 3: Web-Search-Enabled LLM Router & Next.js API Routes
 - [ ] Implement `src/lib/llm/router.ts` (Google GenAI Search grounding, Anthropic web search tool, OpenRouter/OpenAI-compatible `:online`, strict Zod parsing, `<=15` word rationale limits for `>=50` stocks, malformed JSON retry, `api_grounded_csv`)
