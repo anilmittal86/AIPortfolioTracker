@@ -10,6 +10,7 @@ import {
   formatTimestampCompact,
 } from '@/lib/format';
 import { MODEL_PRESETS } from '@/lib/llm/models';
+import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
 import type { PortfolioSummaryItem } from '@/lib/portfolios/service';
 
 const SAMPLE_MANUAL_JSON = `[
@@ -39,15 +40,18 @@ export function AdminClient({
   ]);
   const [showManual, setShowManual] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
+  const [manualPromptText, setManualPromptText] = useState('');
   const [manualModelId, setManualModelId] = useState('gemini-4-neon');
   const [manualJsonText, setManualJsonText] = useState(SAMPLE_MANUAL_JSON);
 
   // Section 2: Preview & Lock
-  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
   const [previews, setPreviews] = useState<PreviewItemResponse[]>([]);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
   const [lockingModelId, setLockingModelId] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [lockError, setLockError] = useState<string | null>(null);
 
   // Section 3: Manage & Sync
   const [portfolios, setPortfolios] =
@@ -72,18 +76,19 @@ export function AdminClient({
 
   async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setFormError(null);
+    setApiError(null);
+    setLockError(null);
 
     if (!promptText.trim()) {
-      setFormError('Enter an investment prompt first.');
+      setApiError('Enter an investment prompt first.');
       return;
     }
     if (selectedModels.length === 0) {
-      setFormError('Select at least one model.');
+      setApiError('Select at least one model.');
       return;
     }
 
-    setLoadingPreview(true);
+    setLoadingMode('api');
     try {
       const res = await fetch('/api/portfolios/preview', {
         method: 'POST',
@@ -99,61 +104,63 @@ export function AdminClient({
         previews?: PreviewItemResponse[];
       };
       if (!res.ok) {
-        setFormError(body.error ?? 'Failed to generate portfolio preview.');
+        setApiError(body.error ?? 'Failed to generate portfolio preview.');
       } else {
         setPreviews(body.previews ?? []);
         setActivePreviewIdx(0);
       }
     } catch {
-      setFormError('Network error while generating portfolio.');
+      setApiError('Network error while generating portfolio.');
     } finally {
-      setLoadingPreview(false);
+      setLoadingMode(null);
     }
   }
 
   async function handleManualValidate() {
-    setFormError(null);
-    if (!promptText.trim()) {
-      setFormError('Enter the verbatim prompt in the Prompt box above.');
-      return;
-    }
+    setManualError(null);
+    setLockError(null);
 
-    let parsedHoldings: unknown;
+    let parsed: ReturnType<typeof parseManualPortfolioJson>;
     try {
-      const parsed = JSON.parse(manualJsonText);
-      parsedHoldings = Array.isArray(parsed)
-        ? parsed
-        : (parsed as { holdings?: unknown }).holdings;
-      if (!Array.isArray(parsedHoldings)) {
-        throw new Error('JSON must be an array of holdings.');
-      }
+      parsed = parseManualPortfolioJson(manualJsonText);
     } catch (err) {
-      setFormError(
+      setManualError(
         err instanceof Error ? err.message : 'Invalid JSON payload.'
       );
       return;
     }
 
-    setLoadingPreview(true);
-    try {
-      const modelId = manualModelId.trim() || 'manual-import';
-      const title =
-        manualTitle.trim() || promptText.trim().slice(0, 64);
+    const effectivePrompt =
+      manualPromptText.trim() ||
+      parsed.prompt_text ||
+      promptText.trim() ||
+      manualTitle.trim() ||
+      parsed.title ||
+      'Manual JSON import';
+    const effectiveModel =
+      manualModelId.trim() || parsed.model_id || 'manual-import';
+    const effectiveTitle = (
+      manualTitle.trim() ||
+      parsed.title ||
+      effectivePrompt
+    ).slice(0, 140);
 
+    setLoadingMode('manual');
+    try {
       const res = await fetch('/api/portfolios/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'manual',
-          title,
-          prompt_text: promptText.trim(),
-          model_id: modelId,
-          model_provider: modelId.includes('claude')
+          title: effectiveTitle,
+          prompt_text: effectivePrompt,
+          model_id: effectiveModel,
+          model_provider: effectiveModel.toLowerCase().includes('claude')
             ? 'anthropic'
-            : modelId.includes('gemini')
+            : effectiveModel.toLowerCase().includes('gemini')
               ? 'google'
               : 'manual',
-          holdings: parsedHoldings,
+          holdings: parsed.holdings,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -161,15 +168,15 @@ export function AdminClient({
         previews?: PreviewItemResponse[];
       };
       if (!res.ok) {
-        setFormError(body.error ?? 'Failed to validate manual JSON.');
+        setManualError(body.error ?? 'Failed to validate manual JSON.');
       } else {
         setPreviews(body.previews ?? []);
         setActivePreviewIdx(0);
       }
     } catch {
-      setFormError('Network error while validating JSON.');
+      setManualError('Network error while validating JSON.');
     } finally {
-      setLoadingPreview(false);
+      setLoadingMode(null);
     }
   }
 
@@ -177,7 +184,7 @@ export function AdminClient({
     item: Extract<PreviewItemResponse, { status: 'ok' }>
   ) {
     setLockingModelId(item.model_id);
-    setFormError(null);
+    setLockError(null);
     const p = item.preview;
 
     try {
@@ -204,7 +211,7 @@ export function AdminClient({
         portfolio?: { slug: string };
       };
       if (!res.ok || !body.portfolio) {
-        setFormError(body.error ?? 'Failed to lock portfolio.');
+        setLockError(body.error ?? 'Failed to lock portfolio.');
         setLockingModelId(null);
         return;
       }
@@ -212,7 +219,7 @@ export function AdminClient({
       router.push(`/portfolio/${body.portfolio.slug}`);
       router.refresh();
     } catch {
-      setFormError('Network error while locking portfolio.');
+      setLockError('Network error while locking portfolio.');
       setLockingModelId(null);
     }
   }
@@ -328,17 +335,19 @@ export function AdminClient({
               })}
             </div>
 
-            {formError ? (
-              <p className="text-xs text-[#B91C1C]">{formError}</p>
+            {apiError ? (
+              <p className="text-xs text-[#B91C1C]">{apiError}</p>
             ) : null}
 
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="submit"
-                disabled={loadingPreview}
+                disabled={loadingMode !== null}
                 className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {loadingPreview ? 'Generating & Verifying...' : 'Generate Portfolio'}
+                {loadingMode === 'api'
+                  ? 'Generating & Verifying...'
+                  : 'Generate Portfolio'}
               </button>
             </div>
           </form>
@@ -375,6 +384,15 @@ export function AdminClient({
                 </div>
 
                 <textarea
+                  rows={2}
+                  value={manualPromptText}
+                  onChange={(e) => setManualPromptText(e.target.value)}
+                  placeholder="Verbatim prompt (optional — defaults to title if omitted)"
+                  aria-label="Manual prompt text"
+                  className="w-full rounded border border-[#EAEAEA] bg-white p-2.5 text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+                />
+
+                <textarea
                   rows={6}
                   value={manualJsonText}
                   onChange={(e) => setManualJsonText(e.target.value)}
@@ -382,13 +400,17 @@ export function AdminClient({
                   className="w-full rounded border border-[#EAEAEA] bg-white p-2.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
                 />
 
+                {manualError ? (
+                  <p className="text-xs text-[#B91C1C]">{manualError}</p>
+                ) : null}
+
                 <button
                   type="button"
-                  disabled={loadingPreview}
+                  disabled={loadingMode !== null}
                   onClick={handleManualValidate}
                   className="h-8 rounded border border-[#EAEAEA] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111] disabled:opacity-50"
                 >
-                  Validate JSON
+                  {loadingMode === 'manual' ? 'Validating...' : 'Validate JSON'}
                 </button>
               </div>
             ) : null}
@@ -499,6 +521,10 @@ export function AdminClient({
                   </p>
                 ) : null}
 
+                {lockError ? (
+                  <p className="text-xs text-[#B91C1C]">{lockError}</p>
+                ) : null}
+
                 <div className="flex items-center gap-4 pt-1">
                   <button
                     type="button"
@@ -515,7 +541,10 @@ export function AdminClient({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPreviews([])}
+                    onClick={() => {
+                      setPreviews([]);
+                      setLockError(null);
+                    }}
                     className="text-xs text-[#6B7280] hover:text-[#111111]"
                   >
                     Discard

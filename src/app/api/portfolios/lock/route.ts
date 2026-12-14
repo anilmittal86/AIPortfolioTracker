@@ -9,8 +9,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const lockRequestSchema = z.object({
-  title: z.string().trim().min(2).max(140),
-  prompt_text: z.string().trim().min(3),
+  title: z.string().trim().min(1).max(140),
+  prompt_text: z.string().trim().min(1),
   model_id: z.string().trim().min(1),
   model_provider: z.string().trim().min(1),
   web_search_enabled: z.boolean().default(true),
@@ -20,7 +20,7 @@ const lockRequestSchema = z.object({
       z.object({
         symbol: z.string().trim().min(1),
         weight_pct: z.coerce.number().positive().max(100),
-        rationale: z.string().trim().min(1),
+        rationale: z.string().trim().min(1).default('Model selection'),
       })
     )
     .min(1)

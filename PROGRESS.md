@@ -19,5 +19,11 @@
 - `npm run build`: passed (`next build` 15.5.29; `/`, `/admin`, `/login`, `/portfolio/[slug]`, and 7 API routes + Middleware compiled cleanly)
 - `npm run db:seed`: seeded Neon `morning-shape-61211281` (`120` equities, `^CRSLDX`, `36,663` prices, `3` demo portfolios)
 
+## Manual JSON Import Fix on `/admin` [COMPLETE]
+- [x] Added `src/lib/portfolios/manual-json.ts` + `src/lib/portfolios/manual-json.test.ts` to parse raw JSON arrays/objects (stripping optional markdown fences and trailing commas, accepting `weight_pct` `%` strings, `symbol`/`ticker`/`nse_symbol` aliases, optional `title`/`prompt_text`/`model_id`)
+- [x] Updated `src/components/admin-client.tsx` so `Validate JSON` works independently of the top API `Prompt` box, provides its own optional prompt input, and displays `apiError`, `manualError`, and `lockError` in their respective sections
+- [x] Relaxed `title` / `prompt_text` minimum lengths in `src/app/api/portfolios/preview/route.ts` and `src/app/api/portfolios/lock/route.ts`
+- [x] `npm test`: 10 test files, 22 tests passed (after fix)
+
 ### Next Concrete Step
-- Run `npm run dev` to inspect `/`, `/portfolio/[slug]`, and `/admin` locally, or push to GitHub and deploy to Vercel.
+- Deploy latest `main` commit on Vercel and verify `/admin` manual JSON validation + lock live.

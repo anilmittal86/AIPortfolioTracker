@@ -24,8 +24,8 @@ const apiPreviewSchema = z.object({
 
 const manualPreviewSchema = z.object({
   mode: z.literal('manual'),
-  title: z.string().trim().min(2).max(140),
-  prompt_text: z.string().trim().min(3),
+  title: z.string().trim().min(1).max(140),
+  prompt_text: z.string().trim().min(1),
   model_id: z.string().trim().min(1),
   model_provider: z.string().trim().default('manual'),
   holdings: z.array(holdingInputSchema).min(1).max(250),
