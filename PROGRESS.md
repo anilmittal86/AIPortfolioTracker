@@ -20,7 +20,7 @@
 - `src/middleware.ts`, `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/login/login-form.tsx`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/logout/route.ts`
 
 ### Next Concrete Step
-- Begin **Phase 3**: Implement `src/lib/llm/router.ts`, `src/lib/portfolios/validator.ts`, Next.js App Router API endpoints, and `vercel.json` weekday cron.
+- Begin **Phase 4**: Build the Swiss-editorial UI views (`/`, `/portfolio/[slug]`, `/new`, and `/login`) adhering strictly to Section 4 of `AGENTS.md`.
 
 ## Phase 2: Quantitative NAV Engine & `yahoo-finance2` EOD Sync Service [COMPLETE]
 - [x] Implemented `src/lib/market-data/yahoo.ts` (`new YahooFinance()` v3 client, `chart()` module `adjclose`, incremental Postgres fetch in chunks of 15 with retry/backoff & `AbortSignal.timeout(10000)`, `sync_logs`, `verifyAndFetchLatestEod`, `importNseCsv`)
@@ -36,11 +36,21 @@
 - `src/lib/market-data/yahoo.ts`, `src/lib/market-data/yahoo.test.ts`
 - `src/lib/analytics/nav.ts`, `src/lib/analytics/nav.test.ts`
 
-## Phase 3: Web-Search-Enabled LLM Router & Next.js API Routes
-- [ ] Implement `src/lib/llm/router.ts` (Google GenAI Search grounding, Anthropic web search tool, OpenRouter/OpenAI-compatible `:online`, strict Zod parsing, `<=15` word rationale limits for `>=50` stocks, malformed JSON retry, `api_grounded_csv`)
-- [ ] Implement `src/lib/portfolios/validator.ts` (`nse_symbols` + live `yahoo-finance2` validation, `rejected_symbols_json`, `out_of_universe_symbols_json`)
-- [ ] Implement API routes (`GET /api/portfolios`, `GET /api/portfolios/[slug]`, `POST /api/portfolios/preview`, `POST /api/portfolios/lock`, `POST /api/sync/prices`, `GET /api/cron/update-nav`, `POST /api/sync/universe`, `DELETE /api/portfolios/[slug]`) and `vercel.json` (`0 12 * * 1-5` UTC)
-- [ ] Add API & validator tests, run `npm run typecheck`, `npm run lint`, `npm test`, update `PROGRESS.md`, and commit Phase 3
+## Phase 3: Web-Search-Enabled LLM Router & Next.js API Routes [COMPLETE]
+- [x] Implemented `src/lib/llm/router.ts` (Google GenAI Search grounding, Anthropic web search tool, OpenRouter/OpenAI-compatible `:online`, strict Zod parsing, `<=15` word rationale limits for `>=50` stocks, malformed JSON retry, `api_grounded_csv` SHA-256 dataset hashing)
+- [x] Implemented `src/lib/portfolios/validator.ts` & `src/lib/portfolios/service.ts` (`nse_symbols` + live `yahoo-finance2` validation, `rejected_symbols_json`, `out_of_universe_symbols_json`, `T0` lock, benchmark override rebasing, incremental EOD refresh)
+- [x] Implemented all 8 API routes (`GET /api/portfolios`, `GET /api/portfolios/[slug]`, `DELETE /api/portfolios/[slug]`, `POST /api/portfolios/preview`, `POST /api/portfolios/lock`, `POST /api/sync/prices`, `GET /api/cron/update-nav`, `POST /api/sync/universe`) and `vercel.json` (`0 12 * * 1-5` UTC)
+- [x] Added Vitest suites in `src/lib/llm/router.test.ts`, `src/lib/portfolios/validator.test.ts`, and `src/app/api/cron/update-nav/route.test.ts`
+
+### Phase 3 Verification Output
+- `npm run typecheck`: passed (`tsc --noEmit`)
+- `npm run lint`: passed (`eslint .`)
+- `npm test`: 8 test files, 21 tests passed (`benchmarks`, `auth`, `nav`, `yahoo`, `seed`, `router`, `validator`, `cron/update-nav`)
+
+### Phase 3 Artifacts
+- `vercel.json`, `src/lib/llm/router.ts`, `src/lib/llm/router.test.ts`
+- `src/lib/portfolios/validator.ts`, `src/lib/portfolios/validator.test.ts`, `src/lib/portfolios/service.ts`
+- `src/app/api/portfolios/route.ts`, `src/app/api/portfolios/[slug]/route.ts`, `src/app/api/portfolios/preview/route.ts`, `src/app/api/portfolios/lock/route.ts`, `src/app/api/sync/prices/route.ts`, `src/app/api/cron/update-nav/route.ts`, `src/app/api/cron/update-nav/route.test.ts`, `src/app/api/sync/universe/route.ts`
 
 ## Phase 4: Minimalist Swiss-Editorial Frontend
 - [ ] Build `/login` password screen
