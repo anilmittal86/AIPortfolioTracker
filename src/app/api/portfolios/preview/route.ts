@@ -20,6 +20,10 @@ const apiPreviewSchema = z.object({
   mode: z.literal('api'),
   prompt_text: z.string().trim().min(5),
   models: z.array(z.string().trim().min(1)).min(1).max(4),
+  providers: z
+    .record(z.enum(['google', 'anthropic', 'openrouter', 'openai']))
+    .optional(),
+  api_models: z.record(z.string().trim().min(1)).optional(),
 });
 
 const manualPreviewSchema = z.object({
@@ -101,6 +105,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const llmRes = await generatePortfolioWithLlm({
           promptText: payload.prompt_text,
           modelId,
+          provider: payload.providers?.[modelId],
+          apiModel: payload.api_models?.[modelId],
           webSearchEnabled: true,
         });
 

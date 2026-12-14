@@ -28,6 +28,7 @@ export interface LlmGenerationRequest {
   promptText: string;
   modelId: string;
   provider?: LlmProvider;
+  apiModel?: string;
   webSearchEnabled?: boolean;
   maxRetries?: number;
 }
@@ -67,8 +68,12 @@ export function detectRequestedStockCount(promptText: string): number | null {
 
 export function resolveModelAndProvider(
   modelId: string,
-  explicitProvider?: LlmProvider
+  explicitProvider?: LlmProvider,
+  explicitApiModel?: string
 ): { provider: LlmProvider; apiModel: string } {
+  if (explicitProvider && explicitApiModel) {
+    return { provider: explicitProvider, apiModel: explicitApiModel };
+  }
   const preset = MODEL_PRESETS.find((m) => m.id === modelId);
   if (preset) {
     let apiModel = preset.apiModel;
@@ -254,14 +259,20 @@ export async function defaultProviderCaller(
   if (!openaiKey) {
     throw new Error('OPENAI_API_KEY is not configured.');
   }
+  const baseUrl = process.env.OPENAI_BASE_URL?.trim() || undefined;
   const openaiClient = new OpenAI({
     apiKey: openaiKey,
-    baseURL: process.env.OPENAI_BASE_URL?.trim() || undefined,
+    baseURL: baseUrl,
   });
+  const isReasoningModel = /^(?:o[134](?:\b|-)|gpt-5(?:\b|-))/i.test(
+    input.apiModel
+  );
   const completion = await openaiClient.chat.completions.create({
     model: input.apiModel,
-    temperature: 0.1,
-    max_tokens: 8192,
+    ...(isReasoningModel ? {} : { temperature: 0.1 }),
+    ...(isReasoningModel && !baseUrl
+      ? { max_completion_tokens: 8192 }
+      : { max_tokens: 8192 }),
     messages: [
       { role: 'system', content: input.systemPrompt },
       { role: 'user', content: input.userPrompt },
@@ -285,7 +296,8 @@ export async function generatePortfolioWithLlm(
 
   const { provider, apiModel } = resolveModelAndProvider(
     req.modelId,
-    req.provider
+    req.provider,
+    req.apiModel
   );
   const systemPrompt = buildSystemPrompt(conciseMode);
   const baseUserPrompt = `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`;

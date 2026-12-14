@@ -25,5 +25,9 @@
 - [x] Relaxed `title` / `prompt_text` minimum lengths in `src/app/api/portfolios/preview/route.ts` and `src/app/api/portfolios/lock/route.ts`
 - [x] `npm test`: 10 test files, 22 tests passed (after fix)
 
+## Dynamic API-Key Model Discovery [COMPLETE]
+- [x] Added `src/lib/llm/discovery.ts` + `src/lib/llm/discovery.test.ts` + `GET /api/llm/models` (`src/app/api/llm/models/route.ts`) to inspect configured provider API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`) and dynamically list live models from only those active providers (with TTL cache and curated fallbacks)
+- [x] Wired `discoverAvailableModels()` into `src/app/admin/page.tsx` and `src/components/admin-client.tsx` (with active-key display, inline `Refresh models`, and explicit `providers` map on `POST /api/portfolios/preview`)
+
 ### Next Concrete Step
-- Deploy latest `main` commit on Vercel and verify `/admin` manual JSON validation + lock live.
+- Deploy latest `main` commit on Vercel; configured provider keys will populate `/admin` model pills automatically.

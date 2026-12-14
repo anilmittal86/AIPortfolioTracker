@@ -9,7 +9,11 @@ import {
   formatModelLabel,
   formatTimestampCompact,
 } from '@/lib/format';
-import { MODEL_PRESETS } from '@/lib/llm/models';
+import {
+  formatProviderLabel,
+  type AvailableModelsResult,
+  type LlmProvider,
+} from '@/lib/llm/models';
 import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
 import type { PortfolioSummaryItem } from '@/lib/portfolios/service';
 
@@ -23,21 +27,29 @@ const SAMPLE_MANUAL_JSON = `[
 interface AdminClientProps {
   initialPortfolios: PortfolioSummaryItem[];
   initialLastSyncAt: string | null;
+  initialAvailableModels: AvailableModelsResult;
   passwordGateEnabled: boolean;
 }
 
 export function AdminClient({
   initialPortfolios,
   initialLastSyncAt,
+  initialAvailableModels,
   passwordGateEnabled,
 }: AdminClientProps) {
   const router = useRouter();
 
   // Section 1: Add Portfolio
+  const [availableModels, setAvailableModels] = useState<AvailableModelsResult>(
+    initialAvailableModels
+  );
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [promptText, setPromptText] = useState('');
-  const [selectedModels, setSelectedModels] = useState<string[]>([
-    'gemini-4-neon',
-  ]);
+  const [selectedModels, setSelectedModels] = useState<string[]>(() =>
+    initialAvailableModels.models.length > 0
+      ? [initialAvailableModels.models[0].id]
+      : []
+  );
   const [showManual, setShowManual] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualPromptText, setManualPromptText] = useState('');
@@ -74,11 +86,40 @@ export function AdminClient({
     );
   }
 
+  async function handleRefreshModels() {
+    setRefreshingModels(true);
+    setApiError(null);
+    try {
+      const res = await fetch('/api/llm/models?refresh=1', {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const next = (await res.json()) as AvailableModelsResult;
+      setAvailableModels(next);
+      setSelectedModels((prev) => {
+        const validIds = new Set(next.models.map((m) => m.id));
+        const kept = prev.filter((id) => validIds.has(id));
+        if (kept.length > 0) return kept;
+        return next.models.length > 0 ? [next.models[0].id] : [];
+      });
+    } catch {
+      setApiError('Network error while checking available models.');
+    } finally {
+      setRefreshingModels(false);
+    }
+  }
+
   async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setApiError(null);
     setLockError(null);
 
+    if (availableModels.models.length === 0) {
+      setApiError(
+        'No LLM API keys configured on the server. Add a provider key or paste JSON manually below.'
+      );
+      return;
+    }
     if (!promptText.trim()) {
       setApiError('Enter an investment prompt first.');
       return;
@@ -86,6 +127,16 @@ export function AdminClient({
     if (selectedModels.length === 0) {
       setApiError('Select at least one model.');
       return;
+    }
+
+    const providers: Record<string, LlmProvider> = {};
+    const apiModels: Record<string, string> = {};
+    for (const modelId of selectedModels) {
+      const hit = availableModels.models.find((m) => m.id === modelId);
+      if (hit) {
+        providers[modelId] = hit.provider;
+        apiModels[modelId] = hit.apiModel;
+      }
     }
 
     setLoadingMode('api');
@@ -97,6 +148,8 @@ export function AdminClient({
           mode: 'api',
           prompt_text: promptText.trim(),
           models: selectedModels,
+          providers,
+          api_models: apiModels,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -315,25 +368,67 @@ export function AdminClient({
               className="w-full rounded border border-[#EAEAEA] bg-white p-3.5 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
             />
 
-            <div className="flex flex-wrap items-center gap-2">
-              {MODEL_PRESETS.map((preset) => {
-                const checked = selectedModels.includes(preset.id);
-                return (
+            {availableModels.models.length > 0 ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {availableModels.models.map((preset) => {
+                    const checked = selectedModels.includes(preset.id);
+                    return (
+                      <button
+                        key={`${preset.provider}-${preset.id}`}
+                        type="button"
+                        title={`${formatProviderLabel(preset.provider)} · ${preset.apiModel}`}
+                        onClick={() => toggleModel(preset.id)}
+                        className={`rounded border px-3 py-1.5 text-xs transition-colors ${
+                          checked
+                            ? 'border-[#111111] bg-[#111111] text-white'
+                            : 'border-[#EAEAEA] bg-white text-[#6B7280] hover:border-[#111111] hover:text-[#111111]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#9CA3AF]">
+                  <span>
+                    Active keys:{' '}
+                    {availableModels.configuredProviders
+                      .map(formatProviderLabel)
+                      .join(', ')}
+                  </span>
                   <button
-                    key={preset.id}
                     type="button"
-                    onClick={() => toggleModel(preset.id)}
-                    className={`rounded border px-3 py-1.5 text-xs transition-colors ${
-                      checked
-                        ? 'border-[#111111] bg-[#111111] text-white'
-                        : 'border-[#EAEAEA] bg-white text-[#6B7280] hover:border-[#111111] hover:text-[#111111]'
-                    }`}
+                    disabled={refreshingModels}
+                    onClick={handleRefreshModels}
+                    className="underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
                   >
-                    {preset.label}
+                    {refreshingModels ? 'Refreshing...' : 'Refresh models'}
                   </button>
-                );
-              })}
-            </div>
+                </div>
+                {availableModels.warnings.map((w, i) => (
+                  <p key={i} className="text-xs text-[#6B7280]">
+                    {w}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-3 py-2.5 text-xs text-[#6B7280]">
+                <span>
+                  No LLM API keys configured (GEMINI_API_KEY, ANTHROPIC_API_KEY,
+                  OPENROUTER_API_KEY, or OPENAI_API_KEY). Add one to generate
+                  via API, or paste JSON manually below.
+                </span>
+                <button
+                  type="button"
+                  disabled={refreshingModels}
+                  onClick={handleRefreshModels}
+                  className="shrink-0 underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
+                >
+                  {refreshingModels ? 'Checking...' : 'Refresh'}
+                </button>
+              </div>
+            )}
 
             {apiError ? (
               <p className="text-xs text-[#B91C1C]">{apiError}</p>
@@ -342,8 +437,10 @@ export function AdminClient({
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="submit"
-                disabled={loadingMode !== null}
-                className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                disabled={
+                  loadingMode !== null || availableModels.models.length === 0
+                }
+                className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 {loadingMode === 'api'
                   ? 'Generating & Verifying...'
@@ -437,7 +534,9 @@ export function AdminClient({
                           : 'text-[#6B7280]'
                       }`}
                     >
-                      {formatModelLabel(item.model_id)}
+                      {availableModels.models.find(
+                        (m) => m.id === item.model_id
+                      )?.label ?? formatModelLabel(item.model_id)}
                     </button>
                   ))}
                 </div>

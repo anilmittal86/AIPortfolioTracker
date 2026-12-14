@@ -1,6 +1,7 @@
 import { AdminClient } from '@/components/admin-client';
 import { getDb } from '@/db';
 import { isPasswordGateEnabled } from '@/lib/auth';
+import { discoverAvailableModels } from '@/lib/llm/discovery';
 import {
   listPortfoliosSummary,
   type PortfolioSummaryItem,
@@ -10,23 +11,22 @@ export const dynamic = 'force-dynamic';
 
 export default async function AdminPage() {
   const passwordGateEnabled = isPasswordGateEnabled();
-  let portfolios: PortfolioSummaryItem[] = [];
-  let lastSyncAt: string | null = null;
 
-  if (process.env.DATABASE_URL?.trim()) {
-    try {
-      const summary = await listPortfoliosSummary(getDb());
-      portfolios = summary.portfolios;
-      lastSyncAt = summary.last_sync_at;
-    } catch {
-      portfolios = [];
-    }
-  }
+  const [summaryResult, availableModels] = await Promise.all([
+    process.env.DATABASE_URL?.trim()
+      ? listPortfoliosSummary(getDb()).catch(() => null)
+      : Promise.resolve(null),
+    discoverAvailableModels(),
+  ]);
+
+  const portfolios: PortfolioSummaryItem[] = summaryResult?.portfolios ?? [];
+  const lastSyncAt: string | null = summaryResult?.last_sync_at ?? null;
 
   return (
     <AdminClient
       initialPortfolios={portfolios}
       initialLastSyncAt={lastSyncAt}
+      initialAvailableModels={availableModels}
       passwordGateEnabled={passwordGateEnabled}
     />
   );
