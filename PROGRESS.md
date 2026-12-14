@@ -20,7 +20,7 @@
 - `src/middleware.ts`, `src/app/globals.css`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/login/login-form.tsx`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/logout/route.ts`
 
 ### Next Concrete Step
-- Begin **Phase 5**: Create `.env.example` and `README.md` with Vercel + Neon/Supabase deployment instructions, run full verification (`typecheck`, `lint`, `test`, `build`), finalize `PROGRESS.md`, and create the final git commit.
+- All 5 sequential phases are complete and verified. Ready for deployment to Vercel and Neon/Supabase PostgreSQL.
 
 ## Phase 2: Quantitative NAV Engine & `yahoo-finance2` EOD Sync Service [COMPLETE]
 - [x] Implemented `src/lib/market-data/yahoo.ts` (`new YahooFinance()` v3 client, `chart()` module `adjclose`, incremental Postgres fetch in chunks of 15 with retry/backoff & `AbortSignal.timeout(10000)`, `sync_logs`, `verifyAndFetchLatestEod`, `importNseCsv`)
@@ -69,7 +69,17 @@
 - `src/components/nav-chart.tsx`, `src/components/sync-universe-modal.tsx`, `src/components/dashboard-client.tsx`, `src/components/portfolio-detail-client.tsx`, `src/components/new-portfolio-client.tsx`
 - `src/app/page.tsx`, `src/app/portfolio/[slug]/page.tsx`, `src/app/new/page.tsx`
 
-## Phase 5: Verification, Build Check & Vercel Deployment Guide
-- [ ] Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` cleanly
-- [ ] Create `.env.example` and concise `README.md` with GitHub/Neon/Supabase/Vercel deployment guide
-- [ ] Finalize `PROGRESS.md` and create final git commit
+## Phase 5: Verification, Build Check & Vercel Deployment Guide [COMPLETE]
+- [x] Added end-to-end API route smoke tests (`src/app/api/portfolios/route.test.ts`) verifying seeded leaderboard + 100-stock detail view + benchmark override against PostgreSQL
+- [x] Created `.env.example` (`DATABASE_URL`, `APP_PASSWORD`, `CRON_SECRET`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`)
+- [x] Created `README.md` with step-by-step GitHub, Neon/Supabase Postgres, Vercel deployment, cron, seeding, and NSE CSV upload instructions
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (9 test files, 23 tests passed), and `npm run build` (`next build` 15.5.29) pass cleanly with zero warnings or errors
+
+### Phase 5 Verification Output
+- `npm run typecheck`: passed (`tsc --noEmit`)
+- `npm run lint`: passed (`eslint .`)
+- `npm test`: 9 test files, 23 tests passed in 3.91s
+- `npm run build`: passed (`next build` 15.5.29, compiled `/`, `/login`, `/new`, `/portfolio/[slug]`, 8 API routes, and `src/middleware.ts`)
+
+### Phase 5 Artifacts
+- `.env.example`, `README.md`, `src/app/api/portfolios/route.test.ts`, `PROGRESS.md`
