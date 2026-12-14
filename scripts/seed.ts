@@ -1,5 +1,8 @@
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
 import { eq, sql } from 'drizzle-orm';
+
+loadEnv({ path: '.env.local' });
+loadEnv();
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { getDb } from '@/db';
 import {
