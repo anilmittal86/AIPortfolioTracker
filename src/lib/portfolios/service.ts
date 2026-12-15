@@ -28,6 +28,8 @@ import {
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import {
   addCalendarDays,
+  hasBenchmarkJumpContamination,
+  rebackfillBenchmarkPrices,
   syncIncrementalPrices,
   toNseSymbol,
   toYfTicker,
@@ -460,7 +462,11 @@ export async function lockValidatedPortfolio(
       ...preview.valid_holdings.map((h) => h.yf_ticker),
       preview.benchmark_symbol,
     ];
-    const pricesMap = await loadPricesMap(tx, allTickers, t0Date);
+    const pricesMap = await loadPricesMap(
+      tx,
+      allTickers,
+      addCalendarDays(t0Date, -14)
+    );
     const allocated: AllocatedHolding[] = preview.valid_holdings.map((h) => ({
       symbol: h.symbol,
       yf_ticker: h.yf_ticker,
@@ -579,35 +585,105 @@ export async function refreshAllPortfoliosAndPrices(
     todayIso?: string;
     batchDelayMs?: number;
     retryDelayMs?: number;
+    forceBenchmarkRebackfill?: boolean;
   }
 ): Promise<{
   sync: SyncPricesResult;
   portfoliosUpdated: number;
+  benchmarkRebackfilled: boolean;
 }> {
+  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
   const allPortfolios = await db.select().from(portfolios);
   const allHoldings = await db.select().from(portfolioHoldings);
 
-  const tickerSet = new Set<string>([NIFTY_500_BENCHMARK.yfTicker]);
+  const equityTickers = new Set<string>();
   for (const h of allHoldings) {
-    tickerSet.add(h.yf_ticker);
+    equityTickers.add(h.yf_ticker);
   }
 
-  const sync = await syncIncrementalPrices(db, Array.from(tickerSet), {
-    client: options?.yahooClient,
-    todayIso: options?.todayIso,
-    batchDelayMs: options?.batchDelayMs ?? 150,
-    retryDelayMs: options?.retryDelayMs,
-  });
+  const shouldRebackfill =
+    Boolean(options?.forceBenchmarkRebackfill) ||
+    (await hasBenchmarkJumpContamination(db, benchmarkTicker, 12));
+
+  let benchmarkRebackfilled = false;
+  let benchmarkRowsUpserted = 0;
+  let benchmarkLatestDate: string | null = null;
+
+  if (shouldRebackfill) {
+    const backfill = await rebackfillBenchmarkPrices(db, benchmarkTicker, 430, {
+      client: options?.yahooClient,
+      todayIso: options?.todayIso,
+      retryDelayMs: options?.retryDelayMs,
+    });
+    benchmarkRebackfilled = true;
+    benchmarkRowsUpserted = backfill.rowsInserted;
+    benchmarkLatestDate = backfill.latestTradeDate;
+  }
+
+  const syncTickers = shouldRebackfill
+    ? Array.from(equityTickers)
+    : Array.from(new Set<string>([benchmarkTicker, ...equityTickers]));
+
+  let sync: SyncPricesResult;
+  if (syncTickers.length > 0) {
+    const incremental = await syncIncrementalPrices(db, syncTickers, {
+      client: options?.yahooClient,
+      todayIso: options?.todayIso,
+      batchDelayMs: options?.batchDelayMs ?? 150,
+      retryDelayMs: options?.retryDelayMs,
+    });
+    sync = benchmarkRebackfilled
+      ? {
+          ...incremental,
+          tickersRequested: incremental.tickersRequested + 1,
+          tickersSucceeded: incremental.tickersSucceeded + 1,
+          rowsUpserted: incremental.rowsUpserted + benchmarkRowsUpserted,
+          latestTradeDate:
+            benchmarkLatestDate &&
+            (!incremental.latestTradeDate ||
+              benchmarkLatestDate > incremental.latestTradeDate)
+              ? benchmarkLatestDate
+              : incremental.latestTradeDate,
+        }
+      : incremental;
+  } else {
+    const now = new Date();
+    const [logRow] = await db
+      .insert(syncLogs)
+      .values({
+        started_at: now,
+        finished_at: now,
+        tickers_requested: 1,
+        tickers_failed_json: [],
+        status: 'SUCCESS',
+      })
+      .returning({ id: syncLogs.id });
+    sync = {
+      syncLogId: logRow.id,
+      tickersRequested: 1,
+      tickersSucceeded: 1,
+      tickersFailed: [],
+      rowsUpserted: benchmarkRowsUpserted,
+      latestTradeDate: benchmarkLatestDate,
+    };
+  }
 
   if (allPortfolios.length === 0) {
-    return { sync, portfoliosUpdated: 0 };
+    return { sync, portfoliosUpdated: 0, benchmarkRebackfilled };
   }
 
+  const allNeededTickers = Array.from(
+    new Set<string>([benchmarkTicker, ...equityTickers])
+  );
   const minT0 = allPortfolios
     .map((p) => String(p.t0_price_date).slice(0, 10))
     .sort()[0];
 
-  const pricesMap = await loadPricesMap(db, Array.from(tickerSet), minT0);
+  const pricesMap = await loadPricesMap(
+    db,
+    allNeededTickers,
+    addCalendarDays(minT0, -14)
+  );
   const holdingsByPortfolio = new Map<string, typeof allHoldings>();
   for (const h of allHoldings) {
     const arr = holdingsByPortfolio.get(h.portfolio_id) ?? [];
@@ -664,7 +740,7 @@ export async function refreshAllPortfoliosAndPrices(
     }
   }
 
-  return { sync, portfoliosUpdated: updated };
+  return { sync, portfoliosUpdated: updated, benchmarkRebackfilled };
 }
 
 export async function listPortfoliosSummary(
@@ -886,7 +962,7 @@ export async function getPortfolioDetail(
   const pricesMap = await loadPricesMap(
     db,
     pHoldings.map((h) => h.yf_ticker),
-    t0Date
+    addCalendarDays(t0Date, -14)
   );
 
   const navSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
@@ -947,6 +1023,23 @@ export async function getPortfolioDetail(
     metrics,
     holdings,
   };
+}
+
+export async function renamePortfolioBySlug(
+  db: AnyPgDb,
+  slug: string,
+  title: string
+): Promise<{ id: string; slug: string; title: string } | null> {
+  const [updated] = await db
+    .update(portfolios)
+    .set({ title: title.trim() })
+    .where(eq(portfolios.slug, slug))
+    .returning({
+      id: portfolios.id,
+      slug: portfolios.slug,
+      title: portfolios.title,
+    });
+  return updated ?? null;
 }
 
 export async function deletePortfolioBySlug(

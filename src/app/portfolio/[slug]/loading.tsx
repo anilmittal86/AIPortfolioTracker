@@ -1,41 +1,51 @@
 export default function PortfolioDetailLoading() {
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-[#111111]">
-      <main className="mx-auto max-w-5xl px-6 py-12">
-        <div className="h-3 w-28 animate-pulse rounded bg-[#FAFAFA]" />
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+      <div className="h-14 border-b border-zinc-200/80 bg-white/85" />
+      <main className="mx-auto max-w-6xl px-6 py-10">
+        <div className="h-3.5 w-40 animate-pulse rounded bg-zinc-200/60" />
 
-        <header className="mt-6 space-y-2">
-          <div className="h-7 w-72 animate-pulse rounded bg-[#EAEAEA]" />
-          <div className="h-3 w-64 animate-pulse rounded bg-[#FAFAFA]" />
-        </header>
+        <div className="mt-4 space-y-2">
+          <div className="h-7 w-72 animate-pulse rounded bg-zinc-200/70" />
+          <div className="h-4 w-80 animate-pulse rounded bg-zinc-100" />
+        </div>
 
-        <section className="mt-6 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-5 py-4">
+        <div className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
           <div className="space-y-2">
-            <div className="h-4 w-full animate-pulse rounded bg-[#EAEAEA]" />
-            <div className="h-4 w-3/4 animate-pulse rounded bg-[#EAEAEA]" />
+            <div className="h-3 w-16 animate-pulse rounded bg-zinc-100" />
+            <div className="h-4 w-full animate-pulse rounded bg-zinc-200/60" />
+            <div className="h-4 w-3/4 animate-pulse rounded bg-zinc-200/60" />
           </div>
-        </section>
+        </div>
 
-        <section className="mt-8 grid grid-cols-2 gap-6 border-y border-[#EAEAEA] py-6 sm:grid-cols-5">
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
           {Array.from({ length: 5 }).map((_, idx) => (
-            <div key={idx} className="space-y-2">
-              <div className="h-3 w-8 animate-pulse rounded bg-[#FAFAFA]" />
-              <div className="h-7 w-24 animate-pulse rounded bg-[#EAEAEA]" />
-              <div className="h-3 w-28 animate-pulse rounded bg-[#FAFAFA]" />
+            <div
+              key={idx}
+              className="space-y-2 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]"
+            >
+              <div className="h-3 w-8 animate-pulse rounded bg-zinc-100" />
+              <div className="h-7 w-24 animate-pulse rounded bg-zinc-200/70" />
+              <div className="h-3 w-28 animate-pulse rounded bg-zinc-100" />
             </div>
           ))}
-        </section>
+        </div>
 
-        <section className="mt-8 divide-y divide-[#EAEAEA]">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="flex items-center justify-between py-3.5">
-              <div className="h-4 w-24 animate-pulse rounded bg-[#EAEAEA]" />
-              <div className="h-4 w-44 animate-pulse rounded bg-[#FAFAFA]" />
-              <div className="h-4 w-16 animate-pulse rounded bg-[#FAFAFA]" />
-              <div className="h-4 w-20 animate-pulse rounded bg-[#EAEAEA]" />
-            </div>
-          ))}
-        </section>
+        <div className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+          <div className="divide-y divide-zinc-100">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between px-5 py-4"
+              >
+                <div className="h-4 w-24 animate-pulse rounded bg-zinc-200/70" />
+                <div className="h-4 w-48 animate-pulse rounded bg-zinc-100" />
+                <div className="h-4 w-20 animate-pulse rounded bg-zinc-100" />
+                <div className="h-4 w-24 animate-pulse rounded bg-zinc-200/60" />
+              </div>
+            ))}
+          </div>
+        </div>
       </main>
     </div>
   );

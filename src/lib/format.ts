@@ -31,16 +31,55 @@ export function formatReturnText(value: number | null): string {
 }
 
 export function returnColorClass(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return 'text-[#9CA3AF]';
-  if (value > 0) return 'text-[#15803D]';
-  if (value < 0) return 'text-[#B91C1C]';
-  return 'text-[#111111]';
+  if (value === null || !Number.isFinite(value)) return 'text-zinc-400';
+  if (value > 0) return 'text-emerald-700';
+  if (value < 0) return 'text-rose-700';
+  return 'text-zinc-700';
 }
 
+const UPPERCASE_WORDS = new Set(['gpt', 'ai', 'o1', 'o3', 'o4']);
+
 export function formatModelLabel(modelId: string): string {
-  if (modelId === 'gemini-4-neon') return 'Gemini 4 Neon';
-  if (modelId === 'claude-fable-5-2') return 'Claude Fable 5.2';
-  return modelId;
+  const cleaned = modelId.trim();
+  if (!cleaned) return cleaned;
+  if (cleaned === 'gemini-4-neon') return 'Gemini 4 Neon';
+  if (cleaned === 'claude-fable-5-2') return 'Claude Fable 5.2';
+
+  // Strip provider prefix (e.g. google/gemini-2.5-flash -> gemini-2.5-flash)
+  const slashIdx = cleaned.lastIndexOf('/');
+  const core = slashIdx >= 0 ? cleaned.slice(slashIdx + 1) : cleaned;
+
+  // Strip trailing YYYYMMDD release stamp (e.g. claude-sonnet-4-5-20250929)
+  const withoutDate = core.replace(/-\d{8}$/, '');
+
+  const rawTokens = withoutDate.split('-').filter(Boolean);
+  const formattedTokens: string[] = [];
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i];
+    const nextTok = rawTokens[i + 1];
+
+    // Join adjacent numeric version segments: e.g. 5-2 -> 5.2, 4-5 -> 4.5
+    if (/^\d+$/.test(tok) && nextTok && /^\d+$/.test(nextTok)) {
+      formattedTokens.push(`${tok}.${nextTok}`);
+      i++;
+      continue;
+    }
+
+    const lower = tok.toLowerCase();
+    if (UPPERCASE_WORDS.has(lower)) {
+      formattedTokens.push(lower.toUpperCase());
+    } else if (/^gpt-\d/i.test(tok) || /^\d/.test(tok)) {
+      formattedTokens.push(tok);
+    } else if (lower === '4o') {
+      formattedTokens.push('4o');
+    } else {
+      formattedTokens.push(lower.charAt(0).toUpperCase() + lower.slice(1));
+    }
+  }
+
+  // Collapse "GPT 4.1" -> "GPT-4.1" for idiomatic display
+  return formattedTokens.join(' ').replace(/\bGPT (\d)/g, 'GPT-$1');
 }
 
 export function formatTimestampCompact(iso: string | null): string {

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,8 @@ import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
 import { dailyPrices, syncLogs } from '@/db/schema';
 import {
+  hasBenchmarkJumpContamination,
+  rebackfillBenchmarkPrices,
   syncIncrementalPrices,
   toNseSymbol,
   toYfTicker,
@@ -157,6 +160,88 @@ describe('Yahoo Finance v3 Market Data', () => {
     expect(logs.length).toBe(1);
     expect(logs[0].status).toBe('SUCCESS');
 
+    await client.close();
+  });
+
+  it('detects synthetic-vs-real benchmark jump contamination and atomically rebackfills clean history', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    await db.insert(dailyPrices).values([
+      { yf_ticker: '^CRSLDX', trade_date: '2026-11-20', adj_close: '30966.5900' },
+      { yf_ticker: '^CRSLDX', trade_date: '2026-11-23', adj_close: '23748.1504' },
+      { yf_ticker: 'TCS.NS', trade_date: '2026-11-23', adj_close: '4100.0000' },
+    ]);
+
+    expect(await hasBenchmarkJumpContamination(db, '^CRSLDX', 12)).toBe(true);
+
+    const mockYahoo: YahooChartClient = {
+      chart: async (symbol) =>
+        makeChartResult(symbol, [
+          { date: '2026-11-20', adjclose: 23680.1 },
+          { date: '2026-11-23', adjclose: 23748.15 },
+          { date: '2026-12-14', adjclose: 24223.1 },
+        ]),
+    };
+
+    const res = await rebackfillBenchmarkPrices(db, '^CRSLDX', 430, {
+      client: mockYahoo,
+      todayIso: '2026-12-14',
+      retryDelayMs: 0,
+    });
+
+    expect(res.rowsInserted).toBe(3);
+    expect(res.latestTradeDate).toBe('2026-12-14');
+    expect(await hasBenchmarkJumpContamination(db, '^CRSLDX', 12)).toBe(false);
+
+    // Ensure non-benchmark stock prices remain untouched
+    const tcsRows = await db
+      .select()
+      .from(dailyPrices)
+      .where(eq(dailyPrices.yf_ticker, 'TCS.NS'));
+    expect(tcsRows).toHaveLength(1);
+
+    await client.close();
+  });
+
+  it('recovers meta.regularMarketPrice when Yahoo emits a null quote row for regularMarketTime', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    const mockYahoo: YahooChartClient = {
+      chart: async () => {
+        const res = makeChartResult('^CRSLDX', [
+          { date: '2026-12-11', adjclose: 24227.25 },
+        ]);
+        res.meta.regularMarketPrice = 24223.1;
+        res.meta.regularMarketTime = new Date('2026-12-14T10:11:20Z');
+        res.quotes.push({
+          date: new Date('2026-12-14T03:45:00Z'),
+          open: null,
+          high: null,
+          low: null,
+          close: null,
+          adjclose: null,
+          volume: null,
+        } as unknown as ChartResultArray['quotes'][number]);
+        return res;
+      },
+    };
+
+    const res = await rebackfillBenchmarkPrices(db, '^CRSLDX', 30, {
+      client: mockYahoo,
+      todayIso: '2026-12-15',
+      retryDelayMs: 0,
+    });
+
+    expect(res.rowsInserted).toBe(2);
+    expect(res.latestTradeDate).toBe('2026-12-14');
     await client.close();
   });
 });

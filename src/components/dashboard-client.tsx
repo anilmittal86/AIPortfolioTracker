@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Search } from 'lucide-react';
+import { AppNav } from '@/components/app-nav';
 import {
   formatDisplayDate,
   formatModelLabel,
@@ -28,6 +29,23 @@ interface DashboardClientProps {
   initialDbWarning?: string | null;
 }
 
+function isPromptDuplicateOfTitle(title: string, promptText: string): boolean {
+  const t = title.trim().toLowerCase();
+  const p = promptText.trim().toLowerCase();
+  if (!p) return true;
+  return p === t || p.startsWith(t);
+}
+
+function itdPillClass(value: number | null): string {
+  if (value === null || !Number.isFinite(value) || value === 0) {
+    return 'bg-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-200/80';
+  }
+  if (value > 0) {
+    return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/15';
+  }
+  return 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/15';
+}
+
 export function DashboardClient({
   initialData,
   initialDbWarning = null,
@@ -37,24 +55,44 @@ export function DashboardClient({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortField, setSortField] = useState<SortField>('itd');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [pendingNavTarget, setPendingNavTarget] = useState<string | null>(null);
-  const [slowNavTarget, setSlowNavTarget] = useState<string | null>(null);
+  const [pendingNavSlug, setPendingNavSlug] = useState<string | null>(null);
+  const [slowNavSlug, setSlowNavSlug] = useState<string | null>(null);
+
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const data = initialData;
   const errorMsg = initialDbWarning;
 
   useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== '/') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('keydown', handleKeyDown);
       if (navTimerRef.current) clearTimeout(navTimerRef.current);
     };
   }, []);
 
-  function beginNavigation(targetKey: string) {
-    setPendingNavTarget(targetKey);
+  function beginNavigation(slug: string) {
+    setPendingNavSlug(slug);
     if (navTimerRef.current) clearTimeout(navTimerRef.current);
     navTimerRef.current = setTimeout(() => {
-      setSlowNavTarget(targetKey);
+      setSlowNavSlug(slug);
     }, 150);
   }
 
@@ -70,14 +108,6 @@ export function DashboardClient({
       setSortField(field);
       setSortDir('desc');
     }
-  }
-
-  function handleModelFilter(modelId: string) {
-    setSelectedModel(modelId);
-  }
-
-  function handleSearchChange(val: string) {
-    setSearchQuery(val);
   }
 
   const visiblePortfolios = useMemo(() => {
@@ -147,48 +177,104 @@ export function DashboardClient({
   const sortIndicator = (field: SortField) => {
     if (sortField !== field) return null;
     return sortDir === 'desc' ? (
-      <ArrowDown className="h-3 w-3 text-[#111111]" />
+      <ArrowDown className="h-3 w-3 text-zinc-900" />
     ) : (
-      <ArrowUp className="h-3 w-3 text-[#111111]" />
+      <ArrowUp className="h-3 w-3 text-zinc-900" />
     );
   };
 
   const hasDemoPortfolios = visiblePortfolios.some((p) => p.is_demo_seed);
   const { nifty500_baseline: nifty } = data;
 
+  const benchmarkStats = [
+    { label: '1M', value: nifty.return_1m },
+    { label: '3M', value: nifty.return_3m },
+    { label: '6M', value: nifty.return_6m },
+    { label: '1Y', value: nifty.return_1y },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-[#111111]">
-      <main className="mx-auto max-w-5xl px-6 py-12">
-        {/* Minimal Header */}
-        <header className="flex flex-col gap-5 border-b border-[#EAEAEA] pb-6 md:flex-row md:items-center md:justify-between">
-          <h1 className="text-lg font-medium tracking-tight text-[#111111]">
-            AI Portfolio Benchmark
-          </h1>
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+      <AppNav active="portfolios" />
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[#9CA3AF]" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search prompts or tickers..."
-                aria-label="Search prompts or tickers"
-                className="h-8 w-48 rounded border border-[#EAEAEA] bg-white pr-2.5 pl-8 text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none sm:w-56"
-              />
-            </div>
+      <main className="mx-auto max-w-6xl px-6 py-10">
+        {/* Page Header */}
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950">
+              Portfolios
+            </h1>
+            <p className="mt-1 text-sm text-zinc-500">
+              Forward-tracked NSE equity baskets locked at inception.
+            </p>
+          </div>
 
-            <nav
-              aria-label="Model filter"
-              className="flex flex-wrap items-center gap-3 text-xs"
+          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+            />
+            <span className="font-mono tabular-nums">
+              EOD {formatDisplayDate(data.latest_eod_date)}
+            </span>
+          </div>
+        </header>
+
+        {errorMsg ? (
+          <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-xs text-rose-700">
+            {errorMsg}
+          </div>
+        ) : null}
+
+        {/* Dedicated Nifty 500 Baseline Card */}
+        <section
+          aria-label="Nifty 500 market baseline"
+          className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200/80 bg-white px-5 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-sm font-medium text-zinc-950">
+              Nifty 500
+            </span>
+            <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-600 ring-1 ring-inset ring-zinc-200/80">
+              ^CRSLDX
+            </span>
+            <span className="text-xs text-zinc-400">Market Baseline</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6">
+            {benchmarkStats.map((stat) => (
+              <div key={stat.label} className="flex items-baseline gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+                  {stat.label}
+                </span>
+                <span
+                  className={`font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
+                    stat.value
+                  )}`}
+                >
+                  {formatReturnText(stat.value)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Elevated Leaderboard Sheet */}
+        <section className="mt-5 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-3.5">
+            <div
+              role="group"
+              aria-label="Filter by model"
+              className="inline-flex flex-wrap items-center rounded-lg bg-zinc-100 p-0.5"
             >
               <button
                 type="button"
-                onClick={() => handleModelFilter('ALL')}
-                className={`transition-colors ${
+                onClick={() => setSelectedModel('ALL')}
+                className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                   selectedModel === 'ALL'
-                    ? 'font-medium text-[#111111] underline underline-offset-4'
-                    : 'text-[#6B7280] hover:text-[#111111]'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs'
+                    : 'text-zinc-500 hover:text-zinc-900'
                 }`}
               >
                 All
@@ -197,298 +283,270 @@ export function DashboardClient({
                 <button
                   key={model}
                   type="button"
-                  onClick={() => handleModelFilter(model)}
-                  className={`transition-colors ${
+                  onClick={() => setSelectedModel(model)}
+                  className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                     selectedModel === model
-                      ? 'font-medium text-[#111111] underline underline-offset-4'
-                      : 'text-[#6B7280] hover:text-[#111111]'
+                      ? 'bg-white font-medium text-zinc-950 shadow-2xs'
+                      : 'text-zinc-500 hover:text-zinc-900'
                   }`}
                 >
                   {formatModelLabel(model)}
                 </button>
               ))}
-            </nav>
+            </div>
 
-            <span
-              aria-hidden="true"
-              className="hidden h-4 w-px bg-[#EAEAEA] sm:inline-block"
-            />
-
-            <Link
-              href="/admin"
-              onClick={() => beginNavigation('/admin')}
-              className={`text-xs text-[#6B7280] transition-colors hover:text-[#111111] ${
-                pendingNavTarget === '/admin' ? 'opacity-60' : ''
-              }`}
-            >
-              {slowNavTarget === '/admin' ? 'Opening Admin...' : 'Admin'}
-            </Link>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="Search prompts or tickers..."
+                aria-label="Search prompts or tickers"
+                className="h-8 w-64 rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+              />
+              {!searchQuery ? (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1.5 right-2 rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400"
+                >
+                  /
+                </kbd>
+              ) : null}
+            </div>
           </div>
-        </header>
 
-        {errorMsg ? (
-          <p className="mt-6 border-b border-[#EAEAEA] pb-4 text-xs text-[#B91C1C]">
-            {errorMsg}
-          </p>
-        ) : null}
-
-        {/* Full-Width Comparison Table */}
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-[#EAEAEA] text-[11px] font-medium uppercase tracking-wider text-[#9CA3AF]">
-                <th className="sticky left-0 z-10 bg-white py-3 pr-4 text-left font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('title')}
-                    className="inline-flex items-center gap-1 hover:text-[#111111]"
-                  >
-                    Portfolio {sortIndicator('title')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-left font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('model')}
-                    className="inline-flex items-center gap-1 hover:text-[#111111]"
-                  >
-                    Model {sortIndicator('model')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-left font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('inception')}
-                    className="inline-flex items-center gap-1 hover:text-[#111111]"
-                  >
-                    Inception {sortIndicator('inception')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('stocks')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    Stocks {sortIndicator('stocks')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('1m')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    1M {sortIndicator('1m')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('3m')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    3M {sortIndicator('3m')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('6m')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    6M {sortIndicator('6m')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('1y')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    1Y {sortIndicator('1y')}
-                  </button>
-                </th>
-                <th className="py-3 pl-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('itd')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    ITD {sortIndicator('itd')}
-                  </button>
-                </th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {/* Pinned Nifty 500 Baseline Row */}
-              <tr className="border-b border-[#EAEAEA] bg-[#FAFAFA] text-[#6B7280]">
-                <td className="sticky left-0 z-10 bg-[#FAFAFA] py-4 pr-4">
-                  <span className="font-medium text-[#111111]">
-                    Nifty 500
-                  </span>{' '}
-                  <span className="font-mono text-xs text-[#9CA3AF]">
-                    ^CRSLDX
-                  </span>
-                </td>
-                <td className="whitespace-nowrap px-3 py-4 text-xs text-[#9CA3AF]">
-                  Index
-                </td>
-                <td className="whitespace-nowrap px-3 py-4 font-mono text-xs tabular-nums text-[#9CA3AF]">
-                  —
-                </td>
-                <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#9CA3AF]">
-                  —
-                </td>
-                <td
-                  className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                    nifty.return_1m
-                  )}`}
-                >
-                  {formatReturnText(nifty.return_1m)}
-                </td>
-                <td
-                  className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                    nifty.return_3m
-                  )}`}
-                >
-                  {formatReturnText(nifty.return_3m)}
-                </td>
-                <td
-                  className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                    nifty.return_6m
-                  )}`}
-                >
-                  {formatReturnText(nifty.return_6m)}
-                </td>
-                <td
-                  className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                    nifty.return_1y
-                  )}`}
-                >
-                  {formatReturnText(nifty.return_1y)}
-                </td>
-                <td className="whitespace-nowrap py-4 pl-3 text-right font-mono text-xs tabular-nums text-[#9CA3AF]">
-                  —
-                </td>
-              </tr>
-
-              {visiblePortfolios.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={9}
-                    className="py-12 text-center text-xs text-[#6B7280]"
-                  >
-                    No portfolios match the current filters.{' '}
-                    <Link
-                      href="/admin"
-                      className="text-[#111111] underline underline-offset-4"
+          {/* Comparison Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
+                  <th className="sticky left-0 z-10 min-w-[320px] max-w-lg bg-zinc-50/95 py-3 pr-4 pl-5 text-left font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('title')}
+                      className="inline-flex items-center gap-1 hover:text-zinc-950"
                     >
-                      Add one in Admin
-                    </Link>
-                    .
-                  </td>
+                      Portfolio {sortIndicator('title')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-left font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('model')}
+                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                    >
+                      Model {sortIndicator('model')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-left font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('inception')}
+                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                    >
+                      Inception {sortIndicator('inception')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('stocks')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      Stocks {sortIndicator('stocks')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('1m')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      1M {sortIndicator('1m')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('3m')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      3M {sortIndicator('3m')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('6m')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      6M {sortIndicator('6m')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('1y')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      1Y {sortIndicator('1y')}
+                    </button>
+                  </th>
+                  <th className="py-3 pr-5 pl-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('itd')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      ITD {sortIndicator('itd')}
+                    </button>
+                  </th>
                 </tr>
-              ) : (
-                visiblePortfolios.map((p) => (
-                  <tr
-                    key={p.id}
-                    tabIndex={0}
-                    onClick={() => navigateToPortfolio(p.slug)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        navigateToPortfolio(p.slug);
-                      }
-                    }}
-                    className={`group cursor-pointer border-b border-[#EAEAEA] transition-colors hover:bg-[#FAFAFA] focus-visible:bg-[#FAFAFA] focus-visible:outline-none ${
-                      pendingNavTarget === p.slug ? 'opacity-60' : ''
-                    }`}
-                  >
-                    <td className="sticky left-0 z-10 max-w-xs bg-white py-4 pr-4 transition-colors group-hover:bg-[#FAFAFA] group-focus-visible:bg-[#FAFAFA]">
-                      <div className="flex items-center gap-2">
-                        <Link
-                          href={`/portfolio/${p.slug}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            beginNavigation(p.slug);
-                          }}
-                          className="truncate font-medium text-[#111111] hover:underline"
-                        >
-                          {p.title}
-                        </Link>
-                        {p.is_demo_seed ? (
-                          <span className="shrink-0 text-[11px] text-[#9CA3AF]">
-                            Demo
-                          </span>
-                        ) : null}
-                        {slowNavTarget === p.slug ? (
-                          <span className="shrink-0 text-[11px] text-[#9CA3AF]">
-                            Navigating...
-                          </span>
-                        ) : null}
-                      </div>
-                      <p
-                        className="mt-0.5 truncate text-xs text-[#6B7280]"
-                        title={p.prompt_text}
+              </thead>
+
+              <tbody className="divide-y divide-zinc-100">
+                {visiblePortfolios.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={9}
+                      className="px-5 py-12 text-center text-xs text-zinc-500"
+                    >
+                      No portfolios match the current filters.{' '}
+                      <Link
+                        href="/admin"
+                        className="font-medium text-zinc-950 underline underline-offset-4"
                       >
-                        {p.prompt_text}
-                      </p>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-4 text-xs text-[#6B7280]">
-                      {formatModelLabel(p.model_id)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-4 font-mono text-xs tabular-nums text-[#6B7280]">
-                      {formatDisplayDate(p.t0_price_date)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#111111]">
-                      {p.stocks_count}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                        p.metrics.return_1m
-                      )}`}
-                    >
-                      {formatReturnText(p.metrics.return_1m)}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                        p.metrics.return_3m
-                      )}`}
-                    >
-                      {formatReturnText(p.metrics.return_3m)}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                        p.metrics.return_6m
-                      )}`}
-                    >
-                      {formatReturnText(p.metrics.return_6m)}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                        p.metrics.return_1y
-                      )}`}
-                    >
-                      {formatReturnText(p.metrics.return_1y)}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap py-4 pl-3 text-right font-mono text-xs font-medium tabular-nums ${returnColorClass(
-                        p.metrics.return_itd
-                      )}`}
-                    >
-                      {formatReturnText(p.metrics.return_itd)}
+                        Add one in Admin
+                      </Link>
+                      .
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  visiblePortfolios.map((p) => {
+                    const showPrompt = !isPromptDuplicateOfTitle(
+                      p.title,
+                      p.prompt_text
+                    );
+                    return (
+                      <tr
+                        key={p.id}
+                        tabIndex={0}
+                        onClick={() => navigateToPortfolio(p.slug)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            navigateToPortfolio(p.slug);
+                          }
+                        }}
+                        className={`group cursor-pointer transition-colors hover:bg-zinc-50/80 focus-visible:bg-zinc-50/80 focus-visible:outline-none ${
+                          pendingNavSlug === p.slug ? 'opacity-60' : ''
+                        }`}
+                      >
+                        <td className="sticky left-0 z-10 min-w-[320px] max-w-lg bg-white py-4 pr-4 pl-5 transition-colors group-hover:bg-zinc-50/80 group-focus-visible:bg-zinc-50/80">
+                          <div className="flex items-center gap-2">
+                            <Link
+                              href={`/portfolio/${p.slug}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                beginNavigation(p.slug);
+                              }}
+                              className="truncate font-medium text-zinc-950 hover:underline"
+                            >
+                              {p.title}
+                            </Link>
+                            {p.is_demo_seed ? (
+                              <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-zinc-200/80">
+                                Demo
+                              </span>
+                            ) : null}
+                            {slowNavSlug === p.slug ? (
+                              <span className="shrink-0 text-[11px] text-zinc-400">
+                                Navigating...
+                              </span>
+                            ) : null}
+                          </div>
+                          {showPrompt ? (
+                            <p
+                              className="mt-0.5 truncate text-xs text-zinc-500"
+                              title={p.prompt_text}
+                            >
+                              {p.prompt_text}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-4">
+                          <span className="inline-flex items-center rounded-md bg-zinc-100/80 px-2 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-inset ring-zinc-200/60">
+                            {formatModelLabel(p.model_id)}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-4 font-mono text-xs tabular-nums text-zinc-500">
+                          {formatDisplayDate(p.t0_price_date)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-900">
+                          {p.stocks_count}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
+                            p.metrics.return_1m
+                          )}`}
+                        >
+                          {formatReturnText(p.metrics.return_1m)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
+                            p.metrics.return_3m
+                          )}`}
+                        >
+                          {formatReturnText(p.metrics.return_3m)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
+                            p.metrics.return_6m
+                          )}`}
+                        >
+                          {formatReturnText(p.metrics.return_6m)}
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
+                            p.metrics.return_1y
+                          )}`}
+                        >
+                          {formatReturnText(p.metrics.return_1y)}
+                        </td>
+                        <td className="whitespace-nowrap py-4 pr-5 pl-3 text-right">
+                          <span className="inline-flex items-center justify-end gap-2">
+                            <span
+                              className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[13px] font-medium tabular-nums ${itdPillClass(
+                                p.metrics.return_itd
+                              )}`}
+                            >
+                              {formatReturnText(p.metrics.return_itd)}
+                            </span>
+                            <ChevronRight
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5 text-zinc-300 transition-all group-hover:translate-x-0.5 group-hover:text-zinc-600"
+                            />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-        {/* Quiet One-Line Footer */}
-        <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9CA3AF]">
+        {/* Quiet Footer */}
+        <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
           <span className="font-mono tabular-nums">
             Prices updated: {formatDisplayDate(data.latest_eod_date)}
           </span>

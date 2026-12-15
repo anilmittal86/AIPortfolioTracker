@@ -16,6 +16,7 @@ import {
   lockValidatedPortfolio,
   prepareLockPreviewFromSnapshot,
   refreshAllPortfoliosAndPrices,
+  renamePortfolioBySlug,
 } from './service';
 import { validatePortfolioCandidate } from './validator';
 
@@ -276,6 +277,27 @@ describe('Portfolio Validator & Lifecycle Service', () => {
       stocks_count: 2,
       is_demo_seed: false,
     });
+
+    // Safe rename updates ONLY title while keeping prompt_text, t0_price_date, and holdings intact
+    const renamed = await renamePortfolioBySlug(
+      db,
+      locked.slug,
+      'Nifty IT Compounders · Live Track'
+    );
+    expect(renamed?.title).toBe('Nifty IT Compounders · Live Track');
+    const afterRename = await getPortfolioDetail(db, locked.slug);
+    expect(afterRename?.portfolio.title).toBe(
+      'Nifty IT Compounders · Live Track'
+    );
+    expect(afterRename?.portfolio.prompt_text).toBe(
+      'Pick 2 large-cap IT compounders.'
+    );
+    expect(afterRename?.portfolio.t0_price_date).toBe('2026-12-11');
+    expect(afterRename?.holdings).toHaveLength(2);
+    expect(afterRename?.holdings.map((h) => h.symbol).sort()).toEqual([
+      'INFY',
+      'TCS',
+    ]);
 
     await client.close();
   });

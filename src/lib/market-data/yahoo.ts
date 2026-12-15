@@ -125,21 +125,48 @@ export async function fetchChartWithRetry(
       );
 
       const deduped = new Map<string, PriceBar>();
+      const nullQuoteDates = new Set<string>();
       for (const q of result.quotes ?? []) {
-        const px = q.adjclose ?? q.close;
-        if (px === null || px === undefined || !Number.isFinite(px) || px <= 0) {
-          continue;
-        }
         const quoteDate =
           q.date instanceof Date ? q.date : new Date(q.date as unknown as string);
         if (Number.isNaN(quoteDate.getTime())) continue;
-
         const tradeDate = formatIstDate(quoteDate);
+
+        const px = q.adjclose ?? q.close;
+        if (px === null || px === undefined || !Number.isFinite(px) || px <= 0) {
+          nullQuoteDates.add(tradeDate);
+          continue;
+        }
+
         deduped.set(tradeDate, {
           yfTicker,
           tradeDate,
           adjClose: round4(px),
         });
+      }
+
+      const metaPx = result.meta?.regularMarketPrice;
+      const metaTime = result.meta?.regularMarketTime;
+      if (
+        typeof metaPx === 'number' &&
+        Number.isFinite(metaPx) &&
+        metaPx > 0 &&
+        metaTime
+      ) {
+        const metaDt =
+          metaTime instanceof Date
+            ? metaTime
+            : new Date(metaTime as unknown as string);
+        if (!Number.isNaN(metaDt.getTime())) {
+          const metaDate = formatIstDate(metaDt);
+          if (!deduped.has(metaDate) && nullQuoteDates.has(metaDate)) {
+            deduped.set(metaDate, {
+              yfTicker,
+              tradeDate: metaDate,
+              adjClose: round4(metaPx),
+            });
+          }
+        }
       }
 
       const rawName =
@@ -249,6 +276,82 @@ export async function verifyAndFetchLatestEod(
   }
 
   return { verified, failed };
+}
+
+export async function hasBenchmarkJumpContamination(
+  db: AnyPgDb,
+  ticker = '^CRSLDX',
+  thresholdPct = 12
+): Promise<boolean> {
+  const rows = await db
+    .select({
+      trade_date: dailyPrices.trade_date,
+      adj_close: dailyPrices.adj_close,
+    })
+    .from(dailyPrices)
+    .where(eq(dailyPrices.yf_ticker, ticker))
+    .orderBy(sql`${dailyPrices.trade_date} asc`);
+
+  let prev: number | null = null;
+  for (const row of rows) {
+    const curr = Number(row.adj_close);
+    if (!Number.isFinite(curr) || curr <= 0) continue;
+    if (prev !== null && prev > 0) {
+      const jumpPct = Math.abs(curr / prev - 1) * 100;
+      if (jumpPct > thresholdPct) {
+        return true;
+      }
+    }
+    prev = curr;
+  }
+  return false;
+}
+
+export async function rebackfillBenchmarkPrices(
+  db: AnyPgDb,
+  ticker = '^CRSLDX',
+  lookbackDays = DEFAULT_HISTORY_LOOKBACK_DAYS,
+  options?: {
+    client?: YahooChartClient;
+    todayIso?: string;
+    retryDelayMs?: number;
+  }
+): Promise<{
+  ticker: string;
+  rowsInserted: number;
+  latestTradeDate: string | null;
+}> {
+  const todayIso = options?.todayIso ?? formatIstDate(new Date());
+  const period1 = addCalendarDays(todayIso, -lookbackDays);
+  const period2 = addCalendarDays(todayIso, 1);
+
+  const bars = await fetchChartBarsWithRetry(ticker, period1, period2, {
+    client: options?.client,
+    retryDelayMs: options?.retryDelayMs,
+  });
+  if (bars.length === 0) {
+    throw new Error(`Yahoo Finance returned 0 historical bars for ${ticker}`);
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(dailyPrices).where(eq(dailyPrices.yf_ticker, ticker));
+    for (let i = 0; i < bars.length; i += 1000) {
+      const chunk = bars.slice(i, i + 1000);
+      await tx.insert(dailyPrices).values(
+        chunk.map((bar) => ({
+          yf_ticker: bar.yfTicker,
+          trade_date: bar.tradeDate,
+          adj_close: bar.adjClose.toFixed(4),
+        }))
+      );
+    }
+  });
+
+  return {
+    ticker,
+    rowsInserted: bars.length,
+    latestTradeDate: bars[bars.length - 1]?.tradeDate ?? null,
+  };
 }
 
 export async function syncIncrementalPrices(

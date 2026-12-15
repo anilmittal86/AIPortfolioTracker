@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy } from 'lucide-react';
+import { AppNav } from '@/components/app-nav';
 import {
   formatDisplayDate,
   formatModelLabel,
@@ -73,19 +74,28 @@ export function PortfolioDetailClient({
   const sortIndicator = (key: HoldingSortKey) => {
     if (sortKey !== key) return null;
     return sortDir === 'desc' ? (
-      <ArrowDown className="h-3 w-3 text-[#111111]" />
+      <ArrowDown className="h-3 w-3 text-zinc-900" />
     ) : (
-      <ArrowUp className="h-3 w-3 text-[#111111]" />
+      <ArrowUp className="h-3 w-3 text-zinc-900" />
     );
   };
 
   const { portfolio, metrics } = detail;
+
   const totalWeightPct = useMemo(
     () => detail.holdings.reduce((sum, h) => sum + h.weight_pct, 0),
     [detail.holdings]
   );
 
-  const returnStrip: Array<{
+  const maxWeightPct = useMemo(() => {
+    const maxVal = detail.holdings.reduce(
+      (max, h) => (h.weight_pct > max ? h.weight_pct : max),
+      0
+    );
+    return maxVal > 0 ? maxVal : 100;
+  }, [detail.holdings]);
+
+  const returnCards: Array<{
     label: string;
     value: number | null;
     benchmarkValue: number | null;
@@ -102,189 +112,269 @@ export function PortfolioDetailClient({
   ];
 
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-[#111111]">
-      <main className="mx-auto max-w-5xl px-6 py-12">
-        {/* Top Back Link */}
-        <Link
-          href="/"
-          className="inline-block text-xs text-[#6B7280] transition-colors hover:text-[#111111]"
-        >
-          ← Back to comparison
-        </Link>
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+      <AppNav active="portfolios" />
+
+      <main className="mx-auto max-w-6xl px-6 py-10">
+        {/* Breadcrumb */}
+        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
+          <Link
+            href="/"
+            className="text-zinc-500 transition-colors hover:text-zinc-950"
+          >
+            Portfolios
+          </Link>
+          <span aria-hidden="true" className="text-zinc-300">
+            /
+          </span>
+          <span className="truncate font-medium text-zinc-700">
+            {portfolio.title}
+          </span>
+        </nav>
 
         {/* Header Block */}
-        <header className="mt-6">
-          <div className="flex flex-wrap items-baseline gap-2.5">
-            <h1 className="text-xl font-medium tracking-tight text-[#111111]">
+        <header className="mt-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950">
               {portfolio.title}
             </h1>
             {portfolio.is_demo_seed ? (
-              <span className="text-xs text-[#9CA3AF]">Demo</span>
+              <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80">
+                Demo
+              </span>
             ) : null}
           </div>
-          <p className="mt-1.5 font-mono text-xs tabular-nums text-[#6B7280]">
-            Model: {formatModelLabel(portfolio.model_id)} · Inception:{' '}
-            {formatDisplayDate(portfolio.t0_price_date)} ·{' '}
-            {detail.holdings.length} Stocks · Prices as of{' '}
-            {formatDisplayDate(metrics.as_of_date)}
-          </p>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600">
+              Model:{' '}
+              <span className="font-medium text-zinc-900">
+                {formatModelLabel(portfolio.model_id)}
+              </span>
+            </span>
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+              Inception: {formatDisplayDate(portfolio.t0_price_date)}
+            </span>
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+              {detail.holdings.length} Stocks
+            </span>
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+              Prices as of {formatDisplayDate(metrics.as_of_date)}
+            </span>
+          </div>
         </header>
 
-        {/* Prompt Box */}
-        <section className="mt-6 flex items-start justify-between gap-4 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-5 py-4">
-          <p className="text-sm leading-relaxed text-[#111111]">
+        {/* Prompt Card */}
+        <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+              Prompt
+            </p>
+            <button
+              type="button"
+              onClick={handleCopyPrompt}
+              aria-label="Copy prompt"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950"
+            >
+              {copiedPrompt ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-700" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+          <p className="mt-2 text-[14px] leading-relaxed text-zinc-700">
             {portfolio.prompt_text}
           </p>
-          <button
-            type="button"
-            onClick={handleCopyPrompt}
-            aria-label="Copy prompt"
-            title="Copy prompt"
-            className="shrink-0 text-xs text-[#6B7280] transition-colors hover:text-[#111111]"
-          >
-            {copiedPrompt ? 'Copied' : 'Copy'}
-          </button>
         </section>
 
-        {/* 5-Column Return Strip */}
-        <section className="mt-8 grid grid-cols-2 gap-6 border-y border-[#EAEAEA] py-6 sm:grid-cols-5">
-          {returnStrip.map((stat) => (
-            <div key={stat.label}>
-              <p className="text-[11px] font-medium uppercase tracking-wider text-[#9CA3AF]">
-                {stat.label}
-              </p>
-              <p
-                className={`mt-1.5 font-mono text-2xl font-medium tabular-nums ${returnColorClass(
-                  stat.value
-                )}`}
+        {/* 5-Column Performance Cards */}
+        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {returnCards.map((stat) => {
+            const spread =
+              stat.value !== null && stat.benchmarkValue !== null
+                ? stat.value - stat.benchmarkValue
+                : null;
+            return (
+              <div
+                key={stat.label}
+                className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]"
               >
-                {formatReturnText(stat.value)}
-              </p>
-              <p className="mt-1 font-mono text-xs tabular-nums text-[#9CA3AF]">
-                Nifty 500: {formatReturnText(stat.benchmarkValue)}
-              </p>
-            </div>
-          ))}
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+                  {stat.label}
+                </p>
+                <p
+                  className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${returnColorClass(
+                    stat.value
+                  )}`}
+                >
+                  {formatReturnText(stat.value)}
+                </p>
+                <div className="mt-2 space-y-0.5 font-mono text-xs tabular-nums">
+                  <p className="text-zinc-500">
+                    Nifty 500: {formatReturnText(stat.benchmarkValue)}
+                  </p>
+                  {spread !== null ? (
+                    <p className="text-zinc-400">
+                      Spread:{' '}
+                      <span className={returnColorClass(spread)}>
+                        {formatReturnText(spread)}
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
         </section>
 
-        {/* Holdings Table */}
-        <section className="mt-8 overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-[#EAEAEA] text-[11px] font-medium uppercase tracking-wider text-[#9CA3AF]">
-                <th className="py-3 pr-3 text-left font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('symbol')}
-                    className="inline-flex items-center gap-1 hover:text-[#111111]"
-                  >
-                    Ticker {sortIndicator('symbol')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-left font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('company_name')}
-                    className="inline-flex items-center gap-1 hover:text-[#111111]"
-                  >
-                    Company {sortIndicator('company_name')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('weight_pct')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    Weight {sortIndicator('weight_pct')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('entry_price')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    Entry Close {sortIndicator('entry_price')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('latest_price')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    Latest Close {sortIndicator('latest_price')}
-                  </button>
-                </th>
-                <th className="px-3 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('stock_return_pct')}
-                    className="inline-flex items-center justify-end gap-1 hover:text-[#111111]"
-                  >
-                    Return {sortIndicator('stock_return_pct')}
-                  </button>
-                </th>
-                <th className="py-3 pl-3 text-left font-medium">Rationale</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedHoldings.map((h) => (
-                <tr
-                  key={h.symbol}
-                  className="border-b border-[#EAEAEA] transition-colors hover:bg-[#FAFAFA]"
-                >
-                  <td className="whitespace-nowrap py-4 pr-3 font-mono text-xs font-medium text-[#111111]">
-                    {h.symbol}
-                  </td>
-                  <td
-                    title={h.company_name}
-                    className="max-w-[180px] truncate px-3 py-4 text-xs text-[#111111]"
-                  >
-                    {h.company_name}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#6B7280]">
-                    {h.weight_pct.toFixed(2)}%
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#6B7280]">
-                    {h.entry_price.toFixed(2)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#111111]">
-                    {h.latest_price.toFixed(2)}
-                  </td>
-                  <td
-                    className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums ${returnColorClass(
-                      h.stock_return_pct
-                    )}`}
-                  >
-                    {formatReturnText(h.stock_return_pct)}
-                  </td>
-                  <td className="max-w-md py-4 pl-3 text-xs leading-relaxed text-[#6B7280]">
-                    {h.rationale}
-                  </td>
+        {/* Holdings Sheet */}
+        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
+                  <th className="py-3 pr-3 pl-5 text-left font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('symbol')}
+                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                    >
+                      Ticker {sortIndicator('symbol')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-left font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('company_name')}
+                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                    >
+                      Company {sortIndicator('company_name')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('weight_pct')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      Weight {sortIndicator('weight_pct')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('entry_price')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      Entry Close {sortIndicator('entry_price')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('latest_price')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      Latest Close {sortIndicator('latest_price')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('stock_return_pct')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                    >
+                      Return {sortIndicator('stock_return_pct')}
+                    </button>
+                  </th>
+                  <th className="py-3 pr-5 pl-3 text-left font-medium">
+                    Rationale
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="border-t border-[#EAEAEA] bg-[#FAFAFA] text-xs font-medium text-[#111111]">
-                <td className="whitespace-nowrap py-3.5 pr-3 font-mono">
-                  Total
-                </td>
-                <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-[#6B7280]">
-                  {detail.holdings.length} Stocks
-                </td>
-                <td className="whitespace-nowrap px-3 py-3.5 text-right font-mono tabular-nums">
-                  {totalWeightPct.toFixed(2)}%
-                </td>
-                <td colSpan={4} className="py-3.5 pl-3" />
-              </tr>
-            </tfoot>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {sortedHoldings.map((h) => {
+                  const barPct = Math.max(
+                    4,
+                    Math.min(100, (h.weight_pct / maxWeightPct) * 100)
+                  );
+                  return (
+                    <tr
+                      key={h.symbol}
+                      className="transition-colors hover:bg-zinc-50/70"
+                    >
+                      <td className="whitespace-nowrap py-4 pr-3 pl-5 font-mono text-xs font-medium text-zinc-950">
+                        {h.symbol}
+                      </td>
+                      <td
+                        title={h.company_name}
+                        className="max-w-[200px] truncate px-3 py-4 text-xs text-zinc-900"
+                      >
+                        {h.company_name}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-zinc-100 sm:inline-block"
+                          >
+                            <span
+                              className="block h-full rounded-full bg-zinc-800"
+                              style={{ width: `${barPct.toFixed(1)}%` }}
+                            />
+                          </span>
+                          <span className="font-mono text-xs tabular-nums text-zinc-600">
+                            {h.weight_pct.toFixed(2)}%
+                          </span>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-500">
+                        {h.entry_price.toFixed(2)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-950">
+                        {h.latest_price.toFixed(2)}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs font-medium tabular-nums ${returnColorClass(
+                          h.stock_return_pct
+                        )}`}
+                      >
+                        {formatReturnText(h.stock_return_pct)}
+                      </td>
+                      <td className="max-w-md py-4 pr-5 pl-3 text-xs leading-relaxed text-zinc-500">
+                        {h.rationale}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-zinc-200/80 bg-zinc-50/70 text-xs font-medium text-zinc-950">
+                  <td className="whitespace-nowrap py-3.5 pr-3 pl-5 font-mono">
+                    Total
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-zinc-500">
+                    {detail.holdings.length} Stocks
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3.5 text-right font-mono tabular-nums">
+                    {totalWeightPct.toFixed(2)}%
+                  </td>
+                  <td colSpan={4} className="py-3.5 pr-5 pl-3" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </section>
 
         {portfolio.rejected_symbols.length > 0 ? (
-          <p className="mt-6 text-xs text-[#9CA3AF]">
+          <p className="mt-4 text-xs text-zinc-400">
             Note: {portfolio.rejected_symbols.length} ticker
             {portfolio.rejected_symbols.length === 1 ? '' : 's'} omitted before
             locking after failing Yahoo Finance lookup (

@@ -37,7 +37,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
       <div>
         <label
           htmlFor="app-password"
-          className="block text-[11px] font-medium uppercase tracking-wider text-[#9CA3AF]"
+          className="block text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400"
         >
           Access Password
         </label>
@@ -49,16 +49,16 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Enter APP_PASSWORD"
-          className="mt-1.5 flex h-9 w-full rounded border border-[#EAEAEA] bg-white px-3 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+          className="mt-1.5 flex h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
         />
       </div>
 
-      {error ? <p className="text-xs text-[#B91C1C]">{error}</p> : null}
+      {error ? <p className="text-xs text-rose-700">{error}</p> : null}
 
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex h-9 w-full items-center justify-center rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        className="inline-flex h-9 w-full items-center justify-center rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-50"
       >
         {submitting ? 'Verifying...' : 'Unlock'}
       </button>

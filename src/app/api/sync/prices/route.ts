@@ -1,13 +1,18 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
 import { refreshAllPortfoliosAndPrices } from '@/lib/portfolios/service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(): Promise<NextResponse> {
+export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const result = await refreshAllPortfoliosAndPrices(getDb());
+    const body = (await request.json().catch(() => ({}))) as {
+      force_benchmark_rebackfill?: boolean;
+    };
+    const result = await refreshAllPortfoliosAndPrices(getDb(), {
+      forceBenchmarkRebackfill: Boolean(body.force_benchmark_rebackfill),
+    });
     return NextResponse.json(result);
   } catch (err) {
     const message =

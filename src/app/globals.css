@@ -1,19 +1,13 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --background: #ffffff;
-  --foreground: #111111;
-  --muted-surface: #fafafa;
-  --border-hairline: #eaeaea;
-  --text-secondary: #6b7280;
-  --text-muted: #9ca3af;
-  --positive: #15803d;
-  --negative: #b91c1c;
+  --background: #f9f9fb;
+  --foreground: #09090b;
 }
 
 body {

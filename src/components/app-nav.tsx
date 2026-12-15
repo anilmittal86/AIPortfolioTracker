@@ -1,0 +1,87 @@
+'use client';
+
+import Link from 'next/link';
+
+interface AppNavProps {
+  active: 'portfolios' | 'admin';
+  showSignOut?: boolean;
+  onSignOut?: () => void;
+}
+
+export function AppNav({
+  active,
+  showSignOut = false,
+  onSignOut,
+}: AppNavProps) {
+  return (
+    <header className="sticky top-0 z-30 h-14 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md">
+      <div className="mx-auto flex h-full max-w-6xl items-center justify-between px-6">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2.5 text-[14px] font-semibold tracking-[-0.015em] text-zinc-950"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 18 18"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0 text-zinc-950"
+          >
+            <rect
+              x="1"
+              y="1"
+              width="16"
+              height="16"
+              rx="4"
+              stroke="currentColor"
+              strokeWidth="1.4"
+            />
+            <path
+              d="M5.25 12.25V8.75M9 12.25V5.75M12.75 12.25V7.5"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>AI Portfolio Benchmark</span>
+        </Link>
+
+        <nav
+          aria-label="Primary navigation"
+          className="flex items-center gap-1"
+        >
+          <Link
+            href="/"
+            className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
+              active === 'portfolios'
+                ? 'bg-zinc-100 font-medium text-zinc-950'
+                : 'text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            Portfolios
+          </Link>
+          <Link
+            href="/admin"
+            className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
+              active === 'admin'
+                ? 'bg-zinc-100 font-medium text-zinc-950'
+                : 'text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            Admin
+          </Link>
+          {showSignOut && onSignOut ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="ml-1 rounded-lg px-2.5 py-1.5 text-xs text-zinc-400 transition-colors hover:text-zinc-900"
+            >
+              Sign out
+            </button>
+          ) : null}
+        </nav>
+      </div>
+    </header>
+  );
+}

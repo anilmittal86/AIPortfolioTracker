@@ -1,9 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { z } from 'zod';
 import { getDb } from '@/db';
 import {
   deletePortfolioBySlug,
   getPortfolioDetail,
+  renamePortfolioBySlug,
 } from '@/lib/portfolios/service';
+
+const renameSchema = z.object({
+  title: z.string().trim().min(1).max(140),
+});
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +31,46 @@ export async function GET(
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to fetch portfolio detail';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ slug: string }> }
+): Promise<NextResponse> {
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const parsed = renameSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Title must be between 1 and 140 characters.' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const { slug } = await context.params;
+    const updated = await renamePortfolioBySlug(
+      getDb(),
+      slug,
+      parsed.data.title
+    );
+    if (!updated) {
+      return NextResponse.json(
+        { error: `Portfolio "${slug}" not found` },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({ portfolio: updated });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to rename portfolio';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -37,5 +37,12 @@
 - [x] Upgraded `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx`) with `Prices as of` metadata, `Copy` -> `Copied` prompt button, full company-name tooltips, and holdings `<tfoot>` summary row; switched `/login` (`src/app/login/login-form.tsx`) to `window.location.assign`
 - [x] `npm test`: 11 test files, 32 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
 
+## Nifty 500 Data Fix, Rename API & Fintech UI Overhaul [COMPLETE]
+- [x] Added `hasBenchmarkJumpContamination`, atomic `rebackfillBenchmarkPrices`, and `forceBenchmarkRebackfill` support in `src/lib/market-data/yahoo.ts`, `src/lib/portfolios/service.ts`, and `POST /api/sync/prices` (cleaning corrupted `^CRSLDX` history without touching locked live portfolio holdings/weights/`T0`)
+- [x] Added `PATCH /api/portfolios/[slug]` + `renamePortfolioBySlug` for safe title-only renaming, updated `formatModelLabel` (`src/lib/format.ts`), and suppressed duplicate prompt subtitles on `/` when `title` duplicates or prefixes `prompt_text`
+- [x] Performed Mercury/Linear/Stripe visual overhaul across `src/app/globals.css`, `src/app/layout.tsx`, `src/components/app-nav.tsx`, `/` (`src/components/dashboard-client.tsx` with elevated Nifty 500 baseline card, segmented model filter, `/` search shortcut, and semantic `ITD` pills), `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx` with spread delta & weight micro-bars), `/admin` (`src/components/admin-client.tsx` with segmented AI/JSON toggle, inline `Rename`, and `Reset Nifty 500`), `/login`, and matching loading/error boundaries
+- [x] Backfilled clean `^CRSLDX` 14-month Yahoo Finance history in Neon DB (`rebackfillBenchmarkPrices` + `14`-day NAV query lookback + `meta.regularMarketPrice` null-quote recovery), restoring real Nifty 500 returns (`1M +2.06%`, `3M +7.77%`, `6M +4.82%`, `1Y +2.09%`) without touching locked holdings/`T0`
+- [x] `npm test`: 12 test files, 35 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
+
 ### Next Concrete Step
-- Deploy latest `main` commit on Vercel and verify `/`, `/portfolio/[slug]`, `/login`, and `/admin` live.
+- Push latest `main` commit and verify the clean Nifty 500 returns and updated Mercury/Linear fintech UI live on Vercel.
