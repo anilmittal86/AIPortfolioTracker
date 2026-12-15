@@ -51,5 +51,9 @@
 - [x] Redesigned `/` into a zero-horizontal-scroll 6-column `table-fixed` ledger (`Portfolio`, `1M`, `3M`, `6M`, `1Y`, `ITD`) with the pinned `Nifty 500` row aligned inside `<tbody>`, concise `formatPortfolioDisplayTitle` headings, inline metadata subline, and compact collapsible prompt card on `/portfolio/[slug]`
 - [x] `npm test`: 12 test files, 36 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
 
+## Plain-English Since Inception 5-Column Layout [COMPLETE]
+- [x] Updated `/` (`src/components/dashboard-client.tsx`) from 6 columns (`Portfolio | 1M | 3M | 6M | 1Y | ITD`) to a 5-column aligned ledger (`Portfolio | Since Inception | 3M | 6M | 1Y`), showing Nifty 500's shared-inception return when all visible portfolios share `t0_price_date` and `—` when inception dates vary
+- [x] Updated `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx` and `src/app/portfolio/[slug]/loading.tsx`) to a 4-column card strip led by `Since Inception`, followed by `3M`, `6M`, and `1Y`
+
 ### Next Concrete Step
-- Push commit to `origin/main` and verify warm Data Cache hits, `Server-Timing`, and 6-column alignment live on Vercel.
+- Push commit to `origin/main` and inspect `/` and `/portfolio/[slug]` live on Vercel.

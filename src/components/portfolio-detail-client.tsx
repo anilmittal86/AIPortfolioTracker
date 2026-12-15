@@ -101,15 +101,14 @@ export function PortfolioDetailClient({
     value: number | null;
     benchmarkValue: number | null;
   }> = [
-    { label: '1M', value: metrics.return_1m, benchmarkValue: metrics.benchmark_1m },
-    { label: '3M', value: metrics.return_3m, benchmarkValue: metrics.benchmark_3m },
-    { label: '6M', value: metrics.return_6m, benchmarkValue: metrics.benchmark_6m },
-    { label: '1Y', value: metrics.return_1y, benchmarkValue: metrics.benchmark_1y },
     {
-      label: 'ITD',
+      label: 'Since Inception',
       value: metrics.return_itd,
       benchmarkValue: metrics.benchmark_itd,
     },
+    { label: '3M', value: metrics.return_3m, benchmarkValue: metrics.benchmark_3m },
+    { label: '6M', value: metrics.return_6m, benchmarkValue: metrics.benchmark_6m },
+    { label: '1Y', value: metrics.return_1y, benchmarkValue: metrics.benchmark_1y },
   ];
 
   return (
@@ -210,8 +209,8 @@ export function PortfolioDetailClient({
           ) : null}
         </section>
 
-        {/* 5-Column Performance Cards */}
-        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {/* 4-Column Performance Cards */}
+        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {returnCards.map((stat) => {
             const spread =
               stat.value !== null && stat.benchmarkValue !== null

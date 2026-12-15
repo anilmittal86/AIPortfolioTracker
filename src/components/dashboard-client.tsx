@@ -15,7 +15,7 @@ import {
 } from '@/lib/format';
 import type { ListPortfoliosResult } from '@/lib/portfolios/service';
 
-type SortField = 'title' | '1m' | '3m' | '6m' | '1y' | 'itd';
+type SortField = 'title' | 'itd' | '3m' | '6m' | '1y';
 
 interface DashboardClientProps {
   initialData: ListPortfoliosResult;
@@ -129,9 +129,6 @@ export function DashboardClient({
               formatPortfolioDisplayTitle(b.title)
             ) * dir;
           break;
-        case '1m':
-          cmp = numCmp(a.metrics.return_1m, b.metrics.return_1m);
-          break;
         case '3m':
           cmp = numCmp(a.metrics.return_3m, b.metrics.return_3m);
           break;
@@ -160,6 +157,15 @@ export function DashboardClient({
   };
 
   const { nifty500_baseline: nifty } = data;
+
+  const sharedBenchmarkSinceInception = useMemo(() => {
+    if (visiblePortfolios.length === 0) return null;
+    const firstT0 = visiblePortfolios[0].t0_price_date;
+    const allSameT0 = visiblePortfolios.every(
+      (p) => p.t0_price_date === firstT0
+    );
+    return allSameT0 ? visiblePortfolios[0].metrics.benchmark_itd : null;
+  }, [visiblePortfolios]);
 
   return (
     <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
@@ -258,12 +264,12 @@ export function DashboardClient({
             </div>
           </div>
 
-          {/* Fixed-Layout 6-Column Table (Zero Desktop Horizontal Scroll) */}
+          {/* Fixed-Layout 5-Column Table (Zero Desktop Horizontal Scroll) */}
           <div className="overflow-x-auto md:overflow-x-visible">
-            <table className="w-full min-w-[600px] table-fixed border-collapse text-sm md:min-w-0">
+            <table className="w-full min-w-[580px] table-fixed border-collapse text-sm md:min-w-0">
               <thead>
                 <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
-                  <th className="w-[46%] min-w-0 py-3 pr-4 pl-5 text-left font-medium">
+                  <th className="w-[48%] min-w-0 py-3 pr-4 pl-5 text-left font-medium">
                     <button
                       type="button"
                       onClick={() => handleSort('title')}
@@ -272,16 +278,16 @@ export function DashboardClient({
                       Portfolio {sortIndicator('title')}
                     </button>
                   </th>
-                  <th className="w-[10%] px-3 py-3 text-right font-medium">
+                  <th className="w-[16%] px-3 py-3 text-right font-medium">
                     <button
                       type="button"
-                      onClick={() => handleSort('1m')}
+                      onClick={() => handleSort('itd')}
                       className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
                     >
-                      1M {sortIndicator('1m')}
+                      Since Inception {sortIndicator('itd')}
                     </button>
                   </th>
-                  <th className="w-[10%] px-3 py-3 text-right font-medium">
+                  <th className="w-[11%] px-3 py-3 text-right font-medium">
                     <button
                       type="button"
                       onClick={() => handleSort('3m')}
@@ -290,7 +296,7 @@ export function DashboardClient({
                       3M {sortIndicator('3m')}
                     </button>
                   </th>
-                  <th className="w-[10%] px-3 py-3 text-right font-medium">
+                  <th className="w-[11%] px-3 py-3 text-right font-medium">
                     <button
                       type="button"
                       onClick={() => handleSort('6m')}
@@ -299,22 +305,13 @@ export function DashboardClient({
                       6M {sortIndicator('6m')}
                     </button>
                   </th>
-                  <th className="w-[10%] px-3 py-3 text-right font-medium">
+                  <th className="w-[14%] py-3 pr-10 pl-3 text-right font-medium">
                     <button
                       type="button"
                       onClick={() => handleSort('1y')}
                       className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
                     >
                       1Y {sortIndicator('1y')}
-                    </button>
-                  </th>
-                  <th className="w-[14%] py-3 pr-5 pl-3 text-right font-medium">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('itd')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
-                    >
-                      ITD {sortIndicator('itd')}
                     </button>
                   </th>
                 </tr>
@@ -337,11 +334,20 @@ export function DashboardClient({
                     </div>
                   </td>
                   <td
-                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
-                      nifty.return_1m
-                    )}`}
+                    title={
+                      sharedBenchmarkSinceInception === null
+                        ? 'Inception dates vary across portfolios'
+                        : undefined
+                    }
+                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${
+                      sharedBenchmarkSinceInception === null
+                        ? 'text-zinc-400'
+                        : returnColorClass(sharedBenchmarkSinceInception)
+                    }`}
                   >
-                    {formatReturnText(nifty.return_1m)}
+                    {sharedBenchmarkSinceInception === null
+                      ? '—'
+                      : formatReturnText(sharedBenchmarkSinceInception)}
                   </td>
                   <td
                     className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
@@ -358,21 +364,18 @@ export function DashboardClient({
                     {formatReturnText(nifty.return_6m)}
                   </td>
                   <td
-                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
+                    className={`py-3.5 pr-10 pl-3 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
                       nifty.return_1y
                     )}`}
                   >
                     {formatReturnText(nifty.return_1y)}
-                  </td>
-                  <td className="py-3.5 pr-5 pl-3 text-right text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    Index
                   </td>
                 </tr>
 
                 {visiblePortfolios.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={5}
                       className="px-5 py-12 text-center text-xs text-zinc-500"
                     >
                       No portfolios match the current filters.{' '}
@@ -432,12 +435,14 @@ export function DashboardClient({
                             stocks · {formatDisplayDate(p.t0_price_date)}
                           </p>
                         </td>
-                        <td
-                          className={`px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
-                            p.metrics.return_1m
-                          )}`}
-                        >
-                          {formatReturnText(p.metrics.return_1m)}
+                        <td className="px-3 py-4 text-right">
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[13px] font-medium tabular-nums ${itdPillClass(
+                              p.metrics.return_itd
+                            )}`}
+                          >
+                            {formatReturnText(p.metrics.return_itd)}
+                          </span>
                         </td>
                         <td
                           className={`px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
@@ -453,21 +458,14 @@ export function DashboardClient({
                         >
                           {formatReturnText(p.metrics.return_6m)}
                         </td>
-                        <td
-                          className={`px-3 py-4 text-right font-mono text-[13px] tabular-nums ${returnColorClass(
-                            p.metrics.return_1y
-                          )}`}
-                        >
-                          {formatReturnText(p.metrics.return_1y)}
-                        </td>
                         <td className="py-4 pr-5 pl-3 text-right">
                           <span className="inline-flex items-center justify-end gap-1.5">
                             <span
-                              className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[13px] font-medium tabular-nums ${itdPillClass(
-                                p.metrics.return_itd
+                              className={`font-mono text-[13px] tabular-nums ${returnColorClass(
+                                p.metrics.return_1y
                               )}`}
                             >
-                              {formatReturnText(p.metrics.return_itd)}
+                              {formatReturnText(p.metrics.return_1y)}
                             </span>
                             <ChevronRight
                               aria-hidden="true"
