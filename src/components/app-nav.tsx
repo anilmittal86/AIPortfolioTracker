@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { NavProgress } from '@/components/nav-progress';
 
 interface AppNavProps {
   active: 'portfolios' | 'admin';
@@ -15,6 +16,7 @@ export function AppNav({
 }: AppNavProps) {
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md">
+      <NavProgress />
       <div className="mx-auto flex h-full max-w-6xl items-center justify-between px-6">
         <Link
           href="/"
@@ -53,6 +55,7 @@ export function AppNav({
         >
           <Link
             href="/"
+            prefetch={true}
             className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
               active === 'portfolios'
                 ? 'bg-zinc-100 font-medium text-zinc-950'
@@ -63,6 +66,7 @@ export function AppNav({
           </Link>
           <Link
             href="/admin"
+            prefetch={true}
             className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
               active === 'admin'
                 ? 'bg-zinc-100 font-medium text-zinc-950'

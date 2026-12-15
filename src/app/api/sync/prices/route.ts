@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
+import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import { refreshAllPortfoliosAndPrices } from '@/lib/portfolios/service';
 
 export const runtime = 'nodejs';
@@ -13,6 +14,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const result = await refreshAllPortfoliosAndPrices(getDb(), {
       forceBenchmarkRebackfill: Boolean(body.force_benchmark_rebackfill),
     });
+    revalidatePortfoliosCache();
     return NextResponse.json(result);
   } catch (err) {
     const message =

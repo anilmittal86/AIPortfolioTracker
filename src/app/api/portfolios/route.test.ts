@@ -43,6 +43,7 @@ describe('API Routes Smoke Test against Seeded PostgreSQL', () => {
     );
     const res = await getPortfolios(req);
     expect(res.status).toBe(200);
+    expect(res.headers.get('Server-Timing')).toMatch(/^app;dur=\d+\.\d$/);
 
     const body = (await res.json()) as {
       portfolios: Array<{
@@ -97,6 +98,7 @@ describe('API Routes Smoke Test against Seeded PostgreSQL', () => {
       }),
     });
     expect(res.status).toBe(200);
+    expect(res.headers.get('Server-Timing')).toMatch(/^app;dur=\d+\.\d$/);
 
     const detail = (await res.json()) as {
       portfolio: { model_id: string; benchmark_symbol: string };
@@ -105,7 +107,12 @@ describe('API Routes Smoke Test against Seeded PostgreSQL', () => {
         benchmark_1y: number | null;
         benchmark_itd: number | null;
       };
-      holdings: Array<{ symbol: string; stock_return_pct: number }>;
+      holdings: Array<{
+        symbol: string;
+        entry_price: number;
+        latest_price: number;
+        stock_return_pct: number;
+      }>;
     };
 
     expect(detail.portfolio.model_id).toBe('claude-fable-5-2');
@@ -114,5 +121,7 @@ describe('API Routes Smoke Test against Seeded PostgreSQL', () => {
     expect(detail.metrics.benchmark_1y).not.toBeNull();
     expect(detail.metrics.benchmark_itd).not.toBeNull();
     expect(detail.holdings).toHaveLength(100);
+    expect(detail.holdings[0].latest_price).toBeGreaterThan(0);
+    expect(Number.isFinite(detail.holdings[0].stock_return_pct)).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const t0 = performance.now();
   try {
     const sp = request.nextUrl.searchParams;
     const model = sp.get('model') ?? undefined;
@@ -19,7 +20,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       sort,
       dir,
     });
-    return NextResponse.json(data);
+    const dur = (performance.now() - t0).toFixed(1);
+    return NextResponse.json(data, {
+      headers: { 'Server-Timing': `app;dur=${dur}` },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to load portfolios';

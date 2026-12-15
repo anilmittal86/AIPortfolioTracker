@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   deletePortfolioBySlug,
   getPortfolioDetail,
@@ -18,6 +19,7 @@ export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
+  const t0 = performance.now();
   try {
     const { slug } = await context.params;
     const detail = await getPortfolioDetail(getDb(), slug);
@@ -27,7 +29,10 @@ export async function GET(
         { status: 404 }
       );
     }
-    return NextResponse.json(detail);
+    const dur = (performance.now() - t0).toFixed(1);
+    return NextResponse.json(detail, {
+      headers: { 'Server-Timing': `app;dur=${dur}` },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to fetch portfolio detail';
@@ -67,6 +72,7 @@ export async function PATCH(
         { status: 404 }
       );
     }
+    revalidatePortfoliosCache(slug);
     return NextResponse.json({ portfolio: updated });
   } catch (err) {
     const message =
@@ -88,6 +94,7 @@ export async function DELETE(
         { status: 404 }
       );
     }
+    revalidatePortfoliosCache(slug);
     return NextResponse.json({ deleted: true, slug });
   } catch (err) {
     const message =

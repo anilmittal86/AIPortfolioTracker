@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { formatModelLabel } from './format';
+import { formatModelLabel, formatPortfolioDisplayTitle } from './format';
 
-describe('formatModelLabel', () => {
+describe('formatters', () => {
   it('formats hyphenated and vendor-prefixed AI model slugs cleanly', () => {
     expect(formatModelLabel('gemini-4-neon')).toBe('Gemini 4 Neon');
     expect(formatModelLabel('gemini-4-neon-high')).toBe('Gemini 4 Neon High');
@@ -13,5 +13,25 @@ describe('formatModelLabel', () => {
       'Gemini 2.5 Flash'
     );
     expect(formatModelLabel('openai/gpt-4.1')).toBe('GPT-4.1');
+  });
+
+  it('condenses long raw prompt titles cleanly while preserving curated titles', () => {
+    expect(
+      formatPortfolioDisplayTitle('Nifty Smallcap 250 · Low-Debt Growth')
+    ).toBe('Nifty Smallcap 250 · Low-Debt Growth');
+
+    expect(
+      formatPortfolioDisplayTitle(
+        'Find 100 companies out of Nifty 500 which have the highest FII buying.'
+      )
+    ).toBe('100 Nifty 500 · Highest FII buying');
+
+    const longSmallcap = formatPortfolioDisplayTitle(
+      'Select 20 Nifty Smallcap 250 Indian companies with low debt-to-equity, high earnings growth, positive operating cash flows, and high profitability.'
+    );
+    expect(longSmallcap.startsWith('20 Nifty Smallcap 250 · Low debt-to-equity')).toBe(
+      true
+    );
+    expect(longSmallcap.length).toBeLessThanOrEqual(68);
   });
 });

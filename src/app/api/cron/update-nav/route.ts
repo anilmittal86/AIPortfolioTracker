@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
 import { verifyCronBearerAuth } from '@/lib/auth';
+import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import { refreshAllPortfoliosAndPrices } from '@/lib/portfolios/service';
 
 export const runtime = 'nodejs';
@@ -13,6 +14,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   try {
     const result = await refreshAllPortfoliosAndPrices(getDb());
+    revalidatePortfoliosCache();
     return NextResponse.json(result);
   } catch (err) {
     const message =

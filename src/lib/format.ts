@@ -82,6 +82,50 @@ export function formatModelLabel(modelId: string): string {
   return formattedTokens.join(' ').replace(/\bGPT (\d)/g, 'GPT-$1');
 }
 
+export function formatPortfolioDisplayTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length <= 48 || !/^(?:select|find)\s+/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  let body = trimmed.replace(/^(?:select|find)\s+/i, '').replace(/[.]+$/, '');
+  body = body
+    .replace(/\bIndian\s+companies\b/gi, '')
+    .replace(/\bcompanies\s+out\s+of\s+/gi, ' ')
+    .replace(/\bout\s+of\s+/gi, ' ')
+    .replace(/\bcompanies\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const splitMatch = body.match(
+    /^(.+?)\s+(?:with|showing|which\s+have|which\s+can|that\s+have|that)\s+(.+)$/i
+  );
+
+  let formatted: string;
+  if (splitMatch) {
+    const subject = splitMatch[1].trim();
+    const rawQual = splitMatch[2].trim().replace(/^(?:the\s+|a\s+|an\s+)/i, '');
+    const qualifier =
+      rawQual.length > 0
+        ? rawQual.charAt(0).toUpperCase() + rawQual.slice(1)
+        : rawQual;
+    formatted = qualifier ? `${subject} · ${qualifier}` : subject;
+  } else {
+    formatted = body;
+  }
+
+  if (formatted.length <= 68) {
+    return formatted;
+  }
+
+  const sliced = formatted.slice(0, 67);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const prefix = (lastSpace > 24 ? sliced.slice(0, lastSpace) : sliced)
+    .replace(/[,;:\s]+$/, '')
+    .trim();
+  return `${prefix}…`;
+}
+
 export function formatTimestampCompact(iso: string | null): string {
   if (!iso) return 'Never synced';
   const dt = new Date(iso);

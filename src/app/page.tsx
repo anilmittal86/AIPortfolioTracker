@@ -1,9 +1,6 @@
 import { DashboardClient } from '@/components/dashboard-client';
-import { getDb } from '@/db';
-import {
-  listPortfoliosSummary,
-  type ListPortfoliosResult,
-} from '@/lib/portfolios/service';
+import { getCachedPortfoliosSummary } from '@/lib/portfolios/cached';
+import type { ListPortfoliosResult } from '@/lib/portfolios/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +25,7 @@ export default async function HomePage() {
       'DATABASE_URL is not configured. Set PostgreSQL connection details and run npm run db:push && npm run db:seed.';
   } else {
     try {
-      initialData = await listPortfoliosSummary(getDb());
+      initialData = await getCachedPortfoliosSummary();
     } catch (err) {
       initialDbWarning =
         err instanceof Error

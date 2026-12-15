@@ -1,8 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { PortfolioDetailClient } from '@/components/portfolio-detail-client';
-import { getDb } from '@/db';
-import { getPortfolioDetail } from '@/lib/portfolios/service';
+import { getCachedPortfolioDetail } from '@/lib/portfolios/cached';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +28,7 @@ export default async function PortfolioDetailPage({
     );
   }
 
-  const detail = await getPortfolioDetail(getDb(), slug);
+  const detail = await getCachedPortfolioDetail(slug);
   if (!detail) {
     notFound();
   }

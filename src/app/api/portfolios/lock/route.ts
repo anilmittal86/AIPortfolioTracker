@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { GENERATION_MODES } from '@/db/schema';
+import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   lockValidatedPortfolio,
   prepareLockPreviewFromSnapshot,
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const locked = await lockValidatedPortfolio(db, preview);
+    revalidatePortfoliosCache(locked.slug);
     return NextResponse.json({ portfolio: locked, preview }, { status: 201 });
   } catch (err) {
     const message =

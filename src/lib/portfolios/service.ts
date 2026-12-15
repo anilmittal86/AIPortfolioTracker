@@ -43,7 +43,10 @@ import {
 } from '@/lib/portfolios/validator';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
-type DbExecutor = Pick<AnyPgDb, 'select' | 'insert' | 'update' | 'delete'>;
+type DbExecutor = Pick<
+  AnyPgDb,
+  'select' | 'selectDistinctOn' | 'insert' | 'update' | 'delete'
+>;
 
 export interface PortfolioHoldingItem {
   symbol: string;
@@ -178,6 +181,65 @@ async function loadPricesMap(
       map.set(r.yf_ticker, tickerMap);
     }
     tickerMap.set(String(r.trade_date).slice(0, 10), Number(r.adj_close));
+  }
+  return map;
+}
+
+async function loadLatestPricesMap(
+  db: DbExecutor,
+  yfTickers: string[],
+  maxDate?: string
+): Promise<Map<string, Map<string, number>>> {
+  const map = new Map<string, Map<string, number>>();
+  if (yfTickers.length === 0) return map;
+
+  const uniqueTickers = Array.from(new Set(yfTickers));
+  const whereExpr = maxDate
+    ? and(
+        inArray(dailyPrices.yf_ticker, uniqueTickers),
+        lte(dailyPrices.trade_date, maxDate)
+      )
+    : inArray(dailyPrices.yf_ticker, uniqueTickers);
+
+  const rows = await db
+    .selectDistinctOn([dailyPrices.yf_ticker], {
+      yf_ticker: dailyPrices.yf_ticker,
+      trade_date: dailyPrices.trade_date,
+      adj_close: dailyPrices.adj_close,
+    })
+    .from(dailyPrices)
+    .where(whereExpr)
+    .orderBy(dailyPrices.yf_ticker, desc(dailyPrices.trade_date));
+
+  for (const r of rows) {
+    const inner = new Map<string, number>();
+    inner.set(String(r.trade_date).slice(0, 10), Number(r.adj_close));
+    map.set(r.yf_ticker, inner);
+  }
+  return map;
+}
+
+async function loadRecentBenchmarkSeries(
+  db: DbExecutor,
+  yfTicker: string
+): Promise<Map<string, number>> {
+  const rows = await db
+    .select({
+      trade_date: dailyPrices.trade_date,
+      adj_close: dailyPrices.adj_close,
+    })
+    .from(dailyPrices)
+    .where(
+      and(
+        eq(dailyPrices.yf_ticker, yfTicker),
+        sql`${dailyPrices.trade_date} >= CURRENT_DATE - INTERVAL '400 days'`
+      )
+    )
+    .orderBy(asc(dailyPrices.trade_date));
+
+  const map = new Map<string, number>();
+  for (const r of rows) {
+    map.set(String(r.trade_date).slice(0, 10), Number(r.adj_close));
   }
   return map;
 }
@@ -752,10 +814,10 @@ export async function listPortfoliosSummary(
     dir?: 'asc' | 'desc';
   }
 ): Promise<ListPortfoliosResult> {
-  const [allPortfolios, latestLogs, niftyPriceMap] = await Promise.all([
+  const [allPortfolios, latestLogs, niftySeries] = await Promise.all([
     db.select().from(portfolios).orderBy(desc(portfolios.created_at)),
     db.select().from(syncLogs).orderBy(desc(syncLogs.id)).limit(1),
-    loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker]),
+    loadRecentBenchmarkSeries(db, NIFTY_500_BENCHMARK.yfTicker),
   ]);
 
   const allModels = Array.from(
@@ -769,9 +831,7 @@ export async function listPortfoliosSummary(
       ? lastLog.started_at.toISOString()
       : null;
 
-  // Load Nifty 500 (^CRSLDX) price series for the pinned baseline row
-  const niftySeries =
-    niftyPriceMap.get(NIFTY_500_BENCHMARK.yfTicker) ?? new Map<string, number>();
+  // Load bounded Nifty 500 (^CRSLDX) price series for the pinned baseline row
   const nifty500Baseline = computeBenchmarkWindowReturns(niftySeries);
 
   if (allPortfolios.length === 0) {
@@ -959,12 +1019,6 @@ export async function getPortfolioDetail(
   ]);
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
-  const pricesMap = await loadPricesMap(
-    db,
-    pHoldings.map((h) => h.yf_ticker),
-    addCalendarDays(t0Date, -14)
-  );
-
   const navSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
     trade_date: String(n.trade_date).slice(0, 10),
     nav: Number(n.nav),
@@ -973,6 +1027,12 @@ export async function getPortfolioDetail(
 
   const metrics = computeHorizonMetrics(navSeries, t0Date);
   const asOfDate = metrics.as_of_date ?? t0Date;
+
+  const pricesMap = await loadLatestPricesMap(
+    db,
+    pHoldings.map((h) => h.yf_ticker),
+    asOfDate
+  );
 
   const allocated: AllocatedHolding[] = pHoldings.map((h) => ({
     symbol: h.symbol,

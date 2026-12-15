@@ -28,6 +28,7 @@ export function PortfolioDetailClient({
   const [sortKey, setSortKey] = useState<HoldingSortKey>('weight_pct');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [promptExpanded, setPromptExpanded] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -189,9 +190,24 @@ export function PortfolioDetailClient({
               )}
             </button>
           </div>
-          <p className="mt-2 text-[14px] leading-relaxed text-zinc-700">
+          <p
+            className={`mt-2 text-[14px] leading-relaxed text-zinc-700 ${
+              portfolio.prompt_text.trim().length > 160 && !promptExpanded
+                ? 'line-clamp-2'
+                : ''
+            }`}
+          >
             {portfolio.prompt_text}
           </p>
+          {portfolio.prompt_text.trim().length > 160 ? (
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((v) => !v)}
+              className="mt-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-950"
+            >
+              {promptExpanded ? 'Show less' : 'Show more'}
+            </button>
+          ) : null}
         </section>
 
         {/* 5-Column Performance Cards */}
@@ -222,10 +238,10 @@ export function PortfolioDetailClient({
                   </p>
                   {spread !== null ? (
                     <p className="text-zinc-400">
-                      Spread:{' '}
                       <span className={returnColorClass(spread)}>
                         {formatReturnText(spread)}
-                      </span>
+                      </span>{' '}
+                      vs Nifty 500
                     </p>
                   ) : null}
                 </div>

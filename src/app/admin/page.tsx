@@ -1,14 +1,11 @@
 import { AdminClient } from '@/components/admin-client';
-import { getDb } from '@/db';
 import { isPasswordGateEnabled } from '@/lib/auth';
 import {
   getCachedAvailableModels,
   getConfiguredProviders,
 } from '@/lib/llm/discovery';
-import {
-  listAdminPortfolios,
-  type AdminPortfolioListItem,
-} from '@/lib/portfolios/service';
+import { getCachedAdminPortfolios } from '@/lib/portfolios/cached';
+import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +15,7 @@ export default async function AdminPage() {
   const initialAvailableModels = getCachedAvailableModels();
 
   const summaryResult = process.env.DATABASE_URL?.trim()
-    ? await listAdminPortfolios(getDb()).catch(() => null)
+    ? await getCachedAdminPortfolios().catch(() => null)
     : null;
 
   const portfolios: AdminPortfolioListItem[] = summaryResult?.portfolios ?? [];

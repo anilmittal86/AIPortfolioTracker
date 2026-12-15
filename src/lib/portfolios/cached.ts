@@ -1,0 +1,53 @@
+import { revalidateTag, unstable_cache } from 'next/cache';
+import { getDb } from '@/db';
+import {
+  listAdminPortfolios,
+  listPortfoliosSummary,
+  getPortfolioDetail,
+  type AdminPortfoliosResult,
+  type ListPortfoliosResult,
+  type PortfolioDetailResponse,
+} from '@/lib/portfolios/service';
+
+export const PORTFOLIOS_CACHE_TAG = 'portfolios';
+
+export function portfolioDetailCacheTag(slug: string): string {
+  return `portfolio:${slug}`;
+}
+
+export const getCachedPortfoliosSummary = unstable_cache(
+  async (): Promise<ListPortfoliosResult> => listPortfoliosSummary(getDb()),
+  ['portfolios-summary'],
+  { tags: [PORTFOLIOS_CACHE_TAG], revalidate: 3600 }
+);
+
+export const getCachedAdminPortfolios = unstable_cache(
+  async (): Promise<AdminPortfoliosResult> => listAdminPortfolios(getDb()),
+  ['admin-portfolios'],
+  { tags: [PORTFOLIOS_CACHE_TAG], revalidate: 3600 }
+);
+
+export function getCachedPortfolioDetail(
+  slug: string
+): Promise<PortfolioDetailResponse | null> {
+  return unstable_cache(
+    async (): Promise<PortfolioDetailResponse | null> =>
+      getPortfolioDetail(getDb(), slug),
+    ['portfolio-detail', slug],
+    {
+      tags: [PORTFOLIOS_CACHE_TAG, portfolioDetailCacheTag(slug)],
+      revalidate: 3600,
+    }
+  )();
+}
+
+export function revalidatePortfoliosCache(slug?: string): void {
+  try {
+    revalidateTag(PORTFOLIOS_CACHE_TAG);
+    if (slug) {
+      revalidateTag(portfolioDetailCacheTag(slug));
+    }
+  } catch {
+    // Safe no-op outside Next.js App Router runtime (e.g. unit tests)
+  }
+}

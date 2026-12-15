@@ -44,5 +44,12 @@
 - [x] Backfilled clean `^CRSLDX` 14-month Yahoo Finance history in Neon DB (`rebackfillBenchmarkPrices` + `14`-day NAV query lookback + `meta.regularMarketPrice` null-quote recovery), restoring real Nifty 500 returns (`1M +2.06%`, `3M +7.77%`, `6M +4.82%`, `1Y +2.09%`) without touching locked holdings/`T0`
 - [x] `npm test`: 12 test files, 35 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
 
+## Event-Driven Data Cache, SQL Optimization & 6-Column Aligned Ledger [COMPLETE]
+- [x] Added `src/lib/portfolios/cached.ts` (`getCachedPortfoliosSummary`, `getCachedPortfolioDetail`, `getCachedAdminPortfolios`, and `revalidatePortfoliosCache`) using Next.js `unstable_cache` (`tags: ['portfolios', 'portfolio:<slug>']`, `revalidate: 3600`), wired into `/`, `/portfolio/[slug]`, and `/admin` SSR + invalidated on `POST /api/portfolios/lock`, `PATCH` / `DELETE /api/portfolios/[slug]`, `POST /api/sync/prices`, and `GET /api/cron/update-nav`
+- [x] Replaced full `daily_prices` history scans in `getPortfolioDetail` (`src/lib/portfolios/service.ts`) with PostgreSQL `DISTINCT ON (yf_ticker)` (`loadLatestPricesMap`), bounded `listPortfoliosSummary` `^CRSLDX` queries to `CURRENT_DATE - INTERVAL '400 days'`, and added `Server-Timing: app;dur=<ms>` headers on `GET /api/portfolios` and `GET /api/portfolios/[slug]`
+- [x] Added `src/components/nav-progress.tsx` (2px `#111111` progress bar), `prefetch={true}` in `src/components/app-nav.tsx`, and `onMouseEnter`/`onFocus` row prefetching in `src/components/dashboard-client.tsx`
+- [x] Redesigned `/` into a zero-horizontal-scroll 6-column `table-fixed` ledger (`Portfolio`, `1M`, `3M`, `6M`, `1Y`, `ITD`) with the pinned `Nifty 500` row aligned inside `<tbody>`, concise `formatPortfolioDisplayTitle` headings, inline metadata subline, and compact collapsible prompt card on `/portfolio/[slug]`
+- [x] `npm test`: 12 test files, 36 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
+
 ### Next Concrete Step
-- Push latest `main` commit and verify the clean Nifty 500 returns and updated Mercury/Linear fintech UI live on Vercel.
+- Push commit to `origin/main` and verify warm Data Cache hits, `Server-Timing`, and 6-column alignment live on Vercel.
