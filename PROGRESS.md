@@ -76,5 +76,11 @@
 - [x] Upgraded `Validation Preview` in `src/components/admin-client.tsx` with the Sanity Audit Strip, `< 80%` soft survival acknowledgement checkbox, and Actionable Omitted Tickers Box (`Swap with ticker...` + `Verify & Add` and `Ask AI to Fill Missing (N)`)
 - [x] Added Vitest tests across `src/lib/market-data/yahoo.test.ts`, `src/lib/portfolios/validator.test.ts`, and `src/lib/llm/router.test.ts` (`13` test files, `46` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## Active-Listing Prompt Guardrail & Native Excel Export [COMPLETE]
+- [x] Strengthened `buildActiveListingGuardrail` in `src/lib/llm/router.ts` (`buildSystemPrompt` & `generateReplacementHoldingsWithLlm`) with exact IST date and explicit instruction prohibiting delisted, suspended, merged/amalgamated, or old pre-rename tickers
+- [x] Installed `exceljs`, added `'exceljs'` to `serverExternalPackages` in `next.config.ts`, and created `src/lib/portfolios/export-excel.ts` (`buildPortfolioWorkbookBuffer` & `sanitizeExcelCellString`) generating styled `Summary` + `Holdings` `.xlsx` workbooks with formula-injection neutralization, true numeric formats, frozen header + autofilter, and `SUM`/`COUNTA` footer formulas
+- [x] Added `GET /api/portfolios/[slug]/export` route streaming `.xlsx` downloads from cached/DB detail lookups and wired the restrained `Export Excel` button (`handleExportExcel`) on `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx`)
+- [x] Added Vitest tests in `src/lib/portfolios/export-excel.test.ts` (`14` test files, `49` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Push commit to `origin/main` when ready to deploy to Vercel and test omitted-ticker substitution in `/admin`.
+- Push commit to `origin/main` when ready to deploy to Vercel and test `/portfolio/[slug]` Excel download in browser.

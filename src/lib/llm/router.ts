@@ -193,6 +193,12 @@ export function getCurrentIstDateIso(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
+export function buildActiveListingGuardrail(
+  todayIst: string = getCurrentIstDateIso()
+): string {
+  return `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude delisted, suspended, merged/amalgamated, or old pre-rename tickers. If web search is enabled, verify active listing status before outputting.`;
+}
+
 export function buildSystemPrompt(
   maxRationaleWords: number,
   todayIst: string = getCurrentIstDateIso()
@@ -201,9 +207,8 @@ export function buildSystemPrompt(
 
   return [
     'You are an Indian equity portfolio research assistant.',
-    `Today is ${todayIst} (IST).`,
+    buildActiveListingGuardrail(todayIst),
     'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
-    'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.',
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
     'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
@@ -937,9 +942,8 @@ export async function generateReplacementHoldingsWithLlm(
 
   const primarySystemPrompt = [
     'You are an Indian equity portfolio research assistant.',
-    `Today is ${todayIst} (IST).`,
+    buildActiveListingGuardrail(todayIst),
     `Select ONLY ${targetCount} replacement NSE-listed Indian equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`,
-    'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.',
     excluded.length > 0
       ? `Strictly EXCLUDE all of these already-selected or rejected tickers: ${excluded.join(', ')}.`
       : 'Use exact NSE ticker symbols (without .NS suffix).',

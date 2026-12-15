@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Copy } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Download } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import {
   formatDisplayDate,
@@ -29,6 +29,8 @@ export function PortfolioDetailClient({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -47,6 +49,41 @@ export function PortfolioDetailClient({
       }, 1500);
     } catch {
       // Ignore clipboard permission denials cleanly
+    }
+  }
+
+  async function handleExportExcel() {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const res = await fetch(`/api/portfolios/${portfolio.slug}/export`);
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setExportError(errBody.error ?? 'Unable to export Excel workbook.');
+        return;
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get('content-disposition') ?? '';
+      const nameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const fallbackName = `${portfolio.slug}-${metrics.as_of_date ?? portfolio.t0_price_date}.xlsx`;
+      const filename = nameMatch?.[1]?.trim() || fallbackName;
+
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setExportError('Network error while downloading Excel workbook.');
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -134,16 +171,34 @@ export function PortfolioDetailClient({
 
         {/* Header Block */}
         <header className="mt-4">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
-              {portfolio.title}
-            </h1>
-            {portfolio.is_demo_seed ? (
-              <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
-                Demo
-              </span>
-            ) : null}
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
+                {portfolio.title}
+              </h1>
+              {portfolio.is_demo_seed ? (
+                <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
+                  Demo
+                </span>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={exporting}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:border-zinc-700 dark:hover:text-zinc-50"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{exporting ? 'Exporting...' : 'Export Excel'}</span>
+            </button>
           </div>
+
+          {exportError ? (
+            <p className="mt-2 text-xs text-rose-700 dark:text-rose-400">
+              {exportError}
+            </p>
+          ) : null}
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">

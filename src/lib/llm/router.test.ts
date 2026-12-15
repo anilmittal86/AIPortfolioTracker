@@ -247,11 +247,10 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     );
   });
 
-  it('injects IST date and active-listing rule into buildSystemPrompt and excludes existing symbols in generateReplacementHoldingsWithLlm', async () => {
+  it('injects IST date and active-listing guardrail into buildSystemPrompt and excludes existing symbols in generateReplacementHoldingsWithLlm', async () => {
     const prompt = buildSystemPrompt(12, '2026-12-15');
-    expect(prompt).toContain('Today is 2026-12-15 (IST).');
     expect(prompt).toContain(
-      'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.'
+      'Today is 2026-12-15. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude delisted, suspended, merged/amalgamated, or old pre-rename tickers. If web search is enabled, verify active listing status before outputting.'
     );
 
     const mockCaller = vi.fn(async (input: ProviderCallInput) => {

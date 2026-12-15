@@ -21,6 +21,7 @@
     "@neon/env": "^2.1.23",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
     "lucide-react": "^1.91.0",
     "next": "^15.5.29",
     "openai": "^7.74.0",
