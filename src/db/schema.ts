@@ -17,10 +17,20 @@ import {
 export const GENERATION_MODES = ['api_web_search', 'manual_import'] as const;
 export type GenerationMode = (typeof GENERATION_MODES)[number];
 
+export const REJECTION_REASON_CODES = [
+  'INVALID_FORMAT',
+  'DUPLICATE',
+  'STALE_OR_DELISTED',
+  'NOT_FOUND',
+  'FETCH_ERROR',
+] as const;
+export type RejectionReasonCode = (typeof REJECTION_REASON_CODES)[number];
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
   reason: string;
+  reason_code?: RejectionReasonCode;
 }
 
 export const nseSymbols = pgTable(

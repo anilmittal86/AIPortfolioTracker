@@ -3,7 +3,11 @@ import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import YahooFinance from 'yahoo-finance2';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import * as schema from '@/db/schema';
-import { dailyPrices, syncLogs } from '@/db/schema';
+import {
+  dailyPrices,
+  syncLogs,
+  type RejectionReasonCode,
+} from '@/db/schema';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -11,6 +15,25 @@ export const YAHOO_BATCH_SIZE = 15;
 export const YAHOO_REQUEST_TIMEOUT_MS = 10_000;
 export const YAHOO_MAX_RETRIES = 3;
 export const DEFAULT_HISTORY_LOOKBACK_DAYS = 430;
+export const EOD_FRESHNESS_LOOKBACK_DAYS = 21;
+export const EOD_STALE_GAP_DAYS = 5;
+
+export const REJECTION_REASONS: Record<RejectionReasonCode, string> = {
+  INVALID_FORMAT: 'Invalid NSE ticker symbol format.',
+  DUPLICATE: 'Duplicate symbol in portfolio payload.',
+  STALE_OR_DELISTED:
+    'No active NSE trading in the last 5 days (likely delisted, merged, or renamed).',
+  NOT_FOUND: 'Ticker not found on Yahoo Finance (.NS).',
+  FETCH_ERROR: 'Temporary Yahoo Finance lookup error — click Retry.',
+};
+
+export interface TickerVerificationFailure {
+  reasonCode: Extract<
+    RejectionReasonCode,
+    'STALE_OR_DELISTED' | 'NOT_FOUND' | 'FETCH_ERROR'
+  >;
+  reason: string;
+}
 
 export interface YahooChartClient {
   chart(
@@ -88,6 +111,74 @@ export function formatIstDate(d: Date): string {
 export function addCalendarDays(isoDate: string, days: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+export function calendarDaysBetween(olderIso: string, newerIso: string): number {
+  const [oy, om, od] = olderIso.slice(0, 10).split('-').map(Number);
+  const [ny, nm, nd] = newerIso.slice(0, 10).split('-').map(Number);
+  return Math.round(
+    (Date.UTC(ny, nm - 1, nd) - Date.UTC(oy, om - 1, od)) / 86_400_000
+  );
+}
+
+export function classifyYahooLookupError(
+  err: unknown
+): TickerVerificationFailure {
+  const errObj =
+    err && typeof err === 'object'
+      ? (err as { name?: unknown; status?: unknown; code?: unknown; message?: unknown })
+      : null;
+  const status =
+    typeof errObj?.status === 'number'
+      ? errObj.status
+      : typeof errObj?.code === 'number'
+        ? errObj.code
+        : null;
+  const name = typeof errObj?.name === 'string' ? errObj.name : '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+
+  if (
+    status === 429 ||
+    (status !== null && status >= 500) ||
+    name === 'AbortError' ||
+    name === 'TimeoutError' ||
+    /\b(429|500|502|503|504|timed?\s*out|timeout|aborted|network|fetch failed|econn|enotfound|etimedout|socket)\b/i.test(
+      msg
+    )
+  ) {
+    return {
+      reasonCode: 'FETCH_ERROR',
+      reason: REJECTION_REASONS.FETCH_ERROR,
+    };
+  }
+
+  if (
+    /no eod bars available|\bdelisted\b|\bstale\b/i.test(msg) &&
+    status !== 404 &&
+    !/not found|symbol not found|quote not found/i.test(msg)
+  ) {
+    return {
+      reasonCode: 'STALE_OR_DELISTED',
+      reason: REJECTION_REASONS.STALE_OR_DELISTED,
+    };
+  }
+
+  if (
+    status === 404 ||
+    /not found|no data found|quote not found|symbol not found|badrequest|invalid symbol|unknown/i.test(
+      msg
+    )
+  ) {
+    return {
+      reasonCode: 'NOT_FOUND',
+      reason: REJECTION_REASONS.NOT_FOUND,
+    };
+  }
+
+  return {
+    reasonCode: 'FETCH_ERROR',
+    reason: REJECTION_REASONS.FETCH_ERROR,
+  };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -216,22 +307,29 @@ export async function verifyAndFetchLatestEod(
     batchSize?: number;
     batchDelayMs?: number;
     retryDelayMs?: number;
+    benchmarkTicker?: string;
+    benchmarkTradeDate?: string;
+    maxStaleDays?: number;
   }
 ): Promise<{
   verified: Map<string, VerifiedTickerEod>;
   failed: string[];
+  failures: Map<string, TickerVerificationFailure>;
 }> {
   const uniqueTickers = Array.from(
     new Set(tickersOrSymbols.map((t) => toYfTicker(t)))
   );
   const todayIso = options?.todayIso ?? formatIstDate(new Date());
-  const period1 = addCalendarDays(todayIso, -21);
+  const period1 = addCalendarDays(todayIso, -EOD_FRESHNESS_LOOKBACK_DAYS);
   const period2 = addCalendarDays(todayIso, 1);
   const batchSize = options?.batchSize ?? YAHOO_BATCH_SIZE;
   const batchDelayMs = options?.batchDelayMs ?? 150;
+  const benchmarkTicker = options?.benchmarkTicker ?? '^CRSLDX';
+  const maxStaleDays = options?.maxStaleDays ?? EOD_STALE_GAP_DAYS;
 
   const verified = new Map<string, VerifiedTickerEod>();
   const failed: string[] = [];
+  const failures = new Map<string, TickerVerificationFailure>();
 
   for (let i = 0; i < uniqueTickers.length; i += batchSize) {
     const batch = uniqueTickers.slice(i, i + batchSize);
@@ -267,6 +365,7 @@ export async function verifyAndFetchLatestEod(
         verified.set(ticker, res.value);
       } else {
         failed.push(ticker);
+        failures.set(ticker, classifyYahooLookupError(res.reason));
       }
     });
 
@@ -275,7 +374,31 @@ export async function verifyAndFetchLatestEod(
     }
   }
 
-  return { verified, failed };
+  const referenceBenchmarkDate =
+    options?.benchmarkTradeDate?.slice(0, 10) ??
+    verified.get(benchmarkTicker)?.tradeDate;
+
+  if (referenceBenchmarkDate) {
+    for (const [ticker, eod] of Array.from(verified.entries())) {
+      if (ticker === benchmarkTicker || ticker.startsWith('^')) continue;
+      const gapDays = calendarDaysBetween(
+        eod.tradeDate,
+        referenceBenchmarkDate
+      );
+      if (gapDays > maxStaleDays) {
+        verified.delete(ticker);
+        if (!failed.includes(ticker)) {
+          failed.push(ticker);
+        }
+        failures.set(ticker, {
+          reasonCode: 'STALE_OR_DELISTED',
+          reason: REJECTION_REASONS.STALE_OR_DELISTED,
+        });
+      }
+    }
+  }
+
+  return { verified, failed, failures };
 }
 
 export async function hasBenchmarkJumpContamination(

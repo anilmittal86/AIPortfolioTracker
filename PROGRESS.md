@@ -68,5 +68,13 @@
 - [x] Styled all views (`src/components/dashboard-client.tsx`, `src/components/portfolio-detail-client.tsx`, `src/components/admin-client.tsx`, `src/components/nav-progress.tsx`, `src/app/login/login-form.tsx`, `src/app/error.tsx`, `src/app/loading.tsx`, `src/app/admin/loading.tsx`, `src/app/portfolio/[slug]/loading.tsx`, and `returnColorClass` in `src/lib/format.ts`) for high-contrast dark mode
 - [x] Added dark-mode semantic color assertions to `src/lib/format.test.ts` (`13` test files, `43` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## 5-Day EOD Freshness Guard & Inline Ticker Replacement [COMPLETE]
+- [x] Added structured `RejectionReasonCode` (`INVALID_FORMAT`, `DUPLICATE`, `STALE_OR_DELISTED`, `NOT_FOUND`, `FETCH_ERROR`) to `src/db/schema.ts`, `classifyYahooLookupError` & 5-day calendar freshness gap checks against `^CRSLDX` to `verifyAndFetchLatestEod` in `src/lib/market-data/yahoo.ts`, and `REJECTION_REASON_CODES` support to `POST /api/portfolios/lock`
+- [x] Extracted pure preview helper module `src/lib/portfolios/preview-helpers.ts` (`computeStaleSurvivalWarning`, `computeMaxWeightPct`, `applyManualTickerSubstitution`, `applyAiReplacementsToPreview`) and updated `src/lib/portfolios/validator.ts` + `src/lib/portfolios/service.ts` with `requested_count`, `max_weight_pct`, `stale_warning` (`< 80%` soft survival check), `verifySingleTicker`, and `verifyReplacementCandidates`
+- [x] Updated `buildSystemPrompt` in `src/lib/llm/router.ts` to inject IST `Today is YYYY-MM-DD (IST).` + strict active NSE listing instructions, and added lightweight `generateReplacementHoldingsWithLlm` (max 5 replacements excluding already-selected/rejected symbols)
+- [x] Added `POST /api/portfolios/verify-ticker` and `POST /api/portfolios/replace-missing` endpoints
+- [x] Upgraded `Validation Preview` in `src/components/admin-client.tsx` with the Sanity Audit Strip, `< 80%` soft survival acknowledgement checkbox, and Actionable Omitted Tickers Box (`Swap with ticker...` + `Verify & Add` and `Ask AI to Fill Missing (N)`)
+- [x] Added Vitest tests across `src/lib/market-data/yahoo.test.ts`, `src/lib/portfolios/validator.test.ts`, and `src/lib/llm/router.test.ts` (`13` test files, `46` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Inspect dark/light toggle across `/`, `/portfolio/[slug]`, `/admin`, and `/login` on Vercel.
+- Push commit to `origin/main` when ready to deploy to Vercel and test omitted-ticker substitution in `/admin`.

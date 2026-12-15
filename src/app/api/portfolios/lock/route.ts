@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { GENERATION_MODES } from '@/db/schema';
+import { GENERATION_MODES, REJECTION_REASON_CODES } from '@/db/schema';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   lockValidatedPortfolio,
@@ -27,6 +27,7 @@ const lockRequestSchema = z.object({
         symbol: z.string(),
         weight_pct: z.coerce.number(),
         reason: z.string(),
+        reason_code: z.enum(REJECTION_REASON_CODES).optional(),
       })
     )
     .optional(),

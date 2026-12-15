@@ -4,12 +4,14 @@ import {
   LLM_TIMEOUT_ERROR_MESSAGE,
   LlmTimeoutError,
   LlmTruncatedError,
+  buildSystemPrompt,
   collectGoogleStreamText,
   collectOpenAiStreamText,
   detectRequestedStockCount,
   extractAnthropicMessageText,
   formatProviderErrorMessage,
   generatePortfolioWithLlm,
+  generateReplacementHoldingsWithLlm,
   parseAndValidateLlmJson,
   type ProviderCallInput,
 } from './router';
@@ -243,5 +245,43 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(formatProviderErrorMessage(new LlmTruncatedError())).toContain(
       'finishReason: MAX_TOKENS'
     );
+  });
+
+  it('injects IST date and active-listing rule into buildSystemPrompt and excludes existing symbols in generateReplacementHoldingsWithLlm', async () => {
+    const prompt = buildSystemPrompt(12, '2026-12-15');
+    expect(prompt).toContain('Today is 2026-12-15 (IST).');
+    expect(prompt).toContain(
+      'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.'
+    );
+
+    const mockCaller = vi.fn(async (input: ProviderCallInput) => {
+      expect(input.systemPrompt).toContain('JBCHEPHARM, TCS');
+      expect(input.systemPrompt).toContain('Select ONLY 1 replacement');
+      return JSON.stringify({
+        holdings: [
+          { symbol: 'JBCHEPHARM', weight_pct: 5, rationale: 'Should be filtered out' },
+          {
+            symbol: 'torntpharm.ns',
+            weight_pct: 5,
+            rationale: 'Active specialty pharma leader with strong cash generation.',
+          },
+        ],
+      });
+    });
+
+    const rep = await generateReplacementHoldingsWithLlm(
+      {
+        promptText: 'Select 20 Indian pharma and midcap compounders.',
+        modelId: 'gemini-4-hydrogen',
+        webSearchEnabled: false,
+        missingCount: 1,
+        excludeSymbols: ['JBCHEPHARM', 'TCS'],
+      },
+      mockCaller
+    );
+
+    expect(rep.holdings).toHaveLength(1);
+    expect(rep.holdings[0].symbol).toBe('TORNTPHARM');
+    expect(rep.webSearchEnabled).toBe(false);
   });
 });

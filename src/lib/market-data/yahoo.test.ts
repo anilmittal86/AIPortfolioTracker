@@ -105,6 +105,56 @@ describe('Yahoo Finance v3 Market Data', () => {
     );
     expect(res.verified.size).toBe(17);
     expect(res.failed).toEqual(['BADTICKER.NS']);
+    expect(res.failures.get('BADTICKER.NS')?.reasonCode).toBe('NOT_FOUND');
+  });
+
+  it('rejects tickers whose latest bar is >5 calendar days older than ^CRSLDX as STALE_OR_DELISTED while accepting fresh tickers', async () => {
+    const client: YahooChartClient = {
+      chart: async (symbol) => {
+        if (symbol === '^CRSLDX') {
+          return makeChartResult(symbol, [{ date: '2026-12-15', adjclose: 24500 }], 'Nifty 500');
+        }
+        if (symbol === 'JBCHEPHARM.NS') {
+          return makeChartResult(
+            symbol,
+            [{ date: '2026-12-09', adjclose: 1620 }],
+            'J B Chemicals'
+          );
+        }
+        if (symbol === 'TORNTPHARM.NS') {
+          return makeChartResult(
+            symbol,
+            [{ date: '2026-12-15', adjclose: 3420 }],
+            'Torrent Pharmaceuticals'
+          );
+        }
+        if (symbol === 'EMPTY21D.NS') {
+          return makeChartResult(symbol, []);
+        }
+        throw Object.assign(new Error('Network timeout'), { name: 'TimeoutError' });
+      },
+    };
+
+    const res = await verifyAndFetchLatestEod(
+      ['JBCHEPHARM.NS', 'TORNTPHARM.NS', 'EMPTY21D.NS', 'FLAKY.NS', '^CRSLDX'],
+      {
+        client,
+        todayIso: '2026-12-15',
+        batchDelayMs: 0,
+        retryDelayMs: 0,
+      }
+    );
+
+    expect(res.verified.has('TORNTPHARM.NS')).toBe(true);
+    expect(res.verified.has('JBCHEPHARM.NS')).toBe(false);
+    expect(res.verified.has('EMPTY21D.NS')).toBe(false);
+    expect(res.failures.get('JBCHEPHARM.NS')).toMatchObject({
+      reasonCode: 'STALE_OR_DELISTED',
+      reason:
+        'No active NSE trading in the last 5 days (likely delisted, merged, or renamed).',
+    });
+    expect(res.failures.get('EMPTY21D.NS')?.reasonCode).toBe('STALE_OR_DELISTED');
+    expect(res.failures.get('FLAKY.NS')?.reasonCode).toBe('FETCH_ERROR');
   });
 
   it('fetches prices incrementally from latest cached trade_date in Postgres and logs sync_logs', async () => {

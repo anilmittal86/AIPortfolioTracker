@@ -16,7 +16,15 @@ import {
   type LlmProvider,
 } from '@/lib/llm/models';
 import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
+import {
+  applyAiReplacementsToPreview,
+  applyManualTickerSubstitution,
+  type PortfolioValidationPreview,
+  type VerifiedTickerPayload,
+} from '@/lib/portfolios/preview-helpers';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
+import type { SingleTickerVerifyResult } from '@/lib/portfolios/validator';
+import type { RejectedSymbolAudit } from '@/db/schema';
 
 const SAMPLE_MANUAL_JSON = `[
   { "symbol": "CDSL", "weight_pct": 25, "rationale": "Debt-free monopoly depository." },
@@ -79,6 +87,17 @@ export function AdminClient({
   const [apiError, setApiError] = useState<string | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
+  const [swapInputs, setSwapInputs] = useState<Record<string, string>>({});
+  const [swapErrors, setSwapErrors] = useState<Record<string, string>>({});
+  const [verifyingSwapSymbol, setVerifyingSwapSymbol] = useState<string | null>(
+    null
+  );
+  const [fillingMissingModelId, setFillingMissingModelId] = useState<
+    string | null
+  >(null);
+  const [fillError, setFillError] = useState<string | null>(null);
+  const [acknowledgedStaleWarning, setAcknowledgedStaleWarning] =
+    useState(false);
 
   // Card 3: Market Data & Portfolios
   const [portfolios, setPortfolios] =
@@ -238,6 +257,10 @@ export function AdminClient({
       } else {
         setPreviews(body.previews ?? []);
         setActivePreviewIdx(0);
+        setSwapInputs({});
+        setSwapErrors({});
+        setFillError(null);
+        setAcknowledgedStaleWarning(false);
       }
     } catch {
       setApiError('Network error while generating portfolio.');
@@ -303,11 +326,198 @@ export function AdminClient({
       } else {
         setPreviews(body.previews ?? []);
         setActivePreviewIdx(0);
+        setSwapInputs({});
+        setSwapErrors({});
+        setFillError(null);
+        setAcknowledgedStaleWarning(false);
       }
     } catch {
       setManualError('Network error while validating JSON.');
     } finally {
       setLoadingMode(null);
+    }
+  }
+
+  function updateActiveOkPreview(nextPreview: PortfolioValidationPreview) {
+    setPreviews((prev) =>
+      prev.map((item, idx) =>
+        idx === activePreviewIdx && item.status === 'ok'
+          ? { ...item, preview: nextPreview }
+          : item
+      )
+    );
+  }
+
+  async function handleSubstituteTicker(omittedSymbol: string) {
+    if (
+      verifyingSwapSymbol !== null ||
+      fillingMissingModelId !== null ||
+      lockingModelId !== null
+    ) {
+      return;
+    }
+    const item = previews[activePreviewIdx];
+    if (!item || item.status !== 'ok') return;
+
+    const swapKey = `${activePreviewIdx}:${omittedSymbol}`;
+    const candidateRaw = (swapInputs[swapKey] ?? '').trim().toUpperCase();
+    if (!candidateRaw) {
+      setSwapErrors((prev) => ({
+        ...prev,
+        [swapKey]: 'Enter an NSE ticker symbol (e.g. TORNTPHARM).',
+      }));
+      return;
+    }
+
+    setVerifyingSwapSymbol(omittedSymbol);
+    setSwapErrors((prev) => {
+      const next = { ...prev };
+      delete next[swapKey];
+      return next;
+    });
+    setLockError(null);
+
+    try {
+      const res = await fetch('/api/portfolios/verify-ticker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: candidateRaw,
+          benchmark_date: item.preview.t0_price_date ?? undefined,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as
+        | SingleTickerVerifyResult
+        | { error?: string };
+
+      if (!res.ok || !('ok' in body)) {
+        const msg =
+          'error' in body && body.error
+            ? body.error
+            : 'Ticker verification failed.';
+        setSwapErrors((prev) => ({ ...prev, [swapKey]: msg }));
+        return;
+      }
+
+      if (!body.ok) {
+        setSwapErrors((prev) => ({ ...prev, [swapKey]: body.reason }));
+        return;
+      }
+
+      const nextPreview = applyManualTickerSubstitution(
+        item.preview,
+        omittedSymbol,
+        {
+          symbol: body.symbol,
+          yf_ticker: body.yf_ticker,
+          company_name: body.company_name,
+          entry_price: body.entry_price,
+          price_date: body.price_date,
+        }
+      );
+      updateActiveOkPreview(nextPreview);
+      if (!nextPreview.stale_warning) {
+        setAcknowledgedStaleWarning(false);
+      }
+      setSwapInputs((prev) => {
+        const next = { ...prev };
+        delete next[swapKey];
+        return next;
+      });
+    } catch (err) {
+      setSwapErrors((prev) => ({
+        ...prev,
+        [swapKey]:
+          err instanceof Error
+            ? err.message
+            : 'Network error while verifying ticker.',
+      }));
+    } finally {
+      setVerifyingSwapSymbol(null);
+    }
+  }
+
+  async function handleAskAiFillMissing(
+    item: Extract<PreviewItemResponse, { status: 'ok' }>
+  ) {
+    if (
+      fillingMissingModelId !== null ||
+      verifyingSwapSymbol !== null ||
+      lockingModelId !== null
+    ) {
+      return;
+    }
+    const p = item.preview;
+    const missingCount = Math.min(5, p.rejected_symbols.length);
+    if (missingCount <= 0) return;
+
+    const matchedPreset =
+      availableModels.models.find((m) => m.id === p.model_id) ??
+      availableModels.models[0];
+    const effectiveModelId =
+      matchedPreset && p.model_provider === 'manual'
+        ? matchedPreset.id
+        : p.model_id;
+
+    setFillingMissingModelId(item.model_id);
+    setFillError(null);
+    setLockError(null);
+
+    try {
+      const excludeSymbols = [
+        ...p.valid_holdings.map((h) => h.symbol),
+        ...p.rejected_symbols.map((r) => r.symbol),
+      ];
+      const res = await fetch('/api/portfolios/replace-missing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt_text: p.prompt_text,
+          model_id: effectiveModelId,
+          ...(matchedPreset
+            ? {
+                provider: matchedPreset.provider,
+                api_model: matchedPreset.apiModel,
+              }
+            : {}),
+          web_search_enabled: webSearchEnabled,
+          missing_count: missingCount,
+          exclude_symbols: excludeSymbols,
+          benchmark_date: p.t0_price_date ?? undefined,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        holdings?: VerifiedTickerPayload[];
+        rejected_symbols?: RejectedSymbolAudit[];
+      };
+
+      if (!res.ok) {
+        setFillError(body.error ?? 'Failed to fetch replacement tickers.');
+        return;
+      }
+
+      const returnedHoldings = body.holdings ?? [];
+      if (returnedHoldings.length === 0) {
+        setFillError(
+          'AI did not return any active NSE replacements. Try swapping manually or retrying.'
+        );
+        return;
+      }
+
+      const nextPreview = applyAiReplacementsToPreview(
+        p,
+        returnedHoldings,
+        body.rejected_symbols ?? []
+      );
+      updateActiveOkPreview(nextPreview);
+      if (!nextPreview.stale_warning) {
+        setAcknowledgedStaleWarning(false);
+      }
+    } catch {
+      setFillError('Network error while asking AI for replacements.');
+    } finally {
+      setFillingMissingModelId(null);
     }
   }
 
@@ -731,7 +941,12 @@ export function AdminClient({
                     <button
                       key={`${item.model_id}-${idx}`}
                       type="button"
-                      onClick={() => setActivePreviewIdx(idx)}
+                      onClick={() => {
+                        setActivePreviewIdx(idx);
+                        setFillError(null);
+                        setLockError(null);
+                        setAcknowledgedStaleWarning(false);
+                      }}
                       className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                         idx === activePreviewIdx
                           ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
@@ -759,29 +974,191 @@ export function AdminClient({
                   </p>
                 ) : null}
 
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="space-y-2">
                   <p className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
                     {activePreview.preview.title}
                   </p>
-                  <p className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                    T0: {formatDisplayDate(activePreview.preview.t0_price_date)}{' '}
-                    · Weight sum:{' '}
-                    {activePreview.preview.weight_validation.sumPct.toFixed(2)}%
-                  </p>
+
+                  {/* Sanity Audit Strip */}
+                  {(() => {
+                    const validCount = activePreview.preview.valid_holdings.length;
+                    const denominator = Math.max(
+                      activePreview.preview.requested_count || 0,
+                      validCount + activePreview.preview.rejected_symbols.length
+                    );
+                    const isAllMatched =
+                      activePreview.preview.rejected_symbols.length === 0 &&
+                      validCount >= denominator;
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                        <span className="inline-flex items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isAllMatched ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <span>
+                            Stocks: {validCount} / {denominator} valid
+                          </span>
+                        </span>
+                        <span>
+                          EOD Date:{' '}
+                          {formatDisplayDate(activePreview.preview.t0_price_date)}
+                        </span>
+                        <span>
+                          Weight Sum:{' '}
+                          {activePreview.preview.weight_validation.sumPct.toFixed(
+                            2
+                          )}
+                          %
+                        </span>
+                        <span>
+                          Max Weight:{' '}
+                          {activePreview.preview.max_weight_pct.toFixed(2)}%
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
+                {/* <80% Soft Survival Warning */}
+                {activePreview.preview.stale_warning ? (
+                  <div className="space-y-2.5 rounded-lg border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                    <p className="font-medium">
+                      {activePreview.preview.stale_warning}
+                    </p>
+                    <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                      <input
+                        type="checkbox"
+                        checked={acknowledgedStaleWarning}
+                        onChange={(e) =>
+                          setAcknowledgedStaleWarning(e.target.checked)
+                        }
+                        className="h-3.5 w-3.5 rounded border-amber-400 accent-zinc-950 dark:accent-zinc-100"
+                      />
+                      <span>
+                        I acknowledge that fewer than 80% of stocks survived and
+                        want to lock this portfolio anyway.
+                      </span>
+                    </label>
+                  </div>
+                ) : null}
+
+                {/* Actionable Omitted Tickers Box */}
                 {activePreview.preview.rejected_symbols.length > 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Omitted {activePreview.preview.rejected_symbols.length} ticker
-                    {activePreview.preview.rejected_symbols.length === 1
-                      ? ''
-                      : 's'}{' '}
-                    without Yahoo Finance .NS EOD data (
-                    {activePreview.preview.rejected_symbols
-                      .map((r) => r.symbol)
-                      .join(', ')}
-                    ); remaining weights normalized pro-rata to 100.00%.
-                  </p>
+                  <div className="space-y-3 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                          Omitted tickers (
+                          {activePreview.preview.rejected_symbols.length})
+                        </p>
+                        <p className="text-zinc-500 dark:text-zinc-400">
+                          Remaining valid weights normalized pro-rata to 100.00%.
+                          Substitute below or lock as-is.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          fillingMissingModelId !== null ||
+                          verifyingSwapSymbol !== null ||
+                          lockingModelId !== null
+                        }
+                        onClick={() => handleAskAiFillMissing(activePreview)}
+                        className="h-7 shrink-0 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                      >
+                        {fillingMissingModelId === activePreview.model_id
+                          ? 'Filling...'
+                          : `Ask AI to Fill Missing (${Math.min(
+                              5,
+                              activePreview.preview.rejected_symbols.length
+                            )})`}
+                      </button>
+                    </div>
+
+                    {fillError ? (
+                      <p className="text-xs text-rose-700 dark:text-rose-400">
+                        {fillError}
+                      </p>
+                    ) : null}
+
+                    <div className="divide-y divide-zinc-200/60 border-t border-zinc-200/60 dark:divide-zinc-800/80 dark:border-zinc-800/80">
+                      {activePreview.preview.rejected_symbols.map((r) => {
+                        const swapKey = `${activePreviewIdx}:${r.symbol}`;
+                        const swapError = swapErrors[swapKey];
+                        const isSwappingThis = verifyingSwapSymbol === r.symbol;
+                        return (
+                          <div
+                            key={`${r.symbol}-${r.reason}`}
+                            className="space-y-1.5 py-2.5 first:pt-2.5 last:pb-0"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="min-w-0 flex-1 text-zinc-600 dark:text-zinc-400">
+                                <span className="font-mono font-medium text-zinc-950 dark:text-zinc-50">
+                                  {r.symbol}
+                                </span>{' '}
+                                <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                                  ({r.weight_pct.toFixed(2)}%)
+                                </span>{' '}
+                                — {r.reason}
+                              </p>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={swapInputs[swapKey] ?? ''}
+                                  onChange={(e) =>
+                                    setSwapInputs((prev) => ({
+                                      ...prev,
+                                      [swapKey]: e.target.value.toUpperCase(),
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleSubstituteTicker(r.symbol);
+                                    }
+                                  }}
+                                  placeholder="Swap with ticker..."
+                                  aria-label={`Swap ${r.symbol} with ticker`}
+                                  disabled={
+                                    verifyingSwapSymbol !== null ||
+                                    fillingMissingModelId !== null
+                                  }
+                                  className="h-7 w-36 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={
+                                    verifyingSwapSymbol !== null ||
+                                    fillingMissingModelId !== null ||
+                                    lockingModelId !== null
+                                  }
+                                  onClick={() =>
+                                    handleSubstituteTicker(r.symbol)
+                                  }
+                                  className="h-7 rounded-md bg-zinc-950 px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                                >
+                                  {isSwappingThis
+                                    ? 'Checking...'
+                                    : 'Verify & Add'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {swapError ? (
+                              <p className="text-xs text-rose-700 dark:text-rose-400">
+                                {swapError}
+                              </p>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 ) : null}
 
                 <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800">
@@ -843,7 +1220,11 @@ export function AdminClient({
                     type="button"
                     disabled={
                       !activePreview.preview.can_lock ||
-                      lockingModelId !== null
+                      lockingModelId !== null ||
+                      verifyingSwapSymbol !== null ||
+                      fillingMissingModelId !== null ||
+                      (Boolean(activePreview.preview.stale_warning) &&
+                        !acknowledgedStaleWarning)
                     }
                     onClick={() => handleLockPortfolio(activePreview)}
                     className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
@@ -854,10 +1235,18 @@ export function AdminClient({
                   </button>
                   <button
                     type="button"
-                    disabled={lockingModelId !== null}
+                    disabled={
+                      lockingModelId !== null ||
+                      verifyingSwapSymbol !== null ||
+                      fillingMissingModelId !== null
+                    }
                     onClick={() => {
                       setPreviews([]);
                       setLockError(null);
+                      setSwapInputs({});
+                      setSwapErrors({});
+                      setFillError(null);
+                      setAcknowledgedStaleWarning(false);
                     }}
                     className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
                   >

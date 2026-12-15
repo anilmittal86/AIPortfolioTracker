@@ -21,10 +21,15 @@ export const llmPortfolioSchema = z.object({
   holdings: z.array(llmHoldingSchema).min(1).max(250),
 });
 
+export const llmReplacementHoldingsSchema = z.object({
+  holdings: z.array(llmHoldingSchema).min(1).max(5),
+});
+
 export type LlmHoldingOutput = z.infer<typeof llmHoldingSchema>;
 export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
 export const LLM_REQUEST_TIMEOUT_MS = 180_000;
+export const LLM_REPLACEMENT_TIMEOUT_MS = 90_000;
 export const LLM_REPAIR_TIMEOUT_MS = 60_000;
 export const LLM_OUTPUT_MAX_TOKENS = 16384;
 
@@ -73,6 +78,27 @@ export interface LlmGenerationResult {
   webSearchEnabled: boolean;
   generationMode: 'api_web_search';
   conciseRationaleEnforced: boolean;
+  attempts: number;
+  note?: string;
+}
+
+export interface LlmReplacementRequest {
+  promptText: string;
+  modelId: string;
+  provider?: LlmProvider;
+  apiModel?: string;
+  webSearchEnabled?: boolean;
+  missingCount: number;
+  excludeSymbols: string[];
+  maxRetries?: number;
+}
+
+export interface LlmReplacementResult {
+  holdings: LlmHoldingOutput[];
+  modelId: string;
+  modelProvider: LlmProvider;
+  apiModelUsed: string;
+  webSearchEnabled: boolean;
   attempts: number;
   note?: string;
 }
@@ -163,12 +189,21 @@ export function resolveModelAndProvider(
   return { provider: 'openai', apiModel: modelId };
 }
 
-export function buildSystemPrompt(maxRationaleWords: number): string {
+export function getCurrentIstDateIso(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+export function buildSystemPrompt(
+  maxRationaleWords: number,
+  todayIst: string = getCurrentIstDateIso()
+): string {
   const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
 
   return [
     'You are an Indian equity portfolio research assistant.',
+    `Today is ${todayIst} (IST).`,
     'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
+    'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.',
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
     'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
@@ -707,22 +742,33 @@ function normalizeProviderCallOutput(
   return output;
 }
 
-export async function generatePortfolioWithLlm(
-  req: LlmGenerationRequest,
-  callProvider: ProviderCaller = defaultProviderCaller
-): Promise<LlmGenerationResult> {
-  const webSearchEnabled = req.webSearchEnabled ?? true;
-  const maxRetries = Math.max(0, req.maxRetries ?? 1);
-  const requestedCount = detectRequestedStockCount(req.promptText);
-  const maxRationaleWords = getMaxRationaleWords(requestedCount);
-
+async function executeLlmWithRepair<T>(params: {
+  promptText: string;
+  modelId: string;
+  provider?: LlmProvider;
+  apiModel?: string;
+  webSearchEnabled: boolean;
+  maxRetries: number;
+  primaryTimeoutMs: number;
+  primarySystemPrompt: string;
+  primaryUserPrompt: string;
+  repairSystemPrompt: string;
+  repairSchemaHint: string;
+  parseOutput: (rawText: string) => T;
+  callProvider: ProviderCaller;
+}): Promise<{
+  parsed: T;
+  provider: LlmProvider;
+  apiModelUsed: string;
+  webSearchEnabled: boolean;
+  attempts: number;
+  note?: string;
+}> {
   const { provider, apiModel } = resolveModelAndProvider(
-    req.modelId,
-    req.provider,
-    req.apiModel
+    params.modelId,
+    params.provider,
+    params.apiModel
   );
-  const primarySystemPrompt = buildSystemPrompt(maxRationaleWords);
-  const primaryUserPrompt = `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`;
 
   let onlineFallbackUsed = false;
   let callNotice: string | undefined;
@@ -737,7 +783,7 @@ export async function generatePortfolioWithLlm(
 
     let rawResult: string | ProviderCallOutput;
     try {
-      rawResult = await callProvider({
+      rawResult = await params.callProvider({
         ...callInput,
         onNotice: (msg) => {
           callNotice = msg;
@@ -765,54 +811,56 @@ export async function generatePortfolioWithLlm(
     if (normalized.finishReason) {
       lastFinishReason = normalized.finishReason;
     }
-    if (normalized.truncated !== undefined || normalized.finishReason === 'MAX_TOKENS') {
+    if (
+      normalized.truncated !== undefined ||
+      normalized.finishReason === 'MAX_TOKENS'
+    ) {
       lastTruncated =
         Boolean(normalized.truncated) || normalized.finishReason === 'MAX_TOKENS';
     }
     return normalized.text;
   };
 
-  for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+  for (let attempt = 1; attempt <= params.maxRetries + 1; attempt++) {
     const isRepairPass = attempt > 1;
     const raw = await invokeOnce({
       provider,
       apiModel,
       systemPrompt: isRepairPass
-        ? buildJsonRepairSystemPrompt(maxRationaleWords)
-        : primarySystemPrompt,
+        ? params.repairSystemPrompt
+        : params.primarySystemPrompt,
       userPrompt: isRepairPass
-        ? buildJsonRepairUserPrompt(
-            req.promptText,
-            lastRawText,
-            lastError?.message ?? 'Invalid JSON'
-          )
-        : primaryUserPrompt,
-      webSearchEnabled: isRepairPass ? false : webSearchEnabled,
-      timeoutMs: isRepairPass ? LLM_REPAIR_TIMEOUT_MS : LLM_REQUEST_TIMEOUT_MS,
+        ? [
+            buildJsonRepairUserPrompt(
+              params.promptText,
+              lastRawText,
+              lastError?.message ?? 'Invalid JSON'
+            ),
+            params.repairSchemaHint,
+          ].join('\n\n')
+        : params.primaryUserPrompt,
+      webSearchEnabled: isRepairPass ? false : params.webSearchEnabled,
+      timeoutMs: isRepairPass ? LLM_REPAIR_TIMEOUT_MS : params.primaryTimeoutMs,
     });
     lastRawText = raw;
 
     try {
-      const parsed = parseAndValidateLlmJson(raw, maxRationaleWords);
+      const parsed = params.parseOutput(raw);
       const effectiveModel =
         provider === 'openrouter' &&
-        webSearchEnabled &&
+        params.webSearchEnabled &&
         !onlineFallbackUsed &&
         !apiModel.endsWith(':online')
           ? `${apiModel}:online`
           : apiModel;
 
       return {
-        title: parsed.title,
-        holdings: parsed.holdings,
-        modelId: req.modelId,
-        modelProvider: provider,
+        parsed,
+        provider,
         apiModelUsed: effectiveModel,
-        webSearchEnabled: onlineFallbackUsed ? false : webSearchEnabled,
-        generationMode: 'api_web_search',
-        conciseRationaleEnforced: true,
+        webSearchEnabled: onlineFallbackUsed ? false : params.webSearchEnabled,
         attempts: attempt,
-        ...(callNotice ? { note: callNotice } : {}),
+        note: callNotice,
       };
     } catch (err) {
       lastError =
@@ -826,6 +874,136 @@ export async function generatePortfolioWithLlm(
   }
 
   throw new Error(
-    `Model ${req.modelId} failed structured JSON validation after ${maxRetries + 1} attempts: ${lastError?.message ?? 'unknown error'}`
+    `Model ${params.modelId} failed structured JSON validation after ${params.maxRetries + 1} attempts: ${lastError?.message ?? 'unknown error'}`
   );
+}
+
+export async function generatePortfolioWithLlm(
+  req: LlmGenerationRequest,
+  callProvider: ProviderCaller = defaultProviderCaller
+): Promise<LlmGenerationResult> {
+  const webSearchEnabled = req.webSearchEnabled ?? true;
+  const maxRetries = Math.max(0, req.maxRetries ?? 1);
+  const requestedCount = detectRequestedStockCount(req.promptText);
+  const maxRationaleWords = getMaxRationaleWords(requestedCount);
+
+  const out = await executeLlmWithRepair({
+    promptText: req.promptText,
+    modelId: req.modelId,
+    provider: req.provider,
+    apiModel: req.apiModel,
+    webSearchEnabled,
+    maxRetries,
+    primaryTimeoutMs: LLM_REQUEST_TIMEOUT_MS,
+    primarySystemPrompt: buildSystemPrompt(maxRationaleWords),
+    primaryUserPrompt: `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`,
+    repairSystemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
+    repairSchemaHint:
+      'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
+    parseOutput: (raw) => parseAndValidateLlmJson(raw, maxRationaleWords),
+    callProvider,
+  });
+
+  return {
+    title: out.parsed.title,
+    holdings: out.parsed.holdings,
+    modelId: req.modelId,
+    modelProvider: out.provider,
+    apiModelUsed: out.apiModelUsed,
+    webSearchEnabled: out.webSearchEnabled,
+    generationMode: 'api_web_search',
+    conciseRationaleEnforced: true,
+    attempts: out.attempts,
+    ...(out.note ? { note: out.note } : {}),
+  };
+}
+
+export async function generateReplacementHoldingsWithLlm(
+  req: LlmReplacementRequest,
+  callProvider: ProviderCaller = defaultProviderCaller
+): Promise<LlmReplacementResult> {
+  const webSearchEnabled = req.webSearchEnabled ?? true;
+  const maxRetries = Math.max(0, req.maxRetries ?? 1);
+  const targetCount = Math.min(5, Math.max(1, Math.floor(req.missingCount)));
+  const excluded = Array.from(
+    new Set(
+      req.excludeSymbols
+        .map((s) => s.trim().toUpperCase().replace(/\.NS$/i, ''))
+        .filter(Boolean)
+    )
+  );
+  const excludedSet = new Set(excluded);
+  const todayIst = getCurrentIstDateIso();
+
+  const primarySystemPrompt = [
+    'You are an Indian equity portfolio research assistant.',
+    `Today is ${todayIst} (IST).`,
+    `Select ONLY ${targetCount} replacement NSE-listed Indian equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`,
+    'Every ticker MUST be actively trading on NSE as of today. Do NOT include delisted, suspended, merged/amalgamated, or old pre-rename tickers.',
+    excluded.length > 0
+      ? `Strictly EXCLUDE all of these already-selected or rejected tickers: ${excluded.join(', ')}.`
+      : 'Use exact NSE ticker symbols (without .NS suffix).',
+    'Keep every holding rationale strictly concise (<= 12 words maximum).',
+    'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
+    '{ "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+  ].join('\n');
+
+  const repairSystemPrompt = [
+    'You are a strict JSON repair formatter.',
+    'Do NOT perform web searches or add commentary.',
+    'Return ONLY raw JSON matching: { "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis (<= 12 words)" }] }.',
+  ].join('\n');
+
+  const out = await executeLlmWithRepair({
+    promptText: req.promptText,
+    modelId: req.modelId,
+    provider: req.provider,
+    apiModel: req.apiModel,
+    webSearchEnabled,
+    maxRetries,
+    primaryTimeoutMs: LLM_REPLACEMENT_TIMEOUT_MS,
+    primarySystemPrompt,
+    primaryUserPrompt: [
+      `Original Investment Prompt: ${req.promptText.trim()}`,
+      `Replacement slots needed: ${targetCount}`,
+      excluded.length > 0
+        ? `Excluded tickers: ${excluded.join(', ')}`
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    repairSystemPrompt,
+    repairSchemaHint:
+      'Match schema { "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
+    parseOutput: (raw) => {
+      const jsonText = extractJsonObjectText(raw);
+      const parsedJson: unknown = JSON.parse(jsonText);
+      const validated = llmReplacementHoldingsSchema.parse(parsedJson);
+      const filtered = validated.holdings
+        .map((h) => ({
+          symbol: h.symbol.trim().toUpperCase().replace(/\.NS$/i, ''),
+          weight_pct: Number(h.weight_pct),
+          rationale: enforceWordLimit(h.rationale, 12),
+        }))
+        .filter((h) => h.symbol && !excludedSet.has(h.symbol));
+
+      if (filtered.length === 0) {
+        throw new Error(
+          'Replacement response contained no valid non-excluded NSE tickers.'
+        );
+      }
+      return filtered.slice(0, targetCount);
+    },
+    callProvider,
+  });
+
+  return {
+    holdings: out.parsed,
+    modelId: req.modelId,
+    modelProvider: out.provider,
+    apiModelUsed: out.apiModelUsed,
+    webSearchEnabled: out.webSearchEnabled,
+    attempts: out.attempts,
+    ...(out.note ? { note: out.note } : {}),
+  };
 }

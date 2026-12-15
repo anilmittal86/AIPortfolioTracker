@@ -1,10 +1,12 @@
-import { inArray } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
+  dailyPrices,
   nseSymbols,
   type GenerationMode,
   type RejectedSymbolAudit,
+  type RejectionReasonCode,
 } from '@/db/schema';
 import {
   INITIAL_CAPITAL,
@@ -12,16 +14,27 @@ import {
   normalizeWeightsProRata,
   roundTo,
   validateWeights,
-  type WeightValidationResult,
 } from '@/lib/analytics/nav';
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
+import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
+  EOD_STALE_GAP_DAYS,
+  REJECTION_REASONS,
+  calendarDaysBetween,
   toNseSymbol,
   toYfTicker,
   verifyAndFetchLatestEod,
   type PriceBar,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
+import {
+  computeMaxWeightPct,
+  computeStaleSurvivalWarning,
+  type PortfolioValidationPreview,
+  type ValidatedHoldingPreview,
+} from '@/lib/portfolios/preview-helpers';
+
+export type { PortfolioValidationPreview, ValidatedHoldingPreview };
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -31,37 +44,282 @@ export interface CandidateHoldingInput {
   rationale: string;
 }
 
-export interface ValidatedHoldingPreview {
-  symbol: string;
-  yf_ticker: string;
-  company_name: string;
-  weight_pct: number;
-  original_weight_pct: number;
-  entry_price: number;
-  price_date: string;
-  units: number;
-  rationale: string;
+export type SingleTickerVerifyResult =
+  | {
+      ok: true;
+      symbol: string;
+      yf_ticker: string;
+      company_name: string;
+      entry_price: number;
+      price_date: string;
+      bars: PriceBar[];
+    }
+  | {
+      ok: false;
+      symbol: string;
+      yf_ticker: string;
+      reason_code: RejectionReasonCode;
+      reason: string;
+    };
+
+export async function upsertTickerCache(
+  db: AnyPgDb,
+  symbols: Array<{ symbol: string; yf_ticker: string; company_name: string }>,
+  bars: PriceBar[]
+): Promise<void> {
+  if (symbols.length > 0) {
+    await db
+      .insert(nseSymbols)
+      .values(
+        symbols.map((s) => ({
+          symbol: s.symbol,
+          yf_ticker: s.yf_ticker,
+          company_name: s.company_name,
+          is_active: true,
+        }))
+      )
+      .onConflictDoUpdate({
+        target: nseSymbols.symbol,
+        set: {
+          yf_ticker: sql`excluded.yf_ticker`,
+          company_name: sql`excluded.company_name`,
+          is_active: true,
+        },
+      });
+  }
+
+  for (let i = 0; i < bars.length; i += 1000) {
+    const chunk = bars.slice(i, i + 1000);
+    await db
+      .insert(dailyPrices)
+      .values(
+        chunk.map((bar) => ({
+          yf_ticker: bar.yfTicker,
+          trade_date: bar.tradeDate,
+          adj_close: bar.adjClose.toFixed(4),
+        }))
+      )
+      .onConflictDoUpdate({
+        target: [dailyPrices.yf_ticker, dailyPrices.trade_date],
+        set: { adj_close: sql`excluded.adj_close` },
+      });
+  }
 }
 
-export interface PortfolioValidationPreview {
-  title: string;
-  prompt_text: string;
-  model_id: string;
-  model_provider: string;
-  web_search_enabled: boolean;
-  generation_mode: GenerationMode;
-  benchmark_symbol: string;
-  benchmark_entry_price: number | null;
-  t0_price_date: string | null;
-  initial_capital: number;
-  valid_holdings: ValidatedHoldingPreview[];
+export async function verifySingleTicker(
+  db: AnyPgDb,
+  input: { symbol: string; benchmark_date?: string },
+  options?: {
+    yahooClient?: YahooChartClient;
+    todayIso?: string;
+    retryDelayMs?: number;
+  }
+): Promise<SingleTickerVerifyResult> {
+  const sym = toNseSymbol(input.symbol);
+  const yfTicker = sym ? toYfTicker(sym) : input.symbol.trim().toUpperCase();
+
+  if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
+    return {
+      ok: false,
+      symbol: sym || input.symbol.trim().toUpperCase(),
+      yf_ticker: yfTicker,
+      reason_code: 'INVALID_FORMAT',
+      reason: REJECTION_REASONS.INVALID_FORMAT,
+    };
+  }
+
+  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
+  const tickers = input.benchmark_date
+    ? [yfTicker]
+    : [yfTicker, benchmarkTicker];
+
+  const { verified, failures } = await verifyAndFetchLatestEod(tickers, {
+    client: options?.yahooClient,
+    todayIso: options?.todayIso,
+    batchDelayMs: 0,
+    retryDelayMs: options?.retryDelayMs,
+    benchmarkTicker,
+    benchmarkTradeDate: input.benchmark_date,
+  });
+
+  const eod = verified.get(yfTicker);
+  if (!eod || !Number.isFinite(eod.adjClose) || eod.adjClose <= 0) {
+    const failure = failures.get(yfTicker);
+    return {
+      ok: false,
+      symbol: sym,
+      yf_ticker: yfTicker,
+      reason_code: failure?.reasonCode ?? 'NOT_FOUND',
+      reason: failure?.reason ?? REJECTION_REASONS.NOT_FOUND,
+    };
+  }
+
+  const cachedRows = await db
+    .select()
+    .from(nseSymbols)
+    .where(inArray(nseSymbols.symbol, [sym]));
+  const companyName = cachedRows[0]?.company_name ?? eod.companyName;
+
+  const benchmarkBars = verified.get(benchmarkTicker)?.bars ?? [];
+  await upsertTickerCache(
+    db,
+    [{ symbol: sym, yf_ticker: yfTicker, company_name: companyName }],
+    [...eod.bars, ...benchmarkBars]
+  );
+
+  return {
+    ok: true,
+    symbol: sym,
+    yf_ticker: yfTicker,
+    company_name: companyName,
+    entry_price: eod.adjClose,
+    price_date: eod.tradeDate,
+    bars: eod.bars,
+  };
+}
+
+export interface ReplacementVerifyResult {
+  verified_holdings: Array<{
+    symbol: string;
+    yf_ticker: string;
+    company_name: string;
+    weight_pct: number;
+    entry_price: number;
+    price_date: string;
+    rationale: string;
+  }>;
   rejected_symbols: RejectedSymbolAudit[];
-  weight_validation: WeightValidationResult;
-  raw_valid_weight_sum: number;
-  auto_normalized: boolean;
-  can_lock: boolean;
-  blocking_errors: string[];
-  fetched_bars: PriceBar[];
+}
+
+export async function verifyReplacementCandidates(
+  db: AnyPgDb,
+  input: {
+    candidates: CandidateHoldingInput[];
+    excludeSymbols: string[];
+    benchmarkDate?: string;
+  },
+  options?: {
+    yahooClient?: YahooChartClient;
+    todayIso?: string;
+    retryDelayMs?: number;
+  }
+): Promise<ReplacementVerifyResult> {
+  const excludedSet = new Set(
+    input.excludeSymbols.map((s) => toNseSymbol(s)).filter(Boolean)
+  );
+  const deduped: Array<{
+    symbol: string;
+    yf_ticker: string;
+    weight_pct: number;
+    rationale: string;
+  }> = [];
+  const rejectedSymbols: RejectedSymbolAudit[] = [];
+
+  for (const h of input.candidates) {
+    const sym = toNseSymbol(h.symbol);
+    if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
+      rejectedSymbols.push({
+        symbol: h.symbol,
+        weight_pct: h.weight_pct,
+        reason_code: 'INVALID_FORMAT',
+        reason: REJECTION_REASONS.INVALID_FORMAT,
+      });
+      continue;
+    }
+    if (excludedSet.has(sym)) {
+      rejectedSymbols.push({
+        symbol: sym,
+        weight_pct: h.weight_pct,
+        reason_code: 'DUPLICATE',
+        reason: REJECTION_REASONS.DUPLICATE,
+      });
+      continue;
+    }
+    excludedSet.add(sym);
+    deduped.push({
+      symbol: sym,
+      yf_ticker: toYfTicker(sym),
+      weight_pct: h.weight_pct,
+      rationale: h.rationale.trim() || 'AI replacement selection',
+    });
+  }
+
+  if (deduped.length === 0) {
+    return { verified_holdings: [], rejected_symbols: rejectedSymbols };
+  }
+
+  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
+  const cachedRows = await db
+    .select()
+    .from(nseSymbols)
+    .where(
+      inArray(
+        nseSymbols.symbol,
+        deduped.map((c) => c.symbol)
+      )
+    );
+  const cachedNames = new Map(
+    cachedRows.map((r) => [r.symbol, r.company_name])
+  );
+
+  const tickers = input.benchmarkDate
+    ? deduped.map((c) => c.yf_ticker)
+    : [...deduped.map((c) => c.yf_ticker), benchmarkTicker];
+
+  const { verified, failures } = await verifyAndFetchLatestEod(tickers, {
+    client: options?.yahooClient,
+    todayIso: options?.todayIso,
+    batchDelayMs: 0,
+    retryDelayMs: options?.retryDelayMs,
+    benchmarkTicker,
+    benchmarkTradeDate: input.benchmarkDate,
+  });
+
+  const benchmarkEod = verified.get(benchmarkTicker);
+  const symbolsToCache: Array<{
+    symbol: string;
+    yf_ticker: string;
+    company_name: string;
+  }> = [];
+  const barsToCache: PriceBar[] = benchmarkEod ? [...benchmarkEod.bars] : [];
+  const verifiedHoldings: ReplacementVerifyResult['verified_holdings'] = [];
+
+  for (const c of deduped) {
+    const eod = verified.get(c.yf_ticker);
+    if (!eod || !Number.isFinite(eod.adjClose) || eod.adjClose <= 0) {
+      const failure = failures.get(c.yf_ticker);
+      rejectedSymbols.push({
+        symbol: c.symbol,
+        weight_pct: c.weight_pct,
+        reason_code: failure?.reasonCode ?? 'NOT_FOUND',
+        reason: failure?.reason ?? REJECTION_REASONS.NOT_FOUND,
+      });
+      continue;
+    }
+
+    const companyName = cachedNames.get(c.symbol) ?? eod.companyName;
+    symbolsToCache.push({
+      symbol: c.symbol,
+      yf_ticker: c.yf_ticker,
+      company_name: companyName,
+    });
+    barsToCache.push(...eod.bars);
+    verifiedHoldings.push({
+      symbol: c.symbol,
+      yf_ticker: c.yf_ticker,
+      company_name: companyName,
+      weight_pct: c.weight_pct,
+      entry_price: eod.adjClose,
+      price_date: eod.tradeDate,
+      rationale: c.rationale,
+    });
+  }
+
+  await upsertTickerCache(db, symbolsToCache, barsToCache);
+  return {
+    verified_holdings: verifiedHoldings,
+    rejected_symbols: rejectedSymbols,
+  };
 }
 
 export async function validatePortfolioCandidate(
@@ -80,9 +338,14 @@ export async function validatePortfolioCandidate(
     todayIso?: string;
     batchDelayMs?: number;
     retryDelayMs?: number;
+    skipDbCache?: boolean;
   }
 ): Promise<PortfolioValidationPreview> {
   const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
+  const rawCandidateCount = input.holdings.length;
+  const requestedCount =
+    detectRequestedStockCount(input.prompt_text) ?? rawCandidateCount;
+
   const rejectedSymbols: RejectedSymbolAudit[] = [];
   const dedupedCandidates: Array<{
     symbol: string;
@@ -98,7 +361,8 @@ export async function validatePortfolioCandidate(
       rejectedSymbols.push({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
-        reason: 'Invalid NSE ticker symbol format',
+        reason_code: 'INVALID_FORMAT',
+        reason: REJECTION_REASONS.INVALID_FORMAT,
       });
       continue;
     }
@@ -106,7 +370,8 @@ export async function validatePortfolioCandidate(
       rejectedSymbols.push({
         symbol: sym,
         weight_pct: h.weight_pct,
-        reason: 'Duplicate symbol in portfolio payload',
+        reason_code: 'DUPLICATE',
+        reason: REJECTION_REASONS.DUPLICATE,
       });
       continue;
     }
@@ -138,11 +403,12 @@ export async function validatePortfolioCandidate(
     benchmarkTicker,
   ];
 
-  const { verified } = await verifyAndFetchLatestEod(tickersToVerify, {
+  const { verified, failures } = await verifyAndFetchLatestEod(tickersToVerify, {
     client: options?.yahooClient,
     todayIso: options?.todayIso,
     batchDelayMs: options?.batchDelayMs ?? 100,
     retryDelayMs: options?.retryDelayMs,
+    benchmarkTicker,
   });
 
   const benchmarkEod = verified.get(benchmarkTicker);
@@ -165,10 +431,26 @@ export async function validatePortfolioCandidate(
   for (const c of dedupedCandidates) {
     const eod = verified.get(c.yf_ticker);
     if (!eod || !Number.isFinite(eod.adjClose) || eod.adjClose <= 0) {
+      const failure = failures.get(c.yf_ticker);
       rejectedSymbols.push({
         symbol: c.symbol,
         weight_pct: c.weight_pct,
-        reason: `No valid Yahoo Finance EOD adjclose for ${c.yf_ticker}`,
+        reason_code: failure?.reasonCode ?? 'NOT_FOUND',
+        reason: failure?.reason ?? REJECTION_REASONS.NOT_FOUND,
+      });
+      continue;
+    }
+
+    if (
+      benchmarkEod &&
+      calendarDaysBetween(eod.tradeDate, benchmarkEod.tradeDate) >
+        EOD_STALE_GAP_DAYS
+    ) {
+      rejectedSymbols.push({
+        symbol: c.symbol,
+        weight_pct: c.weight_pct,
+        reason_code: 'STALE_OR_DELISTED',
+        reason: REJECTION_REASONS.STALE_OR_DELISTED,
       });
       continue;
     }
@@ -241,6 +523,13 @@ export async function validatePortfolioCandidate(
           .slice(-1)[0]
       : null);
 
+  const maxWeightPct = computeMaxWeightPct(validHoldings);
+  const staleWarning = computeStaleSurvivalWarning(
+    validHoldings.length,
+    rawCandidateCount,
+    requestedCount
+  );
+
   return {
     title: input.title.trim(),
     prompt_text: input.prompt_text.trim(),
@@ -252,6 +541,9 @@ export async function validatePortfolioCandidate(
     benchmark_entry_price: benchmarkEod?.adjClose ?? null,
     t0_price_date: t0PriceDate,
     initial_capital: INITIAL_CAPITAL,
+    requested_count: requestedCount,
+    max_weight_pct: maxWeightPct,
+    stale_warning: staleWarning,
     valid_holdings: validHoldings,
     rejected_symbols: rejectedSymbols,
     weight_validation: weightValidation,

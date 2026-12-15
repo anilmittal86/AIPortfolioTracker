@@ -7,6 +7,7 @@ import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
 import { nseSymbols, syncLogs } from '@/db/schema';
 import type { YahooChartClient } from '@/lib/market-data/yahoo';
+import { applyManualTickerSubstitution } from './preview-helpers';
 import {
   cachePreviewMarketData,
   deletePortfolioBySlug,
@@ -18,7 +19,10 @@ import {
   refreshAllPortfoliosAndPrices,
   renamePortfolioBySlug,
 } from './service';
-import { validatePortfolioCandidate } from './validator';
+import {
+  validatePortfolioCandidate,
+  verifySingleTicker,
+} from './validator';
 
 function makeBars(
   symbol: string,
@@ -298,6 +302,114 @@ describe('Portfolio Validator & Lifecycle Service', () => {
       'INFY',
       'TCS',
     ]);
+
+    await client.close();
+  });
+
+  it('rejects >5d stale tickers as STALE_OR_DELISTED, flags <80% survival warning, verifies single substitute, and re-normalizes weights to 100%', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    const mockYahoo: YahooChartClient = {
+      chart: async (symbol) => {
+        if (symbol === '^CRSLDX') {
+          return makeBars(symbol, [['2026-12-15', 24500]], 'Nifty 500');
+        }
+        if (symbol === 'JBCHEPHARM.NS') {
+          // 6 calendar days older than 2026-12-15 -> STALE_OR_DELISTED
+          return makeBars(symbol, [['2026-12-09', 1620]], 'JB Chemicals');
+        }
+        if (symbol === 'TORNTPHARM.NS') {
+          return makeBars(symbol, [['2026-12-15', 3400]], 'Torrent Pharmaceuticals');
+        }
+        if (symbol === 'CIPLA.NS') {
+          return makeBars(symbol, [['2026-12-15', 1520]], 'Cipla Limited');
+        }
+        if (symbol === 'SUNPHARMA.NS') {
+          return makeBars(symbol, [['2026-12-14', 1820]], 'Sun Pharmaceutical');
+        }
+        if (symbol === 'UNKNOWNFAKE.NS') {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        }
+        throw new Error(`Unexpected symbol ${symbol}`);
+      },
+    };
+
+    // 4 candidates submitted, 2 fail (JBCHEPHARM stale + UNKNOWNFAKE not found) -> 2/4 = 50% (<80%)
+    const preview = await validatePortfolioCandidate(
+      db,
+      {
+        title: '4 Healthcare Picks',
+        prompt_text: 'Pick 4 healthcare leaders.',
+        model_id: 'gemini-4-hydrogen',
+        model_provider: 'google',
+        web_search_enabled: true,
+        generation_mode: 'api_web_search',
+        holdings: [
+          { symbol: 'CIPLA', weight_pct: 25, rationale: 'Core pharma' },
+          { symbol: 'SUNPHARMA', weight_pct: 25, rationale: 'Specialty pharma' },
+          { symbol: 'JBCHEPHARM', weight_pct: 25, rationale: 'Delisted pick' },
+          { symbol: 'UNKNOWNFAKE', weight_pct: 25, rationale: 'Hallucinated pick' },
+        ],
+      },
+      { yahooClient: mockYahoo, todayIso: '2026-12-15', batchDelayMs: 0, retryDelayMs: 0 }
+    );
+
+    expect(preview.requested_count).toBe(4);
+    expect(preview.valid_holdings).toHaveLength(2);
+    expect(preview.rejected_symbols).toHaveLength(2);
+    expect(preview.rejected_symbols[0]).toMatchObject({
+      symbol: 'JBCHEPHARM',
+      reason_code: 'STALE_OR_DELISTED',
+      reason:
+        'No active NSE trading in the last 5 days (likely delisted, merged, or renamed).',
+    });
+    expect(preview.rejected_symbols[1]).toMatchObject({
+      symbol: 'UNKNOWNFAKE',
+      reason_code: 'NOT_FOUND',
+      reason: 'Ticker not found on Yahoo Finance (.NS).',
+    });
+    expect(preview.stale_warning).not.toBeNull();
+    expect(preview.max_weight_pct).toBe(50);
+    expect(preview.weight_validation.sumPct).toBe(100);
+
+    // Reject stale single-ticker check
+    const staleSingle = await verifySingleTicker(
+      db,
+      { symbol: 'JBCHEPHARM', benchmark_date: '2026-12-15' },
+      { yahooClient: mockYahoo, todayIso: '2026-12-15', retryDelayMs: 0 }
+    );
+    expect(staleSingle.ok).toBe(false);
+    if (!staleSingle.ok) {
+      expect(staleSingle.reason_code).toBe('STALE_OR_DELISTED');
+    }
+
+    // Verify valid substitute TORNTPHARM on ^CRSLDX EOD date
+    const validSingle = await verifySingleTicker(
+      db,
+      { symbol: 'torntpharm', benchmark_date: '2026-12-15' },
+      { yahooClient: mockYahoo, todayIso: '2026-12-15', retryDelayMs: 0 }
+    );
+    expect(validSingle.ok).toBe(true);
+    if (!validSingle.ok) throw new Error('Expected TORNTPHARM to verify cleanly');
+
+    // Substitute TORNTPHARM for JBCHEPHARM -> 3 valid out of 4 -> 75% (still < 80% until 4th filled, weights sum to 100%)
+    const substituted = applyManualTickerSubstitution(preview, 'JBCHEPHARM', {
+      symbol: validSingle.symbol,
+      yf_ticker: validSingle.yf_ticker,
+      company_name: validSingle.company_name,
+      entry_price: validSingle.entry_price,
+      price_date: validSingle.price_date,
+    });
+
+    expect(substituted.valid_holdings).toHaveLength(3);
+    expect(substituted.rejected_symbols).toHaveLength(1);
+    expect(substituted.weight_validation.valid).toBe(true);
+    expect(substituted.weight_validation.sumPct).toBe(100);
+    expect(substituted.max_weight_pct).toBeCloseTo(33.3334, 2);
 
     await client.close();
   });

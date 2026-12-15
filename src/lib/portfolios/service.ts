@@ -26,6 +26,7 @@ import {
   type NavHistoryPoint,
 } from '@/lib/analytics/nav';
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
+import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
   addCalendarDays,
   hasBenchmarkJumpContamination,
@@ -36,6 +37,7 @@ import {
   type SyncPricesResult,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
+import { computeMaxWeightPct } from '@/lib/portfolios/preview-helpers';
 import {
   validatePortfolioCandidate,
   type PortfolioValidationPreview,
@@ -431,6 +433,11 @@ export async function prepareLockPreviewFromSnapshot(
           input.benchmark_entry_price ?? benchmarkCached.adjClose,
         t0_price_date: t0Date,
         initial_capital: INITIAL_CAPITAL,
+        requested_count:
+          detectRequestedStockCount(input.prompt_text) ??
+          validHoldings.length + (input.rejected_symbols?.length ?? 0),
+        max_weight_pct: computeMaxWeightPct(validHoldings),
+        stale_warning: null,
         valid_holdings: validHoldings,
         rejected_symbols: input.rejected_symbols ?? [],
         weight_validation: weightValidation,
