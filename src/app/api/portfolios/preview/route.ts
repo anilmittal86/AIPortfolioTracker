@@ -1,7 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { generatePortfolioWithLlm } from '@/lib/llm/router';
+import { clearDiscoveryCache } from '@/lib/llm/discovery';
+import {
+  formatProviderErrorMessage,
+  generatePortfolioWithLlm,
+} from '@/lib/llm/router';
+import { cachePreviewMarketData } from '@/lib/portfolios/service';
 import {
   validatePortfolioCandidate,
   type PortfolioValidationPreview,
@@ -45,6 +50,7 @@ export type PreviewItemResponse =
       model_id: string;
       status: 'ok';
       preview: PortfolioValidationPreview;
+      note?: string;
     }
   | {
       model_id: string;
@@ -85,8 +91,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         generation_mode: 'manual_import',
         holdings: payload.holdings,
       });
+      await cachePreviewMarketData(db, preview);
       return NextResponse.json({
-        previews: [{ model_id: payload.model_id, status: 'ok', preview }],
+        previews: [
+          {
+            model_id: payload.model_id,
+            status: 'ok',
+            preview: { ...preview, fetched_bars: [] },
+          },
+        ],
       });
     } catch (err) {
       return NextResponse.json(
@@ -120,17 +133,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           holdings: llmRes.holdings,
         });
 
+        await cachePreviewMarketData(db, preview);
+
         return {
           model_id: modelId,
           status: 'ok',
-          preview,
+          preview: { ...preview, fetched_bars: [] },
+          ...(llmRes.note ? { note: llmRes.note } : {}),
         };
       } catch (err) {
+        const message = formatProviderErrorMessage(err);
+        if (/no longer available|not_found|404/i.test(message)) {
+          clearDiscoveryCache();
+        }
         return {
           model_id: modelId,
           status: 'error',
-          error:
-            err instanceof Error ? err.message : 'Model generation failed',
+          error: message,
         };
       }
     })

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import {
   formatDisplayDate,
@@ -15,7 +15,7 @@ import {
   type LlmProvider,
 } from '@/lib/llm/models';
 import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
-import type { PortfolioSummaryItem } from '@/lib/portfolios/service';
+import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 
 const SAMPLE_MANUAL_JSON = `[
   { "symbol": "CDSL", "weight_pct": 25, "rationale": "Debt-free monopoly depository." },
@@ -25,28 +25,40 @@ const SAMPLE_MANUAL_JSON = `[
 ]`;
 
 interface AdminClientProps {
-  initialPortfolios: PortfolioSummaryItem[];
+  initialPortfolios: AdminPortfolioListItem[];
   initialLastSyncAt: string | null;
-  initialAvailableModels: AvailableModelsResult;
+  configuredProviders: LlmProvider[];
+  initialAvailableModels: AvailableModelsResult | null;
   passwordGateEnabled: boolean;
 }
 
 export function AdminClient({
   initialPortfolios,
   initialLastSyncAt,
+  configuredProviders,
   initialAvailableModels,
   passwordGateEnabled,
 }: AdminClientProps) {
   const router = useRouter();
 
+  const emptyModelsResult: AvailableModelsResult = {
+    models: [],
+    configuredProviders,
+    providerStatus: [],
+    warnings: [],
+  };
+
   // Section 1: Add Portfolio
   const [availableModels, setAvailableModels] = useState<AvailableModelsResult>(
-    initialAvailableModels
+    initialAvailableModels ?? emptyModelsResult
+  );
+  const [loadingModels, setLoadingModels] = useState<boolean>(
+    configuredProviders.length > 0 && initialAvailableModels === null
   );
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [promptText, setPromptText] = useState('');
   const [selectedModels, setSelectedModels] = useState<string[]>(() =>
-    initialAvailableModels.models.length > 0
+    initialAvailableModels && initialAvailableModels.models.length > 0
       ? [initialAvailableModels.models[0].id]
       : []
   );
@@ -54,7 +66,7 @@ export function AdminClient({
   const [manualTitle, setManualTitle] = useState('');
   const [manualPromptText, setManualPromptText] = useState('');
   const [manualModelId, setManualModelId] = useState('gemini-4-neon');
-  const [manualJsonText, setManualJsonText] = useState(SAMPLE_MANUAL_JSON);
+  const [manualJsonText, setManualJsonText] = useState('');
 
   // Section 2: Preview & Lock
   const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
@@ -67,7 +79,7 @@ export function AdminClient({
 
   // Section 3: Manage & Sync
   const [portfolios, setPortfolios] =
-    useState<PortfolioSummaryItem[]>(initialPortfolios);
+    useState<AdminPortfolioListItem[]>(initialPortfolios);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(
     initialLastSyncAt
   );
@@ -77,6 +89,46 @@ export function AdminClient({
     null
   );
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  function applyModelsPayload(next: AvailableModelsResult) {
+    setAvailableModels(next);
+    setSelectedModels((prev) => {
+      const validIds = new Set(next.models.map((m) => m.id));
+      const kept = prev.filter((id) => validIds.has(id));
+      if (kept.length > 0) return kept;
+      return next.models.length > 0 ? [next.models[0].id] : [];
+    });
+  }
+
+  useEffect(() => {
+    if (configuredProviders.length === 0 || initialAvailableModels !== null) {
+      return;
+    }
+    let cancelled = false;
+    async function loadModelsOnMount() {
+      try {
+        const res = await fetch('/api/llm/models', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const next = (await res.json()) as AvailableModelsResult;
+        if (!cancelled) {
+          applyModelsPayload(next);
+        }
+      } catch {
+        if (!cancelled) {
+          setApiError('Unable to check available LLM keys.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingModels(false);
+        }
+      }
+    }
+    void loadModelsOnMount();
+    return () => {
+      cancelled = true;
+    };
+  }, [configuredProviders.length, initialAvailableModels]);
 
   function toggleModel(modelId: string) {
     setSelectedModels((prev) =>
@@ -93,19 +145,17 @@ export function AdminClient({
       const res = await fetch('/api/llm/models?refresh=1', {
         cache: 'no-store',
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setApiError('Failed to check available models.');
+        return;
+      }
       const next = (await res.json()) as AvailableModelsResult;
-      setAvailableModels(next);
-      setSelectedModels((prev) => {
-        const validIds = new Set(next.models.map((m) => m.id));
-        const kept = prev.filter((id) => validIds.has(id));
-        if (kept.length > 0) return kept;
-        return next.models.length > 0 ? [next.models[0].id] : [];
-      });
+      applyModelsPayload(next);
     } catch {
       setApiError('Network error while checking available models.');
     } finally {
       setRefreshingModels(false);
+      setLoadingModels(false);
     }
   }
 
@@ -236,6 +286,7 @@ export function AdminClient({
   async function handleLockPortfolio(
     item: Extract<PreviewItemResponse, { status: 'ok' }>
   ) {
+    if (lockingModelId) return;
     setLockingModelId(item.model_id);
     setLockError(null);
     const p = item.preview;
@@ -251,9 +302,17 @@ export function AdminClient({
           model_provider: p.model_provider,
           web_search_enabled: p.web_search_enabled,
           generation_mode: p.generation_mode,
+          t0_price_date: p.t0_price_date,
+          benchmark_symbol: p.benchmark_symbol,
+          benchmark_entry_price: p.benchmark_entry_price,
+          rejected_symbols: p.rejected_symbols,
           holdings: p.valid_holdings.map((h) => ({
             symbol: h.symbol,
+            yf_ticker: h.yf_ticker,
+            company_name: h.company_name,
             weight_pct: h.weight_pct,
+            entry_price: h.entry_price,
+            units: h.units,
             rationale: h.rationale,
           })),
         }),
@@ -306,13 +365,20 @@ export function AdminClient({
   }
 
   async function handleDelete(slug: string) {
+    if (deletingSlug) return;
     setDeletingSlug(slug);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/portfolios/${slug}`, { method: 'DELETE' });
-      if (res.ok) {
-        setPortfolios((prev) => prev.filter((p) => p.slug !== slug));
-        setConfirmDeleteSlug(null);
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setDeleteError(body.error ?? `Failed to delete "${slug}".`);
+        return;
       }
+      setPortfolios((prev) => prev.filter((p) => p.slug !== slug));
+      setConfirmDeleteSlug(null);
+    } catch {
+      setDeleteError('Network error while deleting portfolio.');
     } finally {
       setDeletingSlug(null);
     }
@@ -368,51 +434,22 @@ export function AdminClient({
               className="w-full rounded border border-[#EAEAEA] bg-white p-3.5 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
             />
 
-            {availableModels.models.length > 0 ? (
-              <div className="space-y-2">
+            {loadingModels ? (
+              <div
+                aria-label="Loading available models"
+                className="space-y-2"
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  {availableModels.models.map((preset) => {
-                    const checked = selectedModels.includes(preset.id);
-                    return (
-                      <button
-                        key={`${preset.provider}-${preset.id}`}
-                        type="button"
-                        title={`${formatProviderLabel(preset.provider)} · ${preset.apiModel}`}
-                        onClick={() => toggleModel(preset.id)}
-                        className={`rounded border px-3 py-1.5 text-xs transition-colors ${
-                          checked
-                            ? 'border-[#111111] bg-[#111111] text-white'
-                            : 'border-[#EAEAEA] bg-white text-[#6B7280] hover:border-[#111111] hover:text-[#111111]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+                  <div className="h-7 w-28 animate-pulse rounded border border-[#EAEAEA] bg-[#FAFAFA]" />
+                  <div className="h-7 w-32 animate-pulse rounded border border-[#EAEAEA] bg-[#FAFAFA]" />
+                  <div className="h-7 w-24 animate-pulse rounded border border-[#EAEAEA] bg-[#FAFAFA]" />
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[#9CA3AF]">
-                  <span>
-                    Active keys:{' '}
-                    {availableModels.configuredProviders
-                      .map(formatProviderLabel)
-                      .join(', ')}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={refreshingModels}
-                    onClick={handleRefreshModels}
-                    className="underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
-                  >
-                    {refreshingModels ? 'Refreshing...' : 'Refresh models'}
-                  </button>
-                </div>
-                {availableModels.warnings.map((w, i) => (
-                  <p key={i} className="text-xs text-[#6B7280]">
-                    {w}
-                  </p>
-                ))}
+                <p className="text-xs text-[#9CA3AF]">
+                  Checking configured keys (
+                  {configuredProviders.map(formatProviderLabel).join(', ')})...
+                </p>
               </div>
-            ) : (
+            ) : configuredProviders.length === 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-3 py-2.5 text-xs text-[#6B7280]">
                 <span>
                   No LLM API keys configured (GEMINI_API_KEY, ANTHROPIC_API_KEY,
@@ -425,8 +462,57 @@ export function AdminClient({
                   onClick={handleRefreshModels}
                   className="shrink-0 underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
                 >
-                  {refreshingModels ? 'Checking...' : 'Refresh'}
+                  {refreshingModels ? 'Checking...' : 'Recheck keys'}
                 </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {availableModels.models.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {availableModels.models.map((preset) => {
+                      const checked = selectedModels.includes(preset.id);
+                      return (
+                        <button
+                          key={`${preset.provider}-${preset.id}`}
+                          type="button"
+                          title={`${formatProviderLabel(preset.provider)} · ${preset.apiModel}`}
+                          onClick={() => toggleModel(preset.id)}
+                          className={`rounded border px-3 py-1.5 text-xs transition-colors ${
+                            checked
+                              ? 'border-[#111111] bg-[#111111] text-white'
+                              : 'border-[#EAEAEA] bg-white text-[#6B7280] hover:border-[#111111] hover:text-[#111111]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  {availableModels.providerStatus.map((ps) => (
+                    <span
+                      key={ps.provider}
+                      className={
+                        ps.ok ? 'text-[#6B7280]' : 'text-[#B91C1C]'
+                      }
+                    >
+                      {formatProviderLabel(ps.provider)} ·{' '}
+                      {ps.ok
+                        ? `OK (${ps.modelCount} model${ps.modelCount === 1 ? '' : 's'})`
+                        : `Error: ${ps.error ?? 'Lookup failed'}`}
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={refreshingModels || loadingMode !== null}
+                    onClick={handleRefreshModels}
+                    className="text-[#9CA3AF] underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
+                  >
+                    {refreshingModels ? 'Checking...' : 'Recheck keys'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -438,7 +524,9 @@ export function AdminClient({
               <button
                 type="submit"
                 disabled={
-                  loadingMode !== null || availableModels.models.length === 0
+                  loadingMode !== null ||
+                  loadingModels ||
+                  availableModels.models.length === 0
                 }
                 className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
               >
@@ -493,22 +581,38 @@ export function AdminClient({
                   rows={6}
                   value={manualJsonText}
                   onChange={(e) => setManualJsonText(e.target.value)}
+                  placeholder='Paste JSON array or { "title": "...", "holdings": [{ "symbol": "CDSL", "weight_pct": 25, "rationale": "..." }] }'
                   aria-label="Manual JSON holdings"
-                  className="w-full rounded border border-[#EAEAEA] bg-white p-2.5 font-mono text-xs text-[#111111] focus:border-[#111111] focus:outline-none"
+                  className="w-full rounded border border-[#EAEAEA] bg-white p-2.5 font-mono text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
                 />
 
                 {manualError ? (
                   <p className="text-xs text-[#B91C1C]">{manualError}</p>
                 ) : null}
 
-                <button
-                  type="button"
-                  disabled={loadingMode !== null}
-                  onClick={handleManualValidate}
-                  className="h-8 rounded border border-[#EAEAEA] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111] disabled:opacity-50"
-                >
-                  {loadingMode === 'manual' ? 'Validating...' : 'Validate JSON'}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={loadingMode !== null}
+                    onClick={handleManualValidate}
+                    className="h-8 rounded border border-[#EAEAEA] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111] disabled:opacity-50"
+                  >
+                    {loadingMode === 'manual'
+                      ? 'Validating...'
+                      : 'Validate JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingMode !== null}
+                    onClick={() => {
+                      setManualJsonText(SAMPLE_MANUAL_JSON);
+                      setManualError(null);
+                    }}
+                    className="text-xs text-[#6B7280] underline underline-offset-4 hover:text-[#111111] disabled:opacity-50"
+                  >
+                    Load example
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>
@@ -549,6 +653,9 @@ export function AdminClient({
               </p>
             ) : activePreview?.status === 'ok' ? (
               <div className="space-y-4">
+                {activePreview.note ? (
+                  <p className="text-xs text-[#6B7280]">{activePreview.note}</p>
+                ) : null}
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-sm font-medium text-[#111111]">
                     {activePreview.preview.title}
@@ -629,7 +736,7 @@ export function AdminClient({
                     type="button"
                     disabled={
                       !activePreview.preview.can_lock ||
-                      lockingModelId === activePreview.model_id
+                      lockingModelId !== null
                     }
                     onClick={() => handleLockPortfolio(activePreview)}
                     className="h-9 rounded bg-[#111111] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
@@ -640,11 +747,12 @@ export function AdminClient({
                   </button>
                   <button
                     type="button"
+                    disabled={lockingModelId !== null}
                     onClick={() => {
                       setPreviews([]);
                       setLockError(null);
                     }}
-                    className="text-xs text-[#6B7280] hover:text-[#111111]"
+                    className="text-xs text-[#6B7280] hover:text-[#111111] disabled:opacity-40"
                   >
                     Discard
                   </button>
@@ -677,6 +785,9 @@ export function AdminClient({
           </div>
 
           <div className="divide-y divide-[#EAEAEA] border-t border-[#EAEAEA]">
+            {deleteError ? (
+              <p className="py-3 text-xs text-[#B91C1C]">{deleteError}</p>
+            ) : null}
             {portfolios.map((p) => (
               <div
                 key={p.id}
@@ -719,8 +830,12 @@ export function AdminClient({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteSlug(p.slug)}
-                      className="text-[#6B7280] transition-colors hover:text-[#B91C1C]"
+                      disabled={deletingSlug !== null}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setConfirmDeleteSlug(p.slug);
+                      }}
+                      className="text-[#6B7280] transition-colors hover:text-[#B91C1C] disabled:opacity-40"
                     >
                       Delete
                     </button>

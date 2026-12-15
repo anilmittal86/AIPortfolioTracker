@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
@@ -8,13 +8,18 @@ import {
   portfolioNavHistory,
   portfolios,
   syncLogs,
+  type GenerationMode,
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
+  INITIAL_CAPITAL,
+  allocateUnitsAtT0,
   computeBenchmarkWindowReturns,
   computeDailyNavSeries,
   computeHoldingsAnalytics,
   computeHorizonMetrics,
+  roundTo,
+  validateWeights,
   type AllocatedHolding,
   type BenchmarkWindowReturns,
   type HorizonMetrics,
@@ -22,13 +27,21 @@ import {
 } from '@/lib/analytics/nav';
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import {
+  addCalendarDays,
   syncIncrementalPrices,
+  toNseSymbol,
+  toYfTicker,
   type SyncPricesResult,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
-import type { PortfolioValidationPreview } from '@/lib/portfolios/validator';
+import {
+  validatePortfolioCandidate,
+  type PortfolioValidationPreview,
+  type ValidatedHoldingPreview,
+} from '@/lib/portfolios/validator';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
+type DbExecutor = Pick<AnyPgDb, 'select' | 'insert' | 'update' | 'delete'>;
 
 export interface PortfolioHoldingItem {
   symbol: string;
@@ -57,7 +70,24 @@ export interface PortfolioSummaryItem {
   is_demo_seed: boolean;
   stocks_count: number;
   rejected_count: number;
+  holding_symbols: string[];
   metrics: HorizonMetrics;
+}
+
+export interface AdminPortfolioListItem {
+  id: string;
+  slug: string;
+  title: string;
+  model_id: string;
+  t0_price_date: string;
+  created_at: string;
+  is_demo_seed: boolean;
+  stocks_count: number;
+}
+
+export interface AdminPortfoliosResult {
+  portfolios: AdminPortfolioListItem[];
+  last_sync_at: string | null;
 }
 
 export interface PortfolioDetailResponse {
@@ -98,7 +128,10 @@ function slugifyTitle(title: string): string {
   return base || 'portfolio';
 }
 
-async function generateUniqueSlug(db: AnyPgDb, title: string): Promise<string> {
+async function generateUniqueSlug(
+  db: DbExecutor,
+  title: string
+): Promise<string> {
   const base = slugifyTitle(title);
   const existing = await db
     .select({ slug: portfolios.slug })
@@ -111,7 +144,7 @@ async function generateUniqueSlug(db: AnyPgDb, title: string): Promise<string> {
 }
 
 async function loadPricesMap(
-  db: AnyPgDb,
+  db: DbExecutor,
   yfTickers: string[],
   minDate?: string
 ): Promise<Map<string, Map<string, number>>> {
@@ -147,28 +180,12 @@ async function loadPricesMap(
   return map;
 }
 
-export async function lockValidatedPortfolio(
-  db: AnyPgDb,
+async function upsertMarketData(
+  executor: DbExecutor,
   preview: PortfolioValidationPreview
-): Promise<{
-  id: string;
-  slug: string;
-  title: string;
-  t0_price_date: string;
-  holdings_count: number;
-}> {
-  if (!preview.can_lock || !preview.t0_price_date) {
-    throw new Error(
-      `Portfolio cannot be locked: ${preview.blocking_errors.join('; ') || 'missing T0 price date'}`
-    );
-  }
-
-  const slug = await generateUniqueSlug(db, preview.title);
-  const t0Date = preview.t0_price_date;
-
-  // Cache resolved company names in nse_symbols
+): Promise<void> {
   if (preview.valid_holdings.length > 0) {
-    await db
+    await executor
       .insert(nseSymbols)
       .values(
         preview.valid_holdings.map((h) => ({
@@ -188,10 +205,9 @@ export async function lockValidatedPortfolio(
       });
   }
 
-  // Persist verified Yahoo Finance bars into daily_prices
   for (let i = 0; i < preview.fetched_bars.length; i += 1000) {
     const chunk = preview.fetched_bars.slice(i, i + 1000);
-    await db
+    await executor
       .insert(dailyPrices)
       .values(
         chunk.map((bar) => ({
@@ -205,95 +221,354 @@ export async function lockValidatedPortfolio(
         set: { adj_close: sql`excluded.adj_close` },
       });
   }
+}
 
-  const [created] = await db
-    .insert(portfolios)
-    .values({
-      slug,
-      title: preview.title,
-      prompt_text: preview.prompt_text,
-      model_id: preview.model_id,
-      model_provider: preview.model_provider,
-      web_search_enabled: preview.web_search_enabled,
-      generation_mode: preview.generation_mode,
-      benchmark_symbol: preview.benchmark_symbol,
-      t0_price_date: t0Date,
-      initial_capital: preview.initial_capital.toFixed(2),
-      rejected_symbols_json: preview.rejected_symbols,
-      is_demo_seed: false,
-    })
-    .returning({
-      id: portfolios.id,
-      slug: portfolios.slug,
-      title: portfolios.title,
-      t0_price_date: portfolios.t0_price_date,
+export async function cachePreviewMarketData(
+  db: AnyPgDb,
+  preview: PortfolioValidationPreview
+): Promise<void> {
+  if (preview.valid_holdings.length === 0 && preview.fetched_bars.length === 0) {
+    return;
+  }
+  await upsertMarketData(db, preview);
+}
+
+export interface LockSnapshotInput {
+  title: string;
+  prompt_text: string;
+  model_id: string;
+  model_provider: string;
+  web_search_enabled: boolean;
+  generation_mode: GenerationMode;
+  t0_price_date?: string | null;
+  benchmark_symbol?: string;
+  benchmark_entry_price?: number | null;
+  rejected_symbols?: RejectedSymbolAudit[];
+  holdings: Array<{
+    symbol: string;
+    yf_ticker?: string;
+    company_name?: string;
+    weight_pct: number;
+    entry_price?: number;
+    units?: number;
+    rationale: string;
+  }>;
+}
+
+export async function prepareLockPreviewFromSnapshot(
+  db: AnyPgDb,
+  input: LockSnapshotInput,
+  options?: { yahooClient?: YahooChartClient; todayIso?: string }
+): Promise<PortfolioValidationPreview> {
+  const benchmarkTicker = input.benchmark_symbol || NIFTY_500_BENCHMARK.yfTicker;
+
+  const canTryCachedFastPath =
+    Boolean(input.t0_price_date) &&
+    input.holdings.every(
+      (h) => typeof h.entry_price === 'number' && h.entry_price > 0
+    );
+
+  if (canTryCachedFastPath && input.t0_price_date) {
+    const t0Date = input.t0_price_date.slice(0, 10);
+    const normalizedHoldings = input.holdings.map((h) => {
+      const symbol = toNseSymbol(h.symbol);
+      return {
+        symbol,
+        yf_ticker: h.yf_ticker?.trim().toUpperCase() || toYfTicker(symbol),
+        company_name: h.company_name?.trim() || '',
+        weight_pct: roundTo(h.weight_pct, 4),
+        entry_price: h.entry_price as number,
+        rationale: h.rationale.trim() || 'Model selection',
+      };
     });
 
-  await db.insert(portfolioHoldings).values(
-    preview.valid_holdings.map((h) => ({
-      portfolio_id: created.id,
+    const weightValidation = validateWeights(normalizedHoldings);
+    const allTickers = [
+      ...normalizedHoldings.map((h) => h.yf_ticker),
+      benchmarkTicker,
+    ];
+    const windowStart = addCalendarDays(t0Date, -14);
+
+    const [cachedPrices, cachedNames] = await Promise.all([
+      db
+        .select({
+          yf_ticker: dailyPrices.yf_ticker,
+          trade_date: dailyPrices.trade_date,
+          adj_close: dailyPrices.adj_close,
+        })
+        .from(dailyPrices)
+        .where(
+          and(
+            inArray(dailyPrices.yf_ticker, allTickers),
+            gte(dailyPrices.trade_date, windowStart),
+            lte(dailyPrices.trade_date, t0Date)
+          )
+        )
+        .orderBy(desc(dailyPrices.trade_date)),
+      db
+        .select()
+        .from(nseSymbols)
+        .where(
+          inArray(
+            nseSymbols.symbol,
+            normalizedHoldings.map((h) => h.symbol)
+          )
+        ),
+    ]);
+
+    const latestCachedByTicker = new Map<
+      string,
+      { tradeDate: string; adjClose: number }
+    >();
+    for (const row of cachedPrices) {
+      if (!latestCachedByTicker.has(row.yf_ticker)) {
+        latestCachedByTicker.set(row.yf_ticker, {
+          tradeDate: String(row.trade_date).slice(0, 10),
+          adjClose: Number(row.adj_close),
+        });
+      }
+    }
+    const nameMap = new Map(cachedNames.map((n) => [n.symbol, n.company_name]));
+
+    const benchmarkCached = latestCachedByTicker.get(benchmarkTicker);
+    const allHoldingsCached = normalizedHoldings.every((h) =>
+      latestCachedByTicker.has(h.yf_ticker)
+    );
+
+    if (benchmarkCached && allHoldingsCached) {
+      const allocated = allocateUnitsAtT0(normalizedHoldings, INITIAL_CAPITAL);
+      const unitsMap = new Map(allocated.map((a) => [a.symbol, a.units]));
+      const validHoldings: ValidatedHoldingPreview[] = normalizedHoldings.map(
+        (h) => {
+          const cachedBar = latestCachedByTicker.get(h.yf_ticker)!;
+          return {
+            symbol: h.symbol,
+            yf_ticker: h.yf_ticker,
+            company_name: h.company_name || nameMap.get(h.symbol) || h.symbol,
+            weight_pct: h.weight_pct,
+            original_weight_pct: h.weight_pct,
+            entry_price: h.entry_price,
+            price_date: cachedBar.tradeDate,
+            units: unitsMap.get(h.symbol) ?? 0,
+            rationale: h.rationale,
+          };
+        }
+      );
+
+      return {
+        title: input.title.trim(),
+        prompt_text: input.prompt_text.trim(),
+        model_id: input.model_id.trim(),
+        model_provider: input.model_provider.trim(),
+        web_search_enabled: input.web_search_enabled,
+        generation_mode: input.generation_mode,
+        benchmark_symbol: benchmarkTicker,
+        benchmark_entry_price:
+          input.benchmark_entry_price ?? benchmarkCached.adjClose,
+        t0_price_date: t0Date,
+        initial_capital: INITIAL_CAPITAL,
+        valid_holdings: validHoldings,
+        rejected_symbols: input.rejected_symbols ?? [],
+        weight_validation: weightValidation,
+        raw_valid_weight_sum: weightValidation.sumPct,
+        auto_normalized: false,
+        can_lock: weightValidation.valid && validHoldings.length > 0,
+        blocking_errors: weightValidation.valid ? [] : weightValidation.errors,
+        fetched_bars: [],
+      };
+    }
+  }
+
+  return validatePortfolioCandidate(
+    db,
+    {
+      title: input.title,
+      prompt_text: input.prompt_text,
+      model_id: input.model_id,
+      model_provider: input.model_provider,
+      web_search_enabled: input.web_search_enabled,
+      generation_mode: input.generation_mode,
+      holdings: input.holdings.map((h) => ({
+        symbol: h.symbol,
+        weight_pct: h.weight_pct,
+        rationale: h.rationale,
+      })),
+    },
+    options
+  );
+}
+
+export async function lockValidatedPortfolio(
+  db: AnyPgDb,
+  preview: PortfolioValidationPreview
+): Promise<{
+  id: string;
+  slug: string;
+  title: string;
+  t0_price_date: string;
+  holdings_count: number;
+}> {
+  if (!preview.can_lock || !preview.t0_price_date) {
+    throw new Error(
+      `Portfolio cannot be locked: ${preview.blocking_errors.join('; ') || 'missing T0 price date'}`
+    );
+  }
+
+  const t0Date = preview.t0_price_date;
+
+  return db.transaction(async (tx) => {
+    const slug = await generateUniqueSlug(tx, preview.title);
+    await upsertMarketData(tx, preview);
+
+    const [created] = await tx
+      .insert(portfolios)
+      .values({
+        slug,
+        title: preview.title,
+        prompt_text: preview.prompt_text,
+        model_id: preview.model_id,
+        model_provider: preview.model_provider,
+        web_search_enabled: preview.web_search_enabled,
+        generation_mode: preview.generation_mode,
+        benchmark_symbol: preview.benchmark_symbol,
+        t0_price_date: t0Date,
+        initial_capital: preview.initial_capital.toFixed(2),
+        rejected_symbols_json: preview.rejected_symbols,
+        is_demo_seed: false,
+      })
+      .returning({
+        id: portfolios.id,
+        slug: portfolios.slug,
+        title: portfolios.title,
+        t0_price_date: portfolios.t0_price_date,
+      });
+
+    await tx.insert(portfolioHoldings).values(
+      preview.valid_holdings.map((h) => ({
+        portfolio_id: created.id,
+        symbol: h.symbol,
+        yf_ticker: h.yf_ticker,
+        company_name: h.company_name,
+        weight_pct: h.weight_pct.toFixed(4),
+        entry_price: h.entry_price.toFixed(4),
+        units: h.units.toFixed(6),
+        rationale: h.rationale,
+      }))
+    );
+
+    const allTickers = [
+      ...preview.valid_holdings.map((h) => h.yf_ticker),
+      preview.benchmark_symbol,
+    ];
+    const pricesMap = await loadPricesMap(tx, allTickers, t0Date);
+    const allocated: AllocatedHolding[] = preview.valid_holdings.map((h) => ({
       symbol: h.symbol,
       yf_ticker: h.yf_ticker,
-      company_name: h.company_name,
-      weight_pct: h.weight_pct.toFixed(4),
-      entry_price: h.entry_price.toFixed(4),
-      units: h.units.toFixed(6),
-      rationale: h.rationale,
-    }))
-  );
+      weight_pct: h.weight_pct,
+      entry_price: h.entry_price,
+      units: h.units,
+    }));
 
-  const allTickers = [
-    ...preview.valid_holdings.map((h) => h.yf_ticker),
-    preview.benchmark_symbol,
-  ];
-  const pricesMap = await loadPricesMap(db, allTickers, t0Date);
-  const allocated: AllocatedHolding[] = preview.valid_holdings.map((h) => ({
-    symbol: h.symbol,
-    yf_ticker: h.yf_ticker,
-    weight_pct: h.weight_pct,
-    entry_price: h.entry_price,
-    units: h.units,
-  }));
-
-  const navComputed = computeDailyNavSeries({
-    t0Date,
-    holdings: allocated,
-    benchmarkTicker: preview.benchmark_symbol,
-    pricesByTicker: pricesMap,
-  });
-
-  const navToInsert =
-    navComputed.series.length > 0
-      ? navComputed.series
-      : [{ trade_date: t0Date, nav: 100, benchmark_nav: 100 }];
-
-  await db
-    .insert(portfolioNavHistory)
-    .values(
-      navToInsert.map((pt) => ({
-        portfolio_id: created.id,
-        trade_date: pt.trade_date,
-        nav: pt.nav.toFixed(4),
-        benchmark_nav: pt.benchmark_nav.toFixed(4),
-      }))
-    )
-    .onConflictDoUpdate({
-      target: [
-        portfolioNavHistory.portfolio_id,
-        portfolioNavHistory.trade_date,
-      ],
-      set: {
-        nav: sql`excluded.nav`,
-        benchmark_nav: sql`excluded.benchmark_nav`,
-      },
+    const navComputed = computeDailyNavSeries({
+      t0Date,
+      holdings: allocated,
+      benchmarkTicker: preview.benchmark_symbol,
+      pricesByTicker: pricesMap,
     });
 
+    const navToInsert =
+      navComputed.series.length > 0
+        ? navComputed.series
+        : [{ trade_date: t0Date, nav: 100, benchmark_nav: 100 }];
+
+    await tx
+      .insert(portfolioNavHistory)
+      .values(
+        navToInsert.map((pt) => ({
+          portfolio_id: created.id,
+          trade_date: pt.trade_date,
+          nav: pt.nav.toFixed(4),
+          benchmark_nav: pt.benchmark_nav.toFixed(4),
+        }))
+      )
+      .onConflictDoUpdate({
+        target: [
+          portfolioNavHistory.portfolio_id,
+          portfolioNavHistory.trade_date,
+        ],
+        set: {
+          nav: sql`excluded.nav`,
+          benchmark_nav: sql`excluded.benchmark_nav`,
+        },
+      });
+
+    return {
+      id: created.id,
+      slug: created.slug,
+      title: created.title,
+      t0_price_date: String(created.t0_price_date).slice(0, 10),
+      holdings_count: preview.valid_holdings.length,
+    };
+  });
+}
+
+export async function listAdminPortfolios(
+  db: AnyPgDb
+): Promise<AdminPortfoliosResult> {
+  const [portfolioRows, holdingCounts, latestLogs] = await Promise.all([
+    db
+      .select({
+        id: portfolios.id,
+        slug: portfolios.slug,
+        title: portfolios.title,
+        model_id: portfolios.model_id,
+        t0_price_date: portfolios.t0_price_date,
+        is_demo_seed: portfolios.is_demo_seed,
+        created_at: portfolios.created_at,
+      })
+      .from(portfolios)
+      .orderBy(desc(portfolios.created_at)),
+    db
+      .select({
+        portfolio_id: portfolioHoldings.portfolio_id,
+        count: sql<number>`count(*)`,
+      })
+      .from(portfolioHoldings)
+      .groupBy(portfolioHoldings.portfolio_id),
+    db
+      .select({
+        started_at: syncLogs.started_at,
+        finished_at: syncLogs.finished_at,
+      })
+      .from(syncLogs)
+      .orderBy(desc(syncLogs.id))
+      .limit(1),
+  ]);
+
+  const countMap = new Map<string, number>();
+  for (const row of holdingCounts) {
+    countMap.set(row.portfolio_id, Number(row.count));
+  }
+
+  const lastLog = latestLogs[0];
+  const lastSyncAt = lastLog?.finished_at
+    ? lastLog.finished_at.toISOString()
+    : lastLog?.started_at
+      ? lastLog.started_at.toISOString()
+      : null;
+
   return {
-    id: created.id,
-    slug: created.slug,
-    title: created.title,
-    t0_price_date: String(created.t0_price_date).slice(0, 10),
-    holdings_count: preview.valid_holdings.length,
+    portfolios: portfolioRows.map((p) => ({
+      id: p.id,
+      slug: p.slug,
+      title: p.title,
+      model_id: p.model_id,
+      t0_price_date: String(p.t0_price_date).slice(0, 10),
+      created_at: p.created_at.toISOString(),
+      is_demo_seed: p.is_demo_seed,
+      stocks_count: countMap.get(p.id) ?? 0,
+    })),
+    last_sync_at: lastSyncAt,
   };
 }
 
@@ -401,21 +676,17 @@ export async function listPortfoliosSummary(
     dir?: 'asc' | 'desc';
   }
 ): Promise<ListPortfoliosResult> {
-  const allPortfolios = await db
-    .select()
-    .from(portfolios)
-    .orderBy(desc(portfolios.created_at));
+  const [allPortfolios, latestLogs, niftyPriceMap] = await Promise.all([
+    db.select().from(portfolios).orderBy(desc(portfolios.created_at)),
+    db.select().from(syncLogs).orderBy(desc(syncLogs.id)).limit(1),
+    loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker]),
+  ]);
 
   const allModels = Array.from(
     new Set(allPortfolios.map((p) => p.model_id))
   ).sort();
 
-  const [lastLog] = await db
-    .select()
-    .from(syncLogs)
-    .orderBy(desc(syncLogs.id))
-    .limit(1);
-
+  const lastLog = latestLogs[0];
   const lastSyncAt = lastLog?.finished_at
     ? lastLog.finished_at.toISOString()
     : lastLog?.started_at
@@ -423,7 +694,6 @@ export async function listPortfoliosSummary(
       : null;
 
   // Load Nifty 500 (^CRSLDX) price series for the pinned baseline row
-  const niftyPriceMap = await loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker]);
   const niftySeries =
     niftyPriceMap.get(NIFTY_500_BENCHMARK.yfTicker) ?? new Map<string, number>();
   const nifty500Baseline = computeBenchmarkWindowReturns(niftySeries);
@@ -439,20 +709,21 @@ export async function listPortfoliosSummary(
   }
 
   const portfolioIds = allPortfolios.map((p) => p.id);
-  const allHoldings = await db
-    .select({
-      portfolio_id: portfolioHoldings.portfolio_id,
-      symbol: portfolioHoldings.symbol,
-      company_name: portfolioHoldings.company_name,
-    })
-    .from(portfolioHoldings)
-    .where(inArray(portfolioHoldings.portfolio_id, portfolioIds));
-
-  const allNavRows = await db
-    .select()
-    .from(portfolioNavHistory)
-    .where(inArray(portfolioNavHistory.portfolio_id, portfolioIds))
-    .orderBy(asc(portfolioNavHistory.trade_date));
+  const [allHoldings, allNavRows] = await Promise.all([
+    db
+      .select({
+        portfolio_id: portfolioHoldings.portfolio_id,
+        symbol: portfolioHoldings.symbol,
+        company_name: portfolioHoldings.company_name,
+      })
+      .from(portfolioHoldings)
+      .where(inArray(portfolioHoldings.portfolio_id, portfolioIds)),
+    db
+      .select()
+      .from(portfolioNavHistory)
+      .where(inArray(portfolioNavHistory.portfolio_id, portfolioIds))
+      .orderBy(asc(portfolioNavHistory.trade_date)),
+  ]);
 
   const holdingsByPortfolio = new Map<
     string,
@@ -504,6 +775,7 @@ export async function listPortfoliosSummary(
         is_demo_seed: p.is_demo_seed,
         stocks_count: pHoldings.length,
         rejected_count: (p.rejected_symbols_json ?? []).length,
+        holding_symbols: pHoldings.map((h) => h.symbol),
         metrics,
       },
       holdingTokens: pHoldings,
@@ -586,16 +858,17 @@ export async function getPortfolioDetail(
     .where(eq(portfolios.slug, slug));
   if (!p) return null;
 
-  const pHoldings = await db
-    .select()
-    .from(portfolioHoldings)
-    .where(eq(portfolioHoldings.portfolio_id, p.id));
-
-  const rawNavRows = await db
-    .select()
-    .from(portfolioNavHistory)
-    .where(eq(portfolioNavHistory.portfolio_id, p.id))
-    .orderBy(asc(portfolioNavHistory.trade_date));
+  const [pHoldings, rawNavRows] = await Promise.all([
+    db
+      .select()
+      .from(portfolioHoldings)
+      .where(eq(portfolioHoldings.portfolio_id, p.id)),
+    db
+      .select()
+      .from(portfolioNavHistory)
+      .where(eq(portfolioNavHistory.portfolio_id, p.id))
+      .orderBy(asc(portfolioNavHistory.trade_date)),
+  ]);
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
   const pricesMap = await loadPricesMap(

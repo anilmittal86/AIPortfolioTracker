@@ -1,17 +1,20 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
-import { nseSymbols } from '@/db/schema';
+import { nseSymbols, syncLogs } from '@/db/schema';
 import type { YahooChartClient } from '@/lib/market-data/yahoo';
 import {
+  cachePreviewMarketData,
   deletePortfolioBySlug,
   getPortfolioDetail,
+  listAdminPortfolios,
   listPortfoliosSummary,
   lockValidatedPortfolio,
+  prepareLockPreviewFromSnapshot,
   refreshAllPortfoliosAndPrices,
 } from './service';
 import { validatePortfolioCandidate } from './validator';
@@ -171,6 +174,108 @@ describe('Portfolio Validator & Lifecycle Service', () => {
     const deleted = await deletePortfolioBySlug(db, locked.slug);
     expect(deleted).toBe(true);
     expect(await getPortfolioDetail(db, locked.slug)).toBeNull();
+
+    await client.close();
+  });
+
+  it('caches preview bars, locks transactionally without re-fetching Yahoo, and lists admin portfolios cleanly', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    const previewYahoo: YahooChartClient = {
+      chart: async (symbol) => {
+        if (symbol === 'TCS.NS') {
+          return makeBars(symbol, [['2026-12-11', 4100]], 'Tata Consultancy Services');
+        }
+        if (symbol === 'INFY.NS') {
+          return makeBars(symbol, [['2026-12-11', 1900]], 'Infosys Limited');
+        }
+        if (symbol === '^CRSLDX') {
+          return makeBars(symbol, [['2026-12-11', 24000]], 'Nifty 500');
+        }
+        throw new Error(`Unexpected symbol ${symbol}`);
+      },
+    };
+
+    const preview = await validatePortfolioCandidate(
+      db,
+      {
+        title: 'Cached Snapshot Lock Portfolio',
+        prompt_text: 'Pick 2 large-cap IT compounders.',
+        model_id: 'gemini-2.5-pro',
+        model_provider: 'google',
+        web_search_enabled: true,
+        generation_mode: 'api_web_search',
+        holdings: [
+          { symbol: 'TCS', weight_pct: 50, rationale: 'IT leader' },
+          { symbol: 'INFY', weight_pct: 50, rationale: 'Digital transformation' },
+        ],
+      },
+      { yahooClient: previewYahoo, todayIso: '2026-12-11', batchDelayMs: 0, retryDelayMs: 0 }
+    );
+
+    expect(preview.benchmark_entry_price).toBe(24000);
+    await cachePreviewMarketData(db, preview);
+
+    // Ensure lock step makes ZERO Yahoo Finance calls when preview cache exists
+    const failingYahooChart = vi.fn(async () => {
+      throw new Error('Should not call Yahoo Finance when preview is cached');
+    });
+    const lockPreview = await prepareLockPreviewFromSnapshot(
+      db,
+      {
+        title: preview.title,
+        prompt_text: preview.prompt_text,
+        model_id: preview.model_id,
+        model_provider: preview.model_provider,
+        web_search_enabled: preview.web_search_enabled,
+        generation_mode: preview.generation_mode,
+        t0_price_date: preview.t0_price_date,
+        benchmark_symbol: preview.benchmark_symbol,
+        benchmark_entry_price: preview.benchmark_entry_price,
+        rejected_symbols: preview.rejected_symbols,
+        holdings: preview.valid_holdings.map((h) => ({
+          symbol: h.symbol,
+          yf_ticker: h.yf_ticker,
+          company_name: h.company_name,
+          weight_pct: h.weight_pct,
+          entry_price: h.entry_price,
+          units: h.units,
+          rationale: h.rationale,
+        })),
+      },
+      { yahooClient: { chart: failingYahooChart } }
+    );
+
+    expect(failingYahooChart).not.toHaveBeenCalled();
+    expect(lockPreview.can_lock).toBe(true);
+    expect(lockPreview.valid_holdings).toHaveLength(2);
+
+    const locked = await lockValidatedPortfolio(db, lockPreview);
+    expect(locked.holdings_count).toBe(2);
+
+    const syncTimestamp = new Date('2026-12-11T12:00:00Z');
+    await db.insert(syncLogs).values({
+      started_at: syncTimestamp,
+      finished_at: syncTimestamp,
+      tickers_requested: 3,
+      tickers_failed_json: [],
+      status: 'SUCCESS',
+    });
+
+    const adminRes = await listAdminPortfolios(db);
+    expect(adminRes.last_sync_at).toBe(syncTimestamp.toISOString());
+    expect(adminRes.portfolios).toHaveLength(1);
+    expect(adminRes.portfolios[0]).toMatchObject({
+      slug: locked.slug,
+      title: 'Cached Snapshot Lock Portfolio',
+      model_id: 'gemini-2.5-pro',
+      stocks_count: 2,
+      is_demo_seed: false,
+    });
 
     await client.close();
   });

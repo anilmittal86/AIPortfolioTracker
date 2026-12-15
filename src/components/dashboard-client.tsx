@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Search } from 'lucide-react';
 import {
   formatDisplayDate,
@@ -33,64 +33,84 @@ export function DashboardClient({
   initialDbWarning = null,
 }: DashboardClientProps) {
   const router = useRouter();
-  const [data, setData] = useState<ListPortfoliosResult>(initialData);
   const [selectedModel, setSelectedModel] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortField, setSortField] = useState<SortField>('itd');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [errorMsg, setErrorMsg] = useState<string | null>(initialDbWarning);
 
-  const fetchDashboard = useCallback(
-    async (opts?: {
-      model?: string;
-      search?: string;
-      sort?: SortField;
-      dir?: 'asc' | 'desc';
-    }) => {
-      const m = opts?.model ?? selectedModel;
-      const q = opts?.search ?? searchQuery;
-      const s = opts?.sort ?? sortField;
-      const d = opts?.dir ?? sortDir;
-
-      const sp = new URLSearchParams();
-      if (m && m !== 'ALL') sp.set('model', m);
-      if (q.trim()) sp.set('search', q.trim());
-      sp.set('sort', s);
-      sp.set('dir', d);
-
-      const res = await fetch(`/api/portfolios?${sp.toString()}`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        setErrorMsg(errBody.error ?? 'Failed to load portfolios.');
-        return;
-      }
-      setErrorMsg(null);
-      setData((await res.json()) as ListPortfoliosResult);
-    },
-    [selectedModel, searchQuery, sortField, sortDir]
-  );
+  const data = initialData;
+  const errorMsg = initialDbWarning;
 
   function handleSort(field: SortField) {
-    const nextDir =
-      sortField === field ? (sortDir === 'desc' ? 'asc' : 'desc') : 'desc';
-    setSortField(field);
-    setSortDir(nextDir);
-    void fetchDashboard({ sort: field, dir: nextDir });
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortField(field);
+      setSortDir('desc');
+    }
   }
 
   function handleModelFilter(modelId: string) {
     setSelectedModel(modelId);
-    void fetchDashboard({ model: modelId });
   }
 
   function handleSearchChange(val: string) {
     setSearchQuery(val);
-    void fetchDashboard({ search: val });
   }
+
+  const visiblePortfolios = useMemo(() => {
+    let items = data.portfolios;
+
+    if (selectedModel !== 'ALL') {
+      const modelLower = selectedModel.toLowerCase();
+      items = items.filter((p) => p.model_id.toLowerCase() === modelLower);
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length > 0) {
+      items = items.filter(
+        (p) =>
+          p.title.toLowerCase().includes(q) ||
+          p.prompt_text.toLowerCase().includes(q) ||
+          p.model_id.toLowerCase().includes(q) ||
+          (p.holding_symbols ?? []).some((sym) =>
+            sym.toLowerCase().includes(q)
+          )
+      );
+    }
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const numCmp = (av: number | null, bv: number | null): number => {
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return (av - bv) * dir;
+    };
+
+    return [...items].sort((a, b) => {
+      switch (sortField) {
+        case 'title':
+          return a.title.localeCompare(b.title) * dir;
+        case 'model':
+          return a.model_id.localeCompare(b.model_id) * dir;
+        case 'inception':
+          return a.t0_price_date.localeCompare(b.t0_price_date) * dir;
+        case 'stocks':
+          return (a.stocks_count - b.stocks_count) * dir;
+        case '1m':
+          return numCmp(a.metrics.return_1m, b.metrics.return_1m);
+        case '3m':
+          return numCmp(a.metrics.return_3m, b.metrics.return_3m);
+        case '6m':
+          return numCmp(a.metrics.return_6m, b.metrics.return_6m);
+        case '1y':
+          return numCmp(a.metrics.return_1y, b.metrics.return_1y);
+        case 'itd':
+        default:
+          return numCmp(a.metrics.return_itd, b.metrics.return_itd);
+      }
+    });
+  }, [data.portfolios, selectedModel, searchQuery, sortField, sortDir]);
 
   const sortIndicator = (field: SortField) => {
     if (sortField !== field) return null;
@@ -101,7 +121,7 @@ export function DashboardClient({
     );
   };
 
-  const hasDemoPortfolios = data.portfolios.some((p) => p.is_demo_seed);
+  const hasDemoPortfolios = visiblePortfolios.some((p) => p.is_demo_seed);
   const { nifty500_baseline: nifty } = data;
 
   return (
@@ -314,7 +334,7 @@ export function DashboardClient({
                 </td>
               </tr>
 
-              {data.portfolios.length === 0 ? (
+              {visiblePortfolios.length === 0 ? (
                 <tr>
                   <td
                     colSpan={9}
@@ -331,7 +351,7 @@ export function DashboardClient({
                   </td>
                 </tr>
               ) : (
-                data.portfolios.map((p) => (
+                visiblePortfolios.map((p) => (
                   <tr
                     key={p.id}
                     onClick={() => router.push(`/portfolio/${p.slug}`)}

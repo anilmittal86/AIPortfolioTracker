@@ -7,7 +7,9 @@ import {
   type AvailableModelsResult,
   type LlmProvider,
   type ModelPreset,
+  type ProviderHealthStatus,
 } from '@/lib/llm/models';
+import { formatProviderErrorMessage } from '@/lib/llm/router';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 4500;
@@ -48,6 +50,19 @@ export function clearDiscoveryCache(): void {
   cachedDiscovery = null;
 }
 
+export function getCachedAvailableModels(
+  env: EnvRecord = process.env
+): AvailableModelsResult | null {
+  if (!cachedDiscovery) return null;
+  if (
+    cachedDiscovery.fingerprint !== buildConfigFingerprint(env) ||
+    cachedDiscovery.expiresAt <= Date.now()
+  ) {
+    return null;
+  }
+  return cachedDiscovery.result;
+}
+
 export function getConfiguredProviders(
   env: EnvRecord = process.env
 ): LlmProvider[] {
@@ -80,7 +95,8 @@ function scoreGoogleModel(id: string, preferredId?: string): number {
     score += Number(verMatch[1]) * 1000;
   }
 
-  if (/\bpro\b|-pro\b|-neon\b|-argon\b/i.test(id)) score += 30;
+  if (/\bpro\b|-pro\b|-carbon\b|-neon\b/i.test(id)) score += 30;
+  else if (/-hydrogen\b/i.test(id)) score += 25;
   else if (/flash-lite/i.test(id)) score += 10;
   else if (/flash/i.test(id)) score += 20;
 
@@ -140,7 +156,8 @@ export interface AnthropicRawModel {
 
 export function selectGoogleModels(
   rawModels: Iterable<GoogleRawModel>,
-  preferredId?: string
+  preferredId?: string,
+  limit: number = MAX_MODELS_PER_PROVIDER
 ): ModelPreset[] {
   const collected: ModelPreset[] = [];
   for (const m of rawModels) {
@@ -193,7 +210,7 @@ export function selectGoogleModels(
         scoreGoogleModel(a.id, preferredId) || a.id.localeCompare(b.id)
   );
 
-  return sorted.slice(0, MAX_MODELS_PER_PROVIDER);
+  return sorted.slice(0, limit);
 }
 
 export async function fetchGoogleModels(
@@ -300,18 +317,36 @@ export async function fetchOpenRouterModels(
   const apiKey = env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) return [];
 
-  const res = await fetch('https://openrouter.ai/api/v1/models', {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(`OpenRouter HTTP ${res.status}`);
+  const [keyRes, modelsRes] = await Promise.all([
+    fetch('https://openrouter.ai/api/v1/key', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      cache: 'no-store',
+    }),
+    fetch('https://openrouter.ai/api/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      cache: 'no-store',
+    }),
+  ]);
+
+  if (!keyRes.ok) {
+    const rawErr = await keyRes.text().catch(() => '');
+    const parsed = formatProviderErrorMessage(new Error(rawErr || `HTTP ${keyRes.status}`));
+    const err = new Error(parsed) as Error & { status?: number };
+    err.status = keyRes.status;
+    throw err;
   }
 
-  const payload = (await res.json()) as {
+  if (!modelsRes.ok) {
+    const rawErr = await modelsRes.text().catch(() => '');
+    const parsed = formatProviderErrorMessage(new Error(rawErr || `HTTP ${modelsRes.status}`));
+    const err = new Error(parsed) as Error & { status?: number };
+    err.status = modelsRes.status;
+    throw err;
+  }
+
+  const payload = (await modelsRes.json()) as {
     data?: Array<{
       id?: string;
       name?: string;
@@ -478,6 +513,25 @@ function getProviderFallback(
   return base;
 }
 
+function isAuthFailure(err: unknown, formattedMessage: string): boolean {
+  const status =
+    err && typeof err === 'object'
+      ? (err as { status?: unknown; code?: unknown }).status ??
+        (err as { code?: unknown }).code
+      : undefined;
+  if (status === 401 || status === 403) return true;
+  return /^(?:401|403)\b/.test(formattedMessage);
+}
+
+function collectSecretsForRedaction(env: EnvRecord): Array<string | undefined> {
+  return [
+    env.GEMINI_API_KEY,
+    env.ANTHROPIC_API_KEY,
+    env.OPENROUTER_API_KEY,
+    env.OPENAI_API_KEY,
+  ];
+}
+
 export async function discoverAvailableModels(options?: {
   env?: EnvRecord;
   forceRefresh?: boolean;
@@ -503,6 +557,7 @@ export async function discoverAvailableModels(options?: {
     const empty: AvailableModelsResult = {
       models: [],
       configuredProviders: [],
+      providerStatus: [],
       warnings: [],
     };
     if (useCache) {
@@ -519,30 +574,76 @@ export async function discoverAvailableModels(options?: {
     ...DEFAULT_FETCHERS,
     ...(options?.fetchers ?? {}),
   };
+  const secrets = collectSecretsForRedaction(env);
 
-  const warnings: string[] = [];
   const perProvider = await Promise.all(
-    configuredProviders.map(async (provider): Promise<ModelPreset[]> => {
-      try {
-        const live = await fetchers[provider](env);
-        if (live.length > 0) return live;
-        warnings.push(
-          `${formatProviderLabel(provider)} returned no matching chat models; showing defaults.`
-        );
-        return getProviderFallback(provider, env);
-      } catch {
-        warnings.push(
-          `${formatProviderLabel(provider)} model lookup failed; showing defaults.`
-        );
-        return getProviderFallback(provider, env);
+    configuredProviders.map(
+      async (
+        provider
+      ): Promise<{
+        models: ModelPreset[];
+        status: ProviderHealthStatus;
+        warning?: string;
+      }> => {
+        const t0 = Date.now();
+        try {
+          const live = await fetchers[provider](env);
+          const latencyMs = Date.now() - t0;
+          if (live.length > 0) {
+            return {
+              models: live,
+              status: {
+                provider,
+                ok: true,
+                modelCount: live.length,
+                latencyMs,
+              },
+            };
+          }
+          const fallback = getProviderFallback(provider, env);
+          const msg = 'Returned 0 compatible models';
+          return {
+            models: fallback,
+            status: {
+              provider,
+              ok: false,
+              modelCount: fallback.length,
+              latencyMs,
+              error: msg,
+            },
+            warning: `${formatProviderLabel(provider)} ${msg}; showing defaults.`,
+          };
+        } catch (err) {
+          const latencyMs = Date.now() - t0;
+          const errorDetail = formatProviderErrorMessage(err, secrets);
+          const authFailed = isAuthFailure(err, errorDetail);
+          const models = authFailed ? [] : getProviderFallback(provider, env);
+          return {
+            models,
+            status: {
+              provider,
+              ok: false,
+              modelCount: models.length,
+              latencyMs,
+              error: errorDetail,
+            },
+            warning: `${formatProviderLabel(provider)} Error: ${errorDetail}${authFailed ? '' : ' (showing defaults)'}`,
+          };
+        }
       }
-    })
+    )
   );
 
-  const models = dedupePresets(perProvider.flat());
+  const models = dedupePresets(perProvider.flatMap((p) => p.models));
+  const providerStatus = perProvider.map((p) => p.status);
+  const warnings = perProvider
+    .map((p) => p.warning)
+    .filter((w): w is string => Boolean(w));
+
   const result: AvailableModelsResult = {
     models,
     configuredProviders,
+    providerStatus,
     warnings,
   };
 

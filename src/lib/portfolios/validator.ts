@@ -51,6 +51,7 @@ export interface PortfolioValidationPreview {
   web_search_enabled: boolean;
   generation_mode: GenerationMode;
   benchmark_symbol: string;
+  benchmark_entry_price: number | null;
   t0_price_date: string | null;
   initial_capital: number;
   valid_holdings: ValidatedHoldingPreview[];
@@ -248,6 +249,7 @@ export async function validatePortfolioCandidate(
     web_search_enabled: input.web_search_enabled,
     generation_mode: input.generation_mode,
     benchmark_symbol: benchmarkTicker,
+    benchmark_entry_price: benchmarkEod?.adjClose ?? null,
     t0_price_date: t0PriceDate,
     initial_capital: INITIAL_CAPITAL,
     valid_holdings: validHoldings,

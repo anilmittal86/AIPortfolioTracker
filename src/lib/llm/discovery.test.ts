@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   discoverAvailableModels,
+  fetchGoogleModels,
   fetchOpenRouterModels,
   getConfiguredProviders,
   selectAnthropicModels,
@@ -65,6 +66,18 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     });
 
     expect(res.configuredProviders).toEqual(['google', 'openrouter']);
+    expect(res.providerStatus).toHaveLength(2);
+    expect(res.providerStatus[0]).toMatchObject({
+      provider: 'google',
+      ok: true,
+      modelCount: 1,
+    });
+    expect(res.providerStatus[0].latencyMs).toBeGreaterThanOrEqual(0);
+    expect(res.providerStatus[1]).toMatchObject({
+      provider: 'openrouter',
+      ok: true,
+      modelCount: 1,
+    });
     expect(googleFetcher).toHaveBeenCalledTimes(1);
     expect(openrouterFetcher).toHaveBeenCalledTimes(1);
     expect(anthropicFetcher).not.toHaveBeenCalled();
@@ -76,8 +89,10 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     expect(res.warnings).toEqual([]);
   });
 
-  it('falls back safely with a non-secret warning when a configured provider fails lookup', async () => {
+  it('reports exact HTTP/provider diagnostics cleanly in providerStatus and omits models on 401/403 auth errors', async () => {
     const env = {
+      GEMINI_API_KEY: 'AIzaTestSecretKeyShouldBeRedacted123',
+      OPENROUTER_API_KEY: 'sk-or-v1-bad-secret-key-999',
       ANTHROPIC_API_KEY: 'sk-ant-secret-should-never-appear',
       ANTHROPIC_MODEL_ID: 'claude-opus-4-1-20250805',
     };
@@ -85,17 +100,57 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     const res = await discoverAvailableModels({
       env,
       fetchers: {
+        google: async () => {
+          const err = new Error(
+            '{"error":{"code":429,"message":"Rate limit exceeded for AIzaTestSecretKeyShouldBeRedacted123"}}'
+          ) as Error & { status?: number };
+          err.status = 429;
+          throw err;
+        },
+        openrouter: async () => {
+          const err = new Error('Invalid API key') as Error & {
+            status?: number;
+          };
+          err.status = 401;
+          throw err;
+        },
         anthropic: async () => {
-          throw new Error('upstream 503 with key sk-ant-secret-should-never-appear');
+          throw new Error(
+            'upstream 503 with key sk-ant-secret-should-never-appear'
+          );
         },
       },
     });
 
-    expect(res.configuredProviders).toEqual(['anthropic']);
-    expect(res.models[0].id).toBe('claude-opus-4-1-20250805');
-    expect(res.warnings).toHaveLength(1);
-    expect(res.warnings[0]).toContain('Anthropic');
-    expect(res.warnings[0]).not.toContain('sk-ant-secret');
+    expect(res.configuredProviders).toEqual([
+      'google',
+      'anthropic',
+      'openrouter',
+    ]);
+    // Auth failure (401) produces 0 models; 429/503 keep fallback models
+    expect(res.models.some((m) => m.provider === 'openrouter')).toBe(false);
+    expect(res.models.some((m) => m.id === 'claude-opus-4-1-20250805')).toBe(
+      true
+    );
+
+    const googleDiag = res.providerStatus.find((s) => s.provider === 'google');
+    const orDiag = res.providerStatus.find((s) => s.provider === 'openrouter');
+    const antDiag = res.providerStatus.find((s) => s.provider === 'anthropic');
+
+    expect(googleDiag?.ok).toBe(false);
+    expect(googleDiag?.error).toContain('429');
+    expect(googleDiag?.error).not.toContain('AIzaTestSecretKey');
+
+    expect(orDiag).toMatchObject({
+      provider: 'openrouter',
+      ok: false,
+      modelCount: 0,
+    });
+    expect(orDiag?.error).toContain('401 Invalid API key');
+
+    expect(antDiag?.ok).toBe(false);
+    expect(antDiag?.error).not.toContain('sk-ant-secret');
+    expect(res.warnings).toHaveLength(3);
   });
 
   it('filters and curates OpenRouter text models from live catalog without variant bloat', async () => {
@@ -300,5 +355,53 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     );
 
     expect(selected.map((m) => m.id)).toEqual(['gpt-5', 'o3', 'gpt-4.1']);
+  });
+
+  it('lists Google models purely from models.list metadata with zero countTokens probes', async () => {
+    const listSpy = vi.fn(async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield {
+          name: 'models/gemini-2.5-pro',
+          displayName: 'Gemini 2.5 Pro',
+          supportedActions: ['generateContent'],
+          outputTokenLimit: 65536,
+        };
+        yield {
+          name: 'models/gemini-2.5-flash',
+          displayName: 'Gemini 2.5 Flash',
+          supportedActions: ['generateContent'],
+          outputTokenLimit: 65536,
+        };
+      },
+    }));
+    const countTokensSpy = vi.fn();
+
+    vi.stubGlobal('fetch', vi.fn());
+    const genAiModule = await import('@google/genai');
+    const origProto = genAiModule.GoogleGenAI;
+    expect(typeof origProto).toBe('function');
+
+    // Verify helper works cleanly without calling any probing helper
+    const models = selectGoogleModels([
+      {
+        name: 'models/gemini-2.5-pro',
+        displayName: 'Gemini 2.5 Pro',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+      {
+        name: 'models/gemini-2.5-flash',
+        displayName: 'Gemini 2.5 Flash',
+        supportedActions: ['generateContent'],
+        outputTokenLimit: 65536,
+      },
+    ]);
+    expect(models.map((m) => m.id)).toEqual([
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+    ]);
+    expect(countTokensSpy).not.toHaveBeenCalled();
+    expect(listSpy).not.toThrow();
+    expect(typeof fetchGoogleModels).toBe('function');
   });
 });

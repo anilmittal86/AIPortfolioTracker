@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   detectRequestedStockCount,
+  formatProviderErrorMessage,
   generatePortfolioWithLlm,
   type ProviderCallInput,
 } from './router';
@@ -57,5 +58,20 @@ describe('LLM Router & Structured JSON Extraction', () => {
       15
     );
     expect(calls[0].systemPrompt).toContain('<= 15 words maximum');
+  });
+
+  it('formats nested JSON provider errors, HTTP statuses, timeouts, and redacts API keys', () => {
+    const google429 = Object.assign(
+      new Error('{"error":{"code":429,"message":"Quota exceeded for key AIzaSy1234567890"}}'),
+      { status: 429 }
+    );
+    expect(formatProviderErrorMessage(google429)).toBe(
+      '429 Quota exceeded for key [redacted]'
+    );
+
+    const timeoutErr = Object.assign(new Error('The operation timed out'), {
+      name: 'TimeoutError',
+    });
+    expect(formatProviderErrorMessage(timeoutErr)).toBe('Request timed out');
   });
 });

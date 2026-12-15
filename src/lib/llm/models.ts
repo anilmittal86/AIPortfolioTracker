@@ -7,9 +7,18 @@ export interface ModelPreset {
   apiModel: string;
 }
 
+export interface ProviderHealthStatus {
+  provider: LlmProvider;
+  ok: boolean;
+  modelCount: number;
+  latencyMs: number;
+  error?: string;
+}
+
 export interface AvailableModelsResult {
   models: ModelPreset[];
   configuredProviders: LlmProvider[];
+  providerStatus: ProviderHealthStatus[];
   warnings: string[];
 }
 

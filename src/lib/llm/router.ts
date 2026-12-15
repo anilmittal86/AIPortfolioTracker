@@ -24,6 +24,8 @@ export const llmPortfolioSchema = z.object({
 export type LlmHoldingOutput = z.infer<typeof llmHoldingSchema>;
 export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
+export const LLM_REQUEST_TIMEOUT_MS = 60_000;
+
 export interface LlmGenerationRequest {
   promptText: string;
   modelId: string;
@@ -43,6 +45,7 @@ export interface LlmGenerationResult {
   generationMode: 'api_web_search';
   conciseRationaleEnforced: boolean;
   attempts: number;
+  note?: string;
 }
 
 export interface ProviderCallInput {
@@ -51,6 +54,7 @@ export interface ProviderCallInput {
   systemPrompt: string;
   userPrompt: string;
   webSearchEnabled: boolean;
+  onNotice?: (message: string) => void;
 }
 
 export type ProviderCaller = (input: ProviderCallInput) => Promise<string>;
@@ -159,6 +163,23 @@ export function parseAndValidateLlmJson(
   };
 }
 
+function getErrorHttpStatus(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const candidate = err as { status?: unknown; code?: unknown };
+  if (typeof candidate.status === 'number') return candidate.status;
+  if (typeof candidate.code === 'number') return candidate.code;
+  return null;
+}
+
+function isOnlineUnsupportedError(err: unknown): boolean {
+  const status = getErrorHttpStatus(err);
+  if (status !== 400 && status !== 404) return false;
+  const msg = formatProviderErrorMessage(err);
+  return /online|not a valid model|unknown model|no endpoints|not found|unsupported/i.test(
+    msg
+  );
+}
+
 export async function defaultProviderCaller(
   input: ProviderCallInput
 ): Promise<string> {
@@ -175,6 +196,7 @@ export async function defaultProviderCaller(
         systemInstruction: input.systemPrompt,
         temperature: 0.1,
         maxOutputTokens: 8192,
+        abortSignal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
         ...(input.webSearchEnabled
           ? { tools: [{ googleSearch: {} }] }
           : { responseMimeType: 'application/json' }),
@@ -192,24 +214,33 @@ export async function defaultProviderCaller(
     if (!apiKey) {
       throw new Error('ANTHROPIC_API_KEY is not configured.');
     }
-    const client = new Anthropic({ apiKey });
-    const response = await client.messages.create({
-      model: input.apiModel,
-      max_tokens: 8192,
-      system: input.systemPrompt,
-      messages: [{ role: 'user', content: input.userPrompt }],
-      ...(input.webSearchEnabled
-        ? {
-            tools: [
-              {
-                type: 'web_search_20250305',
-                name: 'web_search',
-                max_uses: 5,
-              },
-            ],
-          }
-        : {}),
+    const client = new Anthropic({
+      apiKey,
+      timeout: LLM_REQUEST_TIMEOUT_MS,
     });
+    const response = await client.messages.create(
+      {
+        model: input.apiModel,
+        max_tokens: 8192,
+        system: input.systemPrompt,
+        messages: [{ role: 'user', content: input.userPrompt }],
+        ...(input.webSearchEnabled
+          ? {
+              tools: [
+                {
+                  type: 'web_search_20250305',
+                  name: 'web_search',
+                  max_uses: 5,
+                },
+              ],
+            }
+          : {}),
+      },
+      {
+        timeout: LLM_REQUEST_TIMEOUT_MS,
+        signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+      }
+    );
 
     const textParts = response.content
       .filter((block) => block.type === 'text')
@@ -229,6 +260,7 @@ export async function defaultProviderCaller(
     const client = new OpenAI({
       apiKey,
       baseURL: 'https://openrouter.ai/api/v1',
+      timeout: LLM_REQUEST_TIMEOUT_MS,
       defaultHeaders: {
         'X-Title': 'AI Portfolio Benchmark',
       },
@@ -238,15 +270,42 @@ export async function defaultProviderCaller(
         ? `${input.apiModel}:online`
         : input.apiModel;
 
-    const completion = await client.chat.completions.create({
-      model: effectiveModel,
-      temperature: 0.1,
-      max_tokens: 8192,
-      messages: [
-        { role: 'system', content: input.systemPrompt },
-        { role: 'user', content: input.userPrompt },
-      ],
-    });
+    const createChat = (modelName: string) =>
+      client.chat.completions.create(
+        {
+          model: modelName,
+          temperature: 0.1,
+          max_tokens: 8192,
+          messages: [
+            { role: 'system', content: input.systemPrompt },
+            { role: 'user', content: input.userPrompt },
+          ],
+        },
+        {
+          timeout: LLM_REQUEST_TIMEOUT_MS,
+          signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+        }
+      );
+
+    let completion;
+    try {
+      completion = await createChat(effectiveModel);
+    } catch (err) {
+      if (effectiveModel !== input.apiModel && isOnlineUnsupportedError(err)) {
+        try {
+          completion = await createChat(input.apiModel);
+          input.onNotice?.(
+            `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`
+          );
+        } catch (retryErr) {
+          throw new Error(
+            `OpenRouter :online unsupported and fallback "${input.apiModel}" failed: ${formatProviderErrorMessage(retryErr)}`
+          );
+        }
+      } else {
+        throw err;
+      }
+    }
 
     const content = completion.choices[0]?.message?.content ?? '';
     if (!content.trim()) {
@@ -263,26 +322,110 @@ export async function defaultProviderCaller(
   const openaiClient = new OpenAI({
     apiKey: openaiKey,
     baseURL: baseUrl,
+    timeout: LLM_REQUEST_TIMEOUT_MS,
   });
   const isReasoningModel = /^(?:o[134](?:\b|-)|gpt-5(?:\b|-))/i.test(
     input.apiModel
   );
-  const completion = await openaiClient.chat.completions.create({
-    model: input.apiModel,
-    ...(isReasoningModel ? {} : { temperature: 0.1 }),
-    ...(isReasoningModel && !baseUrl
-      ? { max_completion_tokens: 8192 }
-      : { max_tokens: 8192 }),
-    messages: [
-      { role: 'system', content: input.systemPrompt },
-      { role: 'user', content: input.userPrompt },
-    ],
-  });
+  const completion = await openaiClient.chat.completions.create(
+    {
+      model: input.apiModel,
+      ...(isReasoningModel ? {} : { temperature: 0.1 }),
+      ...(isReasoningModel && !baseUrl
+        ? { max_completion_tokens: 8192 }
+        : { max_tokens: 8192 }),
+      messages: [
+        { role: 'system', content: input.systemPrompt },
+        { role: 'user', content: input.userPrompt },
+      ],
+    },
+    {
+      timeout: LLM_REQUEST_TIMEOUT_MS,
+      signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+    }
+  );
   const content = completion.choices[0]?.message?.content ?? '';
   if (!content.trim()) {
     throw new Error('OpenAI-compatible endpoint returned an empty completion.');
   }
   return content;
+}
+
+export function sanitizeSecretText(
+  message: string,
+  extraSecrets: Array<string | undefined> = []
+): string {
+  let out = message
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]')
+    .replace(/sk-[0-9A-Za-z_-]{10,}/g, '[redacted]')
+    .replace(/Bearer\s+[0-9A-Za-z._-]{8,}/gi, 'Bearer [redacted]');
+  for (const secret of extraSecrets) {
+    const trimmed = secret?.trim();
+    if (trimmed && trimmed.length >= 6 && out.includes(trimmed)) {
+      out = out.split(trimmed).join('[redacted]');
+    }
+  }
+  return out;
+}
+
+export function formatProviderErrorMessage(
+  err: unknown,
+  extraSecrets: Array<string | undefined> = []
+): string {
+  const errObj =
+    err && typeof err === 'object'
+      ? (err as { name?: unknown; status?: unknown; code?: unknown; message?: unknown })
+      : null;
+
+  const isTimeout =
+    errObj?.name === 'AbortError' ||
+    errObj?.name === 'TimeoutError' ||
+    (err instanceof Error && /\b(timed?\s*out|timeout|aborted)\b/i.test(err.message));
+
+  if (isTimeout) {
+    return 'Request timed out';
+  }
+
+  let status =
+    typeof errObj?.status === 'number'
+      ? errObj.status
+      : typeof errObj?.code === 'number'
+        ? errObj.code
+        : null;
+
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+  let extracted = raw.trim();
+
+  // Handle "<status> {json...}" format used by some SDKs (e.g. Anthropic)
+  const prefixedJson = extracted.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
+  if (prefixedJson) {
+    status = status ?? Number(prefixedJson[1]);
+    extracted = prefixedJson[2];
+  }
+
+  if (extracted.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(extracted) as {
+        error?: { code?: number; message?: string; status?: string };
+        message?: string;
+      };
+      if (typeof parsed.error?.code === 'number' && !status) {
+        status = parsed.error.code;
+      }
+      const nested = parsed.error?.message ?? parsed.message;
+      if (typeof nested === 'string' && nested.trim()) {
+        extracted = nested.trim();
+      }
+    } catch {
+      // Fall through with raw text
+    }
+  }
+
+  const sanitized = sanitizeSecretText(extracted, extraSecrets);
+  if (status && !sanitized.startsWith(String(status))) {
+    return `${status} ${sanitized}`;
+  }
+  return sanitized || 'Model generation failed';
 }
 
 export async function generatePortfolioWithLlm(
@@ -304,6 +447,8 @@ export async function generatePortfolioWithLlm(
 
   let lastError: Error | null = null;
   let currentPrompt = baseUserPrompt;
+  let onlineFallbackUsed = false;
+  let callNotice: string | undefined;
 
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
     const raw = await callProvider({
@@ -312,6 +457,12 @@ export async function generatePortfolioWithLlm(
       systemPrompt,
       userPrompt: currentPrompt,
       webSearchEnabled,
+      onNotice: (msg) => {
+        callNotice = msg;
+        if (msg.includes(':online')) {
+          onlineFallbackUsed = true;
+        }
+      },
     });
 
     try {
@@ -319,6 +470,7 @@ export async function generatePortfolioWithLlm(
       const effectiveModel =
         provider === 'openrouter' &&
         webSearchEnabled &&
+        !onlineFallbackUsed &&
         !apiModel.endsWith(':online')
           ? `${apiModel}:online`
           : apiModel;
@@ -329,10 +481,11 @@ export async function generatePortfolioWithLlm(
         modelId: req.modelId,
         modelProvider: provider,
         apiModelUsed: effectiveModel,
-        webSearchEnabled,
+        webSearchEnabled: onlineFallbackUsed ? false : webSearchEnabled,
         generationMode: 'api_web_search',
         conciseRationaleEnforced: conciseMode,
         attempts: attempt,
+        ...(callNotice ? { note: callNotice } : {}),
       };
     } catch (err) {
       lastError =

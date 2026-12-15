@@ -2,8 +2,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { GENERATION_MODES } from '@/db/schema';
-import { lockValidatedPortfolio } from '@/lib/portfolios/service';
-import { validatePortfolioCandidate } from '@/lib/portfolios/validator';
+import {
+  lockValidatedPortfolio,
+  prepareLockPreviewFromSnapshot,
+} from '@/lib/portfolios/service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,11 +17,27 @@ const lockRequestSchema = z.object({
   model_provider: z.string().trim().min(1),
   web_search_enabled: z.boolean().default(true),
   generation_mode: z.enum(GENERATION_MODES),
+  t0_price_date: z.string().trim().optional().nullable(),
+  benchmark_symbol: z.string().trim().optional(),
+  benchmark_entry_price: z.coerce.number().positive().optional().nullable(),
+  rejected_symbols: z
+    .array(
+      z.object({
+        symbol: z.string(),
+        weight_pct: z.coerce.number(),
+        reason: z.string(),
+      })
+    )
+    .optional(),
   holdings: z
     .array(
       z.object({
         symbol: z.string().trim().min(1),
+        yf_ticker: z.string().trim().optional(),
+        company_name: z.string().trim().optional(),
         weight_pct: z.coerce.number().positive().max(100),
+        entry_price: z.coerce.number().positive().optional(),
+        units: z.coerce.number().positive().optional(),
         rationale: z.string().trim().min(1).default('Model selection'),
       })
     )
@@ -48,7 +66,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   try {
     const db = getDb();
-    const preview = await validatePortfolioCandidate(db, parsed.data);
+    const preview = await prepareLockPreviewFromSnapshot(db, parsed.data);
     if (!preview.can_lock) {
       return NextResponse.json(
         {
