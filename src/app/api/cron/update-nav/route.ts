@@ -6,6 +6,7 @@ import { refreshAllPortfoliosAndPrices } from '@/lib/portfolios/service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!verifyCronBearerAuth(request.headers.get('authorization'))) {

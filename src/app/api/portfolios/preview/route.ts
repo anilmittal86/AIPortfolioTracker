@@ -14,6 +14,7 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 const holdingInputSchema = z.object({
   symbol: z.string().trim().min(1),
@@ -29,6 +30,7 @@ const apiPreviewSchema = z.object({
     .record(z.enum(['google', 'anthropic', 'openrouter', 'openai']))
     .optional(),
   api_models: z.record(z.string().trim().min(1)).optional(),
+  web_search_enabled: z.boolean().default(true),
 });
 
 const manualPreviewSchema = z.object({
@@ -114,26 +116,54 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const previews: PreviewItemResponse[] = await Promise.all(
     payload.models.map(async (modelId): Promise<PreviewItemResponse> => {
+      const startedAt = Date.now();
+      let llmMs = 0;
+      let yahooMs = 0;
+      let holdingsCount = 0;
+      let resolvedWebSearch = payload.web_search_enabled;
+
       try {
+        const llmStart = Date.now();
         const llmRes = await generatePortfolioWithLlm({
           promptText: payload.prompt_text,
           modelId,
           provider: payload.providers?.[modelId],
           apiModel: payload.api_models?.[modelId],
-          webSearchEnabled: true,
+          webSearchEnabled: payload.web_search_enabled,
         });
+        llmMs = Date.now() - llmStart;
+        holdingsCount = llmRes.holdings.length;
+        resolvedWebSearch = llmRes.webSearchEnabled;
 
+        const yahooStart = Date.now();
         const preview = await validatePortfolioCandidate(db, {
           title: llmRes.title,
           prompt_text: payload.prompt_text,
           model_id: llmRes.modelId,
           model_provider: llmRes.modelProvider,
-          web_search_enabled: true,
+          web_search_enabled: llmRes.webSearchEnabled,
           generation_mode: 'api_web_search',
           holdings: llmRes.holdings,
         });
 
         await cachePreviewMarketData(db, preview);
+        yahooMs = Date.now() - yahooStart;
+        const totalMs = Date.now() - startedAt;
+
+        console.info(
+          JSON.stringify({
+            event: 'portfolio_preview_timing',
+            modelId,
+            apiModelUsed: llmRes.apiModelUsed,
+            webSearchEnabled: resolvedWebSearch,
+            llmMs,
+            yahooMs,
+            totalMs,
+            holdingsCount,
+            validCount: preview.valid_holdings.length,
+            attempts: llmRes.attempts,
+          })
+        );
 
         return {
           model_id: modelId,
@@ -142,10 +172,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           ...(llmRes.note ? { note: llmRes.note } : {}),
         };
       } catch (err) {
+        const totalMs = Date.now() - startedAt;
         const message = formatProviderErrorMessage(err);
         if (/no longer available|not_found|404/i.test(message)) {
           clearDiscoveryCache();
         }
+        console.error(
+          JSON.stringify({
+            event: 'portfolio_preview_error',
+            modelId,
+            webSearchEnabled: resolvedWebSearch,
+            llmMs: llmMs || totalMs,
+            yahooMs,
+            totalMs,
+            holdingsCount,
+            error: message,
+          })
+        );
         return {
           model_id: modelId,
           status: 'error',

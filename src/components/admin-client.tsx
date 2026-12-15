@@ -68,9 +68,11 @@ export function AdminClient({
   const [manualPromptText, setManualPromptText] = useState('');
   const [manualModelId, setManualModelId] = useState('gemini-4-neon');
   const [manualJsonText, setManualJsonText] = useState('');
+  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
 
   // Card 2: Validation Preview
   const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [previews, setPreviews] = useState<PreviewItemResponse[]>([]);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
   const [lockingModelId, setLockingModelId] = useState<string | null>(null);
@@ -140,6 +142,19 @@ export function AdminClient({
     };
   }, [configuredProviders.length, initialAvailableModels]);
 
+  useEffect(() => {
+    if (loadingMode !== 'api') {
+      setElapsedSeconds(0);
+      return;
+    }
+    setElapsedSeconds(0);
+    const startedAt = Date.now();
+    const interval = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [loadingMode]);
+
   function toggleModel(modelId: string) {
     setSelectedModels((prev) =>
       prev.includes(modelId)
@@ -171,6 +186,7 @@ export function AdminClient({
 
   async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loadingMode !== null) return;
     setApiError(null);
     setLockError(null);
 
@@ -210,6 +226,7 @@ export function AdminClient({
           models: selectedModels,
           providers,
           api_models: apiModels,
+          web_search_enabled: webSearchEnabled,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -230,6 +247,7 @@ export function AdminClient({
   }
 
   async function handleManualValidate() {
+    if (loadingMode !== null) return;
     setManualError(null);
     setLockError(null);
 
@@ -566,26 +584,39 @@ export function AdminClient({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    {availableModels.providerStatus.map((ps) => (
-                      <span
-                        key={ps.provider}
-                        className={ps.ok ? 'text-zinc-500' : 'text-rose-700'}
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {availableModels.providerStatus.map((ps) => (
+                        <span
+                          key={ps.provider}
+                          className={ps.ok ? 'text-zinc-500' : 'text-rose-700'}
+                        >
+                          {formatProviderLabel(ps.provider)} ·{' '}
+                          {ps.ok
+                            ? `OK (${ps.modelCount} model${ps.modelCount === 1 ? '' : 's'})`
+                            : `Error: ${ps.error ?? 'Lookup failed'}`}
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={refreshingModels || loadingMode !== null}
+                        onClick={handleRefreshModels}
+                        className="text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50"
                       >
-                        {formatProviderLabel(ps.provider)} ·{' '}
-                        {ps.ok
-                          ? `OK (${ps.modelCount} model${ps.modelCount === 1 ? '' : 's'})`
-                          : `Error: ${ps.error ?? 'Lookup failed'}`}
-                      </span>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={refreshingModels || loadingMode !== null}
-                      onClick={handleRefreshModels}
-                      className="text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50"
-                    >
-                      {refreshingModels ? 'Checking...' : 'Recheck keys'}
-                    </button>
+                        {refreshingModels ? 'Checking...' : 'Recheck keys'}
+                      </button>
+                    </div>
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-600 select-none">
+                      <input
+                        type="checkbox"
+                        checked={webSearchEnabled}
+                        disabled={loadingMode !== null}
+                        onChange={(e) => setWebSearchEnabled(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-zinc-300 accent-zinc-950"
+                      />
+                      <span>Web search</span>
+                    </label>
                   </div>
                 </div>
               )}
@@ -605,7 +636,7 @@ export function AdminClient({
                   className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   {loadingMode === 'api'
-                    ? 'Generating & Verifying...'
+                    ? `Generating & verifying... ${elapsedSeconds}s`
                     : 'Generate Portfolio'}
                 </button>
               </div>

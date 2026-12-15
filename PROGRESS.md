@@ -55,5 +55,12 @@
 - [x] Updated `/` (`src/components/dashboard-client.tsx`) from 6 columns (`Portfolio | 1M | 3M | 6M | 1Y | ITD`) to a 5-column aligned ledger (`Portfolio | Since Inception | 3M | 6M | 1Y`), showing Nifty 500's shared-inception return when all visible portfolios share `t0_price_date` and `—` when inception dates vary
 - [x] Updated `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx` and `src/app/portfolio/[slug]/loading.tsx`) to a 4-column card strip led by `Since Inception`, followed by `3M`, `6M`, and `1Y`
 
+## Streaming LLM Router, 180s Timeout & Fast JSON Repair [COMPLETE]
+- [x] Exported `maxDuration = 300` (Vercel Fluid Compute ceiling) on `src/app/api/portfolios/preview/route.ts`, `src/app/api/sync/prices/route.ts`, and `src/app/api/cron/update-nav/route.ts`
+- [x] Upgraded `src/lib/llm/router.ts` to stream all providers internally (`generateContentStream` skipping thought parts, Anthropic `messages.stream`, OpenRouter/OpenAI `stream: true`), raised request timeout to `180_000` ms, increased output token limit to `16384`, enforced tight rationale caps (`<= 12` words for `>= 15` stocks, `<= 18` otherwise), failed fast without retrying timeouts (`LlmTimeoutError`), reported `MAX_TOKENS` truncation cleanly (`LlmTruncatedError`), and replaced full retries with a `webSearchEnabled: false` JSON-repair pass
+- [x] Added structured preview latency telemetry (`modelId`, `webSearchEnabled`, `llmMs`, `yahooMs`, `totalMs`, `holdingsCount`) and `web_search_enabled` propagation in `src/app/api/portfolios/preview/route.ts`
+- [x] Added quiet `Web search` checkbox toggle (`true` by default) and live elapsed-seconds progress counter (`Generating & verifying... Xs`) with double-submit prevention in `src/components/admin-client.tsx`
+- [x] Added Vitest tests in `src/lib/llm/router.test.ts` and `src/lib/llm/preview-route.test.ts` (`13` test files, `42` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Push commit to `origin/main` and inspect `/` and `/portfolio/[slug]` live on Vercel.
+- Deploy commit to Vercel and verify long-running reasoning + web-search generation (e.g., `gemini-4-hydrogen`) and fast `Web search` off mode in `/admin`.

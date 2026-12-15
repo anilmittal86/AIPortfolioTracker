@@ -24,7 +24,36 @@ export const llmPortfolioSchema = z.object({
 export type LlmHoldingOutput = z.infer<typeof llmHoldingSchema>;
 export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
-export const LLM_REQUEST_TIMEOUT_MS = 60_000;
+export const LLM_REQUEST_TIMEOUT_MS = 180_000;
+export const LLM_REPAIR_TIMEOUT_MS = 60_000;
+export const LLM_OUTPUT_MAX_TOKENS = 16384;
+
+export const LLM_TIMEOUT_ERROR_MESSAGE =
+  'Model timed out after 180s. Try disabling Web Search or selecting a faster model.';
+
+export class LlmTimeoutError extends Error {
+  readonly kind = 'timeout' as const;
+  constructor(message: string = LLM_TIMEOUT_ERROR_MESSAGE) {
+    super(message);
+    this.name = 'LlmTimeoutError';
+  }
+}
+
+export class LlmTruncatedError extends Error {
+  readonly kind = 'max_tokens' as const;
+  readonly finishReason = 'MAX_TOKENS' as const;
+  constructor(
+    message: string = 'Model response truncated at max output tokens (finishReason: MAX_TOKENS). Try requesting fewer stocks, disabling Web Search, or selecting a faster model.'
+  ) {
+    super(message);
+    this.name = 'LlmTruncatedError';
+  }
+}
+
+export interface ProviderMetadata {
+  finishReason?: string;
+  truncated?: boolean;
+}
 
 export interface LlmGenerationRequest {
   promptText: string;
@@ -54,10 +83,20 @@ export interface ProviderCallInput {
   systemPrompt: string;
   userPrompt: string;
   webSearchEnabled: boolean;
+  timeoutMs?: number;
   onNotice?: (message: string) => void;
+  onMetadata?: (meta: ProviderMetadata) => void;
 }
 
-export type ProviderCaller = (input: ProviderCallInput) => Promise<string>;
+export interface ProviderCallOutput {
+  text: string;
+  finishReason?: string;
+  truncated?: boolean;
+}
+
+export type ProviderCaller = (
+  input: ProviderCallInput
+) => Promise<string | ProviderCallOutput>;
 
 export function detectRequestedStockCount(promptText: string): number | null {
   const match = promptText.match(
@@ -68,6 +107,19 @@ export function detectRequestedStockCount(promptText: string): number | null {
   }
   const fallback = promptText.match(/\bfind\s+(\d{1,3})\b/i);
   return fallback ? Number(fallback[1]) : null;
+}
+
+export function getMaxRationaleWords(
+  requestedCount: number | null,
+  actualCount?: number
+): number {
+  if (
+    (requestedCount !== null && requestedCount >= 15) ||
+    (actualCount !== undefined && actualCount >= 15)
+  ) {
+    return 12;
+  }
+  return 18;
 }
 
 export function resolveModelAndProvider(
@@ -111,10 +163,8 @@ export function resolveModelAndProvider(
   return { provider: 'openai', apiModel: modelId };
 }
 
-export function buildSystemPrompt(conciseMode: boolean): string {
-  const rationaleRule = conciseMode
-    ? 'Keep every holding rationale strictly concise (<= 15 words maximum) to prevent output truncation.'
-    : 'Keep every holding rationale concise and factual (<= 25 words).';
+export function buildSystemPrompt(maxRationaleWords: number): string {
+  const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
 
   return [
     'You are an Indian equity portfolio research assistant.',
@@ -124,6 +174,30 @@ export function buildSystemPrompt(conciseMode: boolean): string {
     'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
     '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
   ].join('\n');
+}
+
+function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
+  return [
+    'You are a strict JSON repair formatter.',
+    'Do NOT perform web searches or add extra explanation.',
+    `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum).`,
+    'Return ONLY raw JSON matching this exact schema:',
+    '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+  ].join('\n');
+}
+
+function buildJsonRepairUserPrompt(
+  originalPrompt: string,
+  malformedOutput: string,
+  validationError: string
+): string {
+  return [
+    `Original Investment Prompt: ${originalPrompt.trim()}`,
+    `JSON/Schema Validation Error: ${validationError}`,
+    'Malformed Output to Repair:',
+    malformedOutput.slice(0, 48_000),
+    'Fix formatting/quoting/schema errors cleanly and return ONLY valid raw JSON with uppercase NSE ticker symbols (no .NS suffix) and positive weights summing to 100.00.',
+  ].join('\n\n');
 }
 
 export function extractJsonObjectText(rawText: string): string {
@@ -145,22 +219,122 @@ export function enforceWordLimit(text: string, maxWords: number): string {
 
 export function parseAndValidateLlmJson(
   rawText: string,
-  conciseMode: boolean
+  maxRationaleWords = 18
 ): LlmPortfolioOutput {
   const jsonText = extractJsonObjectText(rawText);
   const parsedJson: unknown = JSON.parse(jsonText);
   const validated = llmPortfolioSchema.parse(parsedJson);
+  const effectiveMaxWords = Math.min(
+    maxRationaleWords,
+    validated.holdings.length >= 15 ? 12 : 18
+  );
 
   return {
     title: validated.title.trim(),
     holdings: validated.holdings.map((h) => ({
       symbol: h.symbol.trim().toUpperCase().replace(/\.NS$/i, ''),
       weight_pct: Number(h.weight_pct),
-      rationale: conciseMode
-        ? enforceWordLimit(h.rationale, 15)
-        : h.rationale.trim(),
+      rationale: enforceWordLimit(h.rationale, effectiveMaxWords),
     })),
   };
+}
+
+export interface GoogleStreamChunkLike {
+  text?: string;
+  candidates?: Array<{
+    finishReason?: unknown;
+    content?: {
+      parts?: Array<{ text?: string; thought?: boolean }>;
+    };
+  }>;
+}
+
+export function extractGoogleChunkText(chunk: GoogleStreamChunkLike): string {
+  const parts = chunk.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts) && parts.length > 0) {
+    let out = '';
+    for (const part of parts) {
+      if (part.thought === true) continue;
+      if (typeof part.text === 'string') {
+        out += part.text;
+      }
+    }
+    return out;
+  }
+  return chunk.text ?? '';
+}
+
+export async function collectGoogleStreamText(
+  stream: AsyncIterable<GoogleStreamChunkLike>
+): Promise<{ text: string; finishReason?: string; truncated: boolean }> {
+  let text = '';
+  let finishReason: string | undefined;
+  for await (const chunk of stream) {
+    const chunkText = extractGoogleChunkText(chunk);
+    if (chunkText) {
+      text += chunkText;
+    }
+    const reason = chunk.candidates?.[0]?.finishReason;
+    if (reason) {
+      finishReason = String(reason);
+    }
+  }
+  return {
+    text,
+    finishReason,
+    truncated: finishReason === 'MAX_TOKENS',
+  };
+}
+
+export interface OpenAiStreamChunkLike {
+  choices?: Array<{
+    delta?: { content?: string | null };
+    finish_reason?: string | null;
+  }>;
+}
+
+export async function collectOpenAiStreamText(
+  stream: AsyncIterable<OpenAiStreamChunkLike>
+): Promise<{ text: string; finishReason?: string; truncated: boolean }> {
+  let text = '';
+  let rawFinishReason: string | undefined;
+  for await (const chunk of stream) {
+    const choice = chunk.choices?.[0];
+    if (choice?.delta?.content) {
+      text += choice.delta.content;
+    }
+    if (choice?.finish_reason) {
+      rawFinishReason = choice.finish_reason;
+    }
+  }
+  const truncated = rawFinishReason === 'length';
+  return {
+    text,
+    finishReason: truncated ? 'MAX_TOKENS' : rawFinishReason,
+    truncated,
+  };
+}
+
+export interface AnthropicMessageLike {
+  stop_reason?: string | null;
+  content: Array<{ type: string; text?: string }>;
+}
+
+export function extractAnthropicMessageText(message: AnthropicMessageLike): {
+  text: string;
+  finishReason?: string;
+  truncated: boolean;
+} {
+  const text = message.content
+    .filter((block) => block.type === 'text')
+    .map((block) => (typeof block.text === 'string' ? block.text : ''))
+    .join('\n')
+    .trim();
+  const truncated = message.stop_reason === 'max_tokens';
+  const finishReason = truncated
+    ? 'MAX_TOKENS'
+    : message.stop_reason ?? undefined;
+  return { text, finishReason, truncated };
 }
 
 function getErrorHttpStatus(err: unknown): number | null {
@@ -183,30 +357,50 @@ function isOnlineUnsupportedError(err: unknown): boolean {
 export async function defaultProviderCaller(
   input: ProviderCallInput
 ): Promise<string> {
+  const timeoutMs = input.timeoutMs ?? LLM_REQUEST_TIMEOUT_MS;
+
   if (input.provider === 'google') {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       throw new Error('GEMINI_API_KEY is not configured.');
     }
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { timeout: timeoutMs },
+    });
+    const stream = await ai.models.generateContentStream({
       model: input.apiModel,
       contents: input.userPrompt,
       config: {
         systemInstruction: input.systemPrompt,
         temperature: 0.1,
-        maxOutputTokens: 8192,
-        abortSignal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+        maxOutputTokens: LLM_OUTPUT_MAX_TOKENS,
+        abortSignal: AbortSignal.timeout(timeoutMs),
         ...(input.webSearchEnabled
           ? { tools: [{ googleSearch: {} }] }
           : { responseMimeType: 'application/json' }),
       },
     });
-    const text = response.text ?? '';
-    if (!text.trim()) {
-      throw new Error('Google GenAI returned an empty response.');
+    const assembled = await collectGoogleStreamText(stream);
+    if (assembled.finishReason) {
+      input.onMetadata?.({
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+      });
     }
-    return text;
+    if (!assembled.text.trim()) {
+      if (assembled.truncated) {
+        throw new LlmTruncatedError(
+          'Google GenAI reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+        );
+      }
+      throw new Error(
+        assembled.finishReason && assembled.finishReason !== 'STOP'
+          ? `Google GenAI returned an empty response (finishReason: ${assembled.finishReason}).`
+          : 'Google GenAI returned an empty response.'
+      );
+    }
+    return assembled.text;
   }
 
   if (input.provider === 'anthropic') {
@@ -216,12 +410,12 @@ export async function defaultProviderCaller(
     }
     const client = new Anthropic({
       apiKey,
-      timeout: LLM_REQUEST_TIMEOUT_MS,
+      timeout: timeoutMs,
     });
-    const response = await client.messages.create(
+    const stream = client.messages.stream(
       {
         model: input.apiModel,
-        max_tokens: 8192,
+        max_tokens: LLM_OUTPUT_MAX_TOKENS,
         system: input.systemPrompt,
         messages: [{ role: 'user', content: input.userPrompt }],
         ...(input.webSearchEnabled
@@ -237,19 +431,28 @@ export async function defaultProviderCaller(
           : {}),
       },
       {
-        timeout: LLM_REQUEST_TIMEOUT_MS,
-        signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+        timeout: timeoutMs,
+        signal: AbortSignal.timeout(timeoutMs),
       }
     );
 
-    const textParts = response.content
-      .filter((block) => block.type === 'text')
-      .map((block) => ('text' in block ? String(block.text) : ''));
-    const combined = textParts.join('\n').trim();
-    if (!combined) {
+    const message = await stream.finalMessage();
+    const assembled = extractAnthropicMessageText(message);
+    if (assembled.finishReason) {
+      input.onMetadata?.({
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+      });
+    }
+    if (!assembled.text) {
+      if (assembled.truncated) {
+        throw new LlmTruncatedError(
+          'Anthropic reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+        );
+      }
       throw new Error('Anthropic returned an empty text response.');
     }
-    return combined;
+    return assembled.text;
   }
 
   if (input.provider === 'openrouter') {
@@ -260,7 +463,7 @@ export async function defaultProviderCaller(
     const client = new OpenAI({
       apiKey,
       baseURL: 'https://openrouter.ai/api/v1',
-      timeout: LLM_REQUEST_TIMEOUT_MS,
+      timeout: timeoutMs,
       defaultHeaders: {
         'X-Title': 'AI Portfolio Benchmark',
       },
@@ -270,30 +473,33 @@ export async function defaultProviderCaller(
         ? `${input.apiModel}:online`
         : input.apiModel;
 
-    const createChat = (modelName: string) =>
-      client.chat.completions.create(
+    const runChatStream = async (modelName: string) => {
+      const stream = await client.chat.completions.create(
         {
           model: modelName,
+          stream: true,
           temperature: 0.1,
-          max_tokens: 8192,
+          max_tokens: LLM_OUTPUT_MAX_TOKENS,
           messages: [
             { role: 'system', content: input.systemPrompt },
             { role: 'user', content: input.userPrompt },
           ],
         },
         {
-          timeout: LLM_REQUEST_TIMEOUT_MS,
-          signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+          timeout: timeoutMs,
+          signal: AbortSignal.timeout(timeoutMs),
         }
       );
+      return collectOpenAiStreamText(stream);
+    };
 
-    let completion;
+    let assembled;
     try {
-      completion = await createChat(effectiveModel);
+      assembled = await runChatStream(effectiveModel);
     } catch (err) {
       if (effectiveModel !== input.apiModel && isOnlineUnsupportedError(err)) {
         try {
-          completion = await createChat(input.apiModel);
+          assembled = await runChatStream(input.apiModel);
           input.onNotice?.(
             `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`
           );
@@ -307,11 +513,21 @@ export async function defaultProviderCaller(
       }
     }
 
-    const content = completion.choices[0]?.message?.content ?? '';
-    if (!content.trim()) {
+    if (assembled.finishReason) {
+      input.onMetadata?.({
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+      });
+    }
+    if (!assembled.text.trim()) {
+      if (assembled.truncated) {
+        throw new LlmTruncatedError(
+          'OpenRouter reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+        );
+      }
       throw new Error('OpenRouter returned an empty completion.');
     }
-    return content;
+    return assembled.text;
   }
 
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
@@ -322,33 +538,45 @@ export async function defaultProviderCaller(
   const openaiClient = new OpenAI({
     apiKey: openaiKey,
     baseURL: baseUrl,
-    timeout: LLM_REQUEST_TIMEOUT_MS,
+    timeout: timeoutMs,
   });
   const isReasoningModel = /^(?:o[134](?:\b|-)|gpt-5(?:\b|-))/i.test(
     input.apiModel
   );
-  const completion = await openaiClient.chat.completions.create(
+  const stream = await openaiClient.chat.completions.create(
     {
       model: input.apiModel,
+      stream: true,
       ...(isReasoningModel ? {} : { temperature: 0.1 }),
       ...(isReasoningModel && !baseUrl
-        ? { max_completion_tokens: 8192 }
-        : { max_tokens: 8192 }),
+        ? { max_completion_tokens: LLM_OUTPUT_MAX_TOKENS }
+        : { max_tokens: LLM_OUTPUT_MAX_TOKENS }),
       messages: [
         { role: 'system', content: input.systemPrompt },
         { role: 'user', content: input.userPrompt },
       ],
     },
     {
-      timeout: LLM_REQUEST_TIMEOUT_MS,
-      signal: AbortSignal.timeout(LLM_REQUEST_TIMEOUT_MS),
+      timeout: timeoutMs,
+      signal: AbortSignal.timeout(timeoutMs),
     }
   );
-  const content = completion.choices[0]?.message?.content ?? '';
-  if (!content.trim()) {
+  const assembled = await collectOpenAiStreamText(stream);
+  if (assembled.finishReason) {
+    input.onMetadata?.({
+      finishReason: assembled.finishReason,
+      truncated: assembled.truncated,
+    });
+  }
+  if (!assembled.text.trim()) {
+    if (assembled.truncated) {
+      throw new LlmTruncatedError(
+        'OpenAI-compatible endpoint reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON.'
+      );
+    }
     throw new Error('OpenAI-compatible endpoint returned an empty completion.');
   }
-  return content;
+  return assembled.text;
 }
 
 export function sanitizeSecretText(
@@ -368,23 +596,65 @@ export function sanitizeSecretText(
   return out;
 }
 
+export function isTimeoutError(err: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  let depth = 0;
+
+  while (current && typeof current === 'object' && depth < 5 && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof LlmTimeoutError) {
+      return true;
+    }
+    const candidate = current as {
+      name?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    const name = typeof candidate.name === 'string' ? candidate.name : '';
+    if (
+      name === 'AbortError' ||
+      name === 'TimeoutError' ||
+      name === 'APIUserAbortError' ||
+      name === 'APIConnectionTimeoutError' ||
+      name === 'RequestTimeoutError' ||
+      name === 'ContinuationTimeoutError'
+    ) {
+      return true;
+    }
+    if (
+      typeof candidate.message === 'string' &&
+      /\b(timed?\s*out|timeout|aborted)\b/i.test(candidate.message)
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+    depth++;
+  }
+
+  return false;
+}
+
 export function formatProviderErrorMessage(
   err: unknown,
   extraSecrets: Array<string | undefined> = []
 ): string {
+  if (err instanceof LlmTimeoutError) {
+    return err.message;
+  }
+
+  if (err instanceof LlmTruncatedError) {
+    return err.message;
+  }
+
+  if (isTimeoutError(err)) {
+    return 'Request timed out';
+  }
+
   const errObj =
     err && typeof err === 'object'
       ? (err as { name?: unknown; status?: unknown; code?: unknown; message?: unknown })
       : null;
-
-  const isTimeout =
-    errObj?.name === 'AbortError' ||
-    errObj?.name === 'TimeoutError' ||
-    (err instanceof Error && /\b(timed?\s*out|timeout|aborted)\b/i.test(err.message));
-
-  if (isTimeout) {
-    return 'Request timed out';
-  }
 
   let status =
     typeof errObj?.status === 'number'
@@ -428,45 +698,102 @@ export function formatProviderErrorMessage(
   return sanitized || 'Model generation failed';
 }
 
+function normalizeProviderCallOutput(
+  output: string | ProviderCallOutput
+): ProviderCallOutput {
+  if (typeof output === 'string') {
+    return { text: output };
+  }
+  return output;
+}
+
 export async function generatePortfolioWithLlm(
   req: LlmGenerationRequest,
   callProvider: ProviderCaller = defaultProviderCaller
 ): Promise<LlmGenerationResult> {
   const webSearchEnabled = req.webSearchEnabled ?? true;
-  const maxRetries = req.maxRetries ?? 1;
+  const maxRetries = Math.max(0, req.maxRetries ?? 1);
   const requestedCount = detectRequestedStockCount(req.promptText);
-  const conciseMode = requestedCount !== null && requestedCount >= 50;
+  const maxRationaleWords = getMaxRationaleWords(requestedCount);
 
   const { provider, apiModel } = resolveModelAndProvider(
     req.modelId,
     req.provider,
     req.apiModel
   );
-  const systemPrompt = buildSystemPrompt(conciseMode);
-  const baseUserPrompt = `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`;
+  const primarySystemPrompt = buildSystemPrompt(maxRationaleWords);
+  const primaryUserPrompt = `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`;
 
-  let lastError: Error | null = null;
-  let currentPrompt = baseUserPrompt;
   let onlineFallbackUsed = false;
   let callNotice: string | undefined;
+  let lastRawText = '';
+  let lastError: Error | null = null;
+  let lastFinishReason: string | undefined;
+  let lastTruncated = false;
+
+  const invokeOnce = async (callInput: ProviderCallInput): Promise<string> => {
+    lastFinishReason = undefined;
+    lastTruncated = false;
+
+    let rawResult: string | ProviderCallOutput;
+    try {
+      rawResult = await callProvider({
+        ...callInput,
+        onNotice: (msg) => {
+          callNotice = msg;
+          if (msg.includes(':online')) {
+            onlineFallbackUsed = true;
+          }
+        },
+        onMetadata: (meta) => {
+          if (meta.finishReason) {
+            lastFinishReason = meta.finishReason;
+          }
+          if (meta.truncated !== undefined) {
+            lastTruncated = meta.truncated;
+          }
+        },
+      });
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new LlmTimeoutError(LLM_TIMEOUT_ERROR_MESSAGE);
+      }
+      throw err;
+    }
+
+    const normalized = normalizeProviderCallOutput(rawResult);
+    if (normalized.finishReason) {
+      lastFinishReason = normalized.finishReason;
+    }
+    if (normalized.truncated !== undefined || normalized.finishReason === 'MAX_TOKENS') {
+      lastTruncated =
+        Boolean(normalized.truncated) || normalized.finishReason === 'MAX_TOKENS';
+    }
+    return normalized.text;
+  };
 
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
-    const raw = await callProvider({
+    const isRepairPass = attempt > 1;
+    const raw = await invokeOnce({
       provider,
       apiModel,
-      systemPrompt,
-      userPrompt: currentPrompt,
-      webSearchEnabled,
-      onNotice: (msg) => {
-        callNotice = msg;
-        if (msg.includes(':online')) {
-          onlineFallbackUsed = true;
-        }
-      },
+      systemPrompt: isRepairPass
+        ? buildJsonRepairSystemPrompt(maxRationaleWords)
+        : primarySystemPrompt,
+      userPrompt: isRepairPass
+        ? buildJsonRepairUserPrompt(
+            req.promptText,
+            lastRawText,
+            lastError?.message ?? 'Invalid JSON'
+          )
+        : primaryUserPrompt,
+      webSearchEnabled: isRepairPass ? false : webSearchEnabled,
+      timeoutMs: isRepairPass ? LLM_REPAIR_TIMEOUT_MS : LLM_REQUEST_TIMEOUT_MS,
     });
+    lastRawText = raw;
 
     try {
-      const parsed = parseAndValidateLlmJson(raw, conciseMode);
+      const parsed = parseAndValidateLlmJson(raw, maxRationaleWords);
       const effectiveModel =
         provider === 'openrouter' &&
         webSearchEnabled &&
@@ -483,18 +810,18 @@ export async function generatePortfolioWithLlm(
         apiModelUsed: effectiveModel,
         webSearchEnabled: onlineFallbackUsed ? false : webSearchEnabled,
         generationMode: 'api_web_search',
-        conciseRationaleEnforced: conciseMode,
+        conciseRationaleEnforced: true,
         attempts: attempt,
         ...(callNotice ? { note: callNotice } : {}),
       };
     } catch (err) {
       lastError =
         err instanceof Error ? err : new Error('Malformed LLM JSON response');
-      currentPrompt = [
-        baseUserPrompt,
-        `Your previous output failed JSON/schema validation with error: ${lastError.message}.`,
-        'Respond ONLY with valid raw JSON matching { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
-      ].join('\n\n');
+      if (lastTruncated || lastFinishReason === 'MAX_TOKENS') {
+        throw new LlmTruncatedError(
+          `Model output truncated at max output tokens (finishReason: MAX_TOKENS): ${lastError.message}. Try requesting fewer stocks, disabling Web Search, or selecting a faster model.`
+        );
+      }
     }
   }
 
