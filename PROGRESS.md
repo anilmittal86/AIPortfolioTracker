@@ -82,5 +82,12 @@
 - [x] Added `GET /api/portfolios/[slug]/export` route streaming `.xlsx` downloads from cached/DB detail lookups and wired the restrained `Export Excel` button (`handleExportExcel`) on `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx`)
 - [x] Added Vitest tests in `src/lib/portfolios/export-excel.test.ts` (`14` test files, `49` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## High Thinking, Scoped Search & 240s Deadline [COMPLETE]
+- [x] Updated `buildActiveListingGuardrail` and `buildSystemPrompt` in `src/lib/llm/router.ts` to keep today's IST date + active-NSE exclusion while removing the slow per-ticker listing check and adding the 2–3 broad search limit when `webSearchEnabled` is true
+- [x] Configured `buildGoogleGenerateConfig` in `src/lib/llm/router.ts` for `generateContentStream` (`ThinkingLevel.HIGH` + `includeThoughts: true` + `maxOutputTokens: 32768` + omitted `temperature` on `/^gemini-[34]/i`, dynamic `includeThoughts: true` + `32768` on `/^gemini-2\.5/i`, strict `!part.thought` filtering in `extractGoogleChunkText`, and HTTP 400 `thinkingConfig` fallback retry)
+- [x] Raised `LLM_REQUEST_TIMEOUT_MS` to `240_000` ms (`httpOptions.timeout` + `AbortSignal.timeout`), separated `isUpstreamGatewayTimeoutError` / `LlmGatewayTimeoutError` (upstream `504` / `DEADLINE_EXCEEDED`) from local 240s aborts (`LlmTimeoutError`), ensured neither auto-retries, and preserved `maxDuration = 300` on preview routes
+- [x] Added inline `Retry without Web Search (High Thinking)` recovery button on 504/timeout preview errors in `src/components/admin-client.tsx` and explicit key-check timeout copy in `src/lib/llm/discovery.ts`
+- [x] Added Vitest tests in `src/lib/llm/router.test.ts` and `src/lib/portfolios/export-excel.test.ts` (`14` test files, `51` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Push commit to `origin/main` when ready to deploy to Vercel and test `/portfolio/[slug]` Excel download in browser.
+- Push commit to `origin/main` when ready to deploy to Vercel and test `gemini-4-carbon` / `gemini-4-hydrogen` generation in `/admin`.

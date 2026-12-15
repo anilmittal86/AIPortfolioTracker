@@ -1,5 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenAI } from '@google/genai';
+import {
+  GoogleGenAI,
+  ThinkingLevel,
+  type GenerateContentConfig,
+} from '@google/genai';
 import OpenAI from 'openai';
 import { z } from 'zod';
 import {
@@ -28,17 +32,32 @@ export const llmReplacementHoldingsSchema = z.object({
 export type LlmHoldingOutput = z.infer<typeof llmHoldingSchema>;
 export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
-export const LLM_REQUEST_TIMEOUT_MS = 180_000;
-export const LLM_REPLACEMENT_TIMEOUT_MS = 90_000;
+export const LLM_REQUEST_TIMEOUT_MS = 240_000;
+export const LLM_REPLACEMENT_TIMEOUT_MS = 120_000;
 export const LLM_REPAIR_TIMEOUT_MS = 60_000;
 export const LLM_OUTPUT_MAX_TOKENS = 16384;
+export const LLM_GOOGLE_MAX_OUTPUT_TOKENS = 32768;
 
-export const LLM_TIMEOUT_ERROR_MESSAGE =
-  'Model timed out after 180s. Try disabling Web Search or selecting a faster model.';
+export const LLM_GATEWAY_TIMEOUT_MESSAGE =
+  'Google API returned 504 Gateway Timeout while running High Thinking + Web Search. Retry once, disable Web Search (keeps High Thinking), or try Gemini 4 Neon.';
+
+export const LLM_LOCAL_TIMEOUT_MESSAGE =
+  'Request timed out after 240s waiting for provider response.';
+
+export const LLM_TIMEOUT_ERROR_MESSAGE = LLM_LOCAL_TIMEOUT_MESSAGE;
+
+export class LlmGatewayTimeoutError extends Error {
+  readonly kind = 'gateway_timeout' as const;
+  readonly status = 504 as const;
+  constructor(message: string = LLM_GATEWAY_TIMEOUT_MESSAGE) {
+    super(message);
+    this.name = 'LlmGatewayTimeoutError';
+  }
+}
 
 export class LlmTimeoutError extends Error {
   readonly kind = 'timeout' as const;
-  constructor(message: string = LLM_TIMEOUT_ERROR_MESSAGE) {
+  constructor(message: string = LLM_LOCAL_TIMEOUT_MESSAGE) {
     super(message);
     this.name = 'LlmTimeoutError';
   }
@@ -194,20 +213,30 @@ export function getCurrentIstDateIso(): string {
 }
 
 export function buildActiveListingGuardrail(
-  todayIst: string = getCurrentIstDateIso()
+  todayIst: string = getCurrentIstDateIso(),
+  webSearchEnabled = true
 ): string {
-  return `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude delisted, suspended, merged/amalgamated, or old pre-rename tickers. If web search is enabled, verify active listing status before outputting.`;
+  const lines = [
+    `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.`,
+  ];
+  if (webSearchEnabled) {
+    lines.push(
+      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+    );
+  }
+  return lines.join('\n');
 }
 
 export function buildSystemPrompt(
   maxRationaleWords: number,
-  todayIst: string = getCurrentIstDateIso()
+  todayIst: string = getCurrentIstDateIso(),
+  webSearchEnabled = true
 ): string {
   const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
 
   return [
     'You are an Indian equity portfolio research assistant.',
-    buildActiveListingGuardrail(todayIst),
+    buildActiveListingGuardrail(todayIst, webSearchEnabled),
     'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
@@ -291,10 +320,10 @@ export interface GoogleStreamChunkLike {
 
 export function extractGoogleChunkText(chunk: GoogleStreamChunkLike): string {
   const parts = chunk.candidates?.[0]?.content?.parts;
-  if (Array.isArray(parts) && parts.length > 0) {
+  if (Array.isArray(parts)) {
     let out = '';
     for (const part of parts) {
-      if (part.thought === true) continue;
+      if (part.thought) continue;
       if (typeof part.text === 'string') {
         out += part.text;
       }
@@ -302,6 +331,48 @@ export function extractGoogleChunkText(chunk: GoogleStreamChunkLike): string {
     return out;
   }
   return chunk.text ?? '';
+}
+
+export function isGemini3Or4Model(apiModel: string): boolean {
+  return /^gemini-[34]/i.test(apiModel.trim());
+}
+
+export function isGemini25Model(apiModel: string): boolean {
+  return /^gemini-2\.5/i.test(apiModel.trim());
+}
+
+export function buildGoogleGenerateConfig(
+  input: ProviderCallInput,
+  includeThinkingConfig = true
+): GenerateContentConfig {
+  const timeoutMs = input.timeoutMs ?? LLM_REQUEST_TIMEOUT_MS;
+  const isV34 = isGemini3Or4Model(input.apiModel);
+  const isV25 = isGemini25Model(input.apiModel);
+
+  let thinkingConfig: GenerateContentConfig['thinkingConfig'];
+  if (includeThinkingConfig) {
+    if (isV34) {
+      thinkingConfig = {
+        thinkingLevel: ThinkingLevel.HIGH,
+        includeThoughts: true,
+      };
+    } else if (isV25) {
+      thinkingConfig = {
+        includeThoughts: true,
+      };
+    }
+  }
+
+  return {
+    systemInstruction: input.systemPrompt,
+    ...(isV34 ? {} : { temperature: 0.1 }),
+    maxOutputTokens: LLM_GOOGLE_MAX_OUTPUT_TOKENS,
+    abortSignal: AbortSignal.timeout(timeoutMs),
+    ...(thinkingConfig ? { thinkingConfig } : {}),
+    ...(input.webSearchEnabled
+      ? { tools: [{ googleSearch: {} }] }
+      : { responseMimeType: 'application/json' }),
+  };
 }
 
 export async function collectGoogleStreamText(
@@ -394,6 +465,20 @@ function isOnlineUnsupportedError(err: unknown): boolean {
   );
 }
 
+function isThinkingConfigRejectedError(err: unknown): boolean {
+  const status = getErrorHttpStatus(err);
+  if (status !== 400) {
+    const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+    if (!/\b400\b|INVALID_ARGUMENT/i.test(rawMsg)) {
+      return false;
+    }
+  }
+  const msg = formatProviderErrorMessage(err);
+  return /thinking|thinkingConfig|thinking_level|thinkingLevel|includeThoughts|invalid_argument|not supported for this model/i.test(
+    msg
+  );
+}
+
 export async function defaultProviderCaller(
   input: ProviderCallInput
 ): Promise<string> {
@@ -408,20 +493,34 @@ export async function defaultProviderCaller(
       apiKey,
       httpOptions: { timeout: timeoutMs },
     });
-    const stream = await ai.models.generateContentStream({
-      model: input.apiModel,
-      contents: input.userPrompt,
-      config: {
-        systemInstruction: input.systemPrompt,
-        temperature: 0.1,
-        maxOutputTokens: LLM_OUTPUT_MAX_TOKENS,
-        abortSignal: AbortSignal.timeout(timeoutMs),
-        ...(input.webSearchEnabled
-          ? { tools: [{ googleSearch: {} }] }
-          : { responseMimeType: 'application/json' }),
-      },
-    });
-    const assembled = await collectGoogleStreamText(stream);
+
+    const runGoogleStream = async (useThinkingConfig: boolean) => {
+      const config = buildGoogleGenerateConfig(input, useThinkingConfig);
+      const stream = await ai.models.generateContentStream({
+        model: input.apiModel,
+        contents: input.userPrompt,
+        config,
+      });
+      return collectGoogleStreamText(stream);
+    };
+
+    const initialThinking =
+      isGemini3Or4Model(input.apiModel) || isGemini25Model(input.apiModel);
+
+    let assembled;
+    try {
+      assembled = await runGoogleStream(initialThinking);
+    } catch (err) {
+      if (initialThinking && isThinkingConfigRejectedError(err)) {
+        assembled = await runGoogleStream(false);
+        input.onNotice?.(
+          `Model ${input.apiModel} rejected thinkingConfig (400); retried without thinkingConfig.`
+        );
+      } else {
+        throw err;
+      }
+    }
+
     if (assembled.finishReason) {
       input.onMetadata?.({
         finishReason: assembled.finishReason,
@@ -636,7 +735,52 @@ export function sanitizeSecretText(
   return out;
 }
 
+export function isUpstreamGatewayTimeoutError(err: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  let depth = 0;
+
+  while (
+    current &&
+    typeof current === 'object' &&
+    depth < 5 &&
+    !seen.has(current)
+  ) {
+    seen.add(current);
+    if (current instanceof LlmGatewayTimeoutError) {
+      return true;
+    }
+    const candidate = current as {
+      status?: unknown;
+      code?: unknown;
+      name?: unknown;
+      message?: unknown;
+      cause?: unknown;
+    };
+    if (candidate.status === 504 || candidate.code === 504) {
+      return true;
+    }
+    const msg =
+      typeof candidate.message === 'string' ? candidate.message : '';
+    const name = typeof candidate.name === 'string' ? candidate.name : '';
+    if (
+      /\b504\b|gateway\s*timeout|deadline_exceeded/i.test(msg) ||
+      /gateway\s*timeout/i.test(name)
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+    depth++;
+  }
+
+  return false;
+}
+
 export function isTimeoutError(err: unknown): boolean {
+  if (isUpstreamGatewayTimeoutError(err)) {
+    return false;
+  }
+
   const seen = new Set<unknown>();
   let current: unknown = err;
   let depth = 0;
@@ -679,16 +823,20 @@ export function formatProviderErrorMessage(
   err: unknown,
   extraSecrets: Array<string | undefined> = []
 ): string {
-  if (err instanceof LlmTimeoutError) {
-    return err.message;
+  if (isUpstreamGatewayTimeoutError(err)) {
+    return err instanceof LlmGatewayTimeoutError
+      ? err.message
+      : LLM_GATEWAY_TIMEOUT_MESSAGE;
+  }
+
+  if (isTimeoutError(err)) {
+    return err instanceof LlmTimeoutError
+      ? err.message
+      : LLM_LOCAL_TIMEOUT_MESSAGE;
   }
 
   if (err instanceof LlmTruncatedError) {
     return err.message;
-  }
-
-  if (isTimeoutError(err)) {
-    return 'Request timed out';
   }
 
   const errObj =
@@ -806,8 +954,11 @@ async function executeLlmWithRepair<T>(params: {
         },
       });
     } catch (err) {
+      if (isUpstreamGatewayTimeoutError(err)) {
+        throw new LlmGatewayTimeoutError(LLM_GATEWAY_TIMEOUT_MESSAGE);
+      }
       if (isTimeoutError(err)) {
-        throw new LlmTimeoutError(LLM_TIMEOUT_ERROR_MESSAGE);
+        throw new LlmTimeoutError(LLM_LOCAL_TIMEOUT_MESSAGE);
       }
       throw err;
     }
@@ -900,7 +1051,11 @@ export async function generatePortfolioWithLlm(
     webSearchEnabled,
     maxRetries,
     primaryTimeoutMs: LLM_REQUEST_TIMEOUT_MS,
-    primarySystemPrompt: buildSystemPrompt(maxRationaleWords),
+    primarySystemPrompt: buildSystemPrompt(
+      maxRationaleWords,
+      getCurrentIstDateIso(),
+      webSearchEnabled
+    ),
     primaryUserPrompt: `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`,
     repairSystemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
     repairSchemaHint:
@@ -942,7 +1097,7 @@ export async function generateReplacementHoldingsWithLlm(
 
   const primarySystemPrompt = [
     'You are an Indian equity portfolio research assistant.',
-    buildActiveListingGuardrail(todayIst),
+    buildActiveListingGuardrail(todayIst, webSearchEnabled),
     `Select ONLY ${targetCount} replacement NSE-listed Indian equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`,
     excluded.length > 0
       ? `Strictly EXCLUDE all of these already-selected or rejected tickers: ${excluded.join(', ')}.`

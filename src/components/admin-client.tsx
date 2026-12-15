@@ -77,6 +77,8 @@ export function AdminClient({
   const [manualModelId, setManualModelId] = useState('gemini-4-neon');
   const [manualJsonText, setManualJsonText] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+  const [lastPreviewWithWebSearch, setLastPreviewWithWebSearch] =
+    useState(true);
 
   // Card 2: Validation Preview
   const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
@@ -203,12 +205,15 @@ export function AdminClient({
     }
   }
 
-  async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function executeApiGeneration(
+    useWebSearch: boolean,
+    overrideModels?: string[]
+  ) {
     if (loadingMode !== null) return;
     setApiError(null);
     setLockError(null);
 
+    const targetModels = overrideModels ?? selectedModels;
     if (availableModels.models.length === 0) {
       setApiError(
         'No LLM API keys configured on the server. Add a provider key or switch to Import JSON.'
@@ -219,14 +224,14 @@ export function AdminClient({
       setApiError('Enter an investment prompt first.');
       return;
     }
-    if (selectedModels.length === 0) {
+    if (targetModels.length === 0) {
       setApiError('Select at least one model.');
       return;
     }
 
     const providers: Record<string, LlmProvider> = {};
     const apiModels: Record<string, string> = {};
-    for (const modelId of selectedModels) {
+    for (const modelId of targetModels) {
       const hit = availableModels.models.find((m) => m.id === modelId);
       if (hit) {
         providers[modelId] = hit.provider;
@@ -235,6 +240,7 @@ export function AdminClient({
     }
 
     setLoadingMode('api');
+    setLastPreviewWithWebSearch(useWebSearch);
     try {
       const res = await fetch('/api/portfolios/preview', {
         method: 'POST',
@@ -242,10 +248,10 @@ export function AdminClient({
         body: JSON.stringify({
           mode: 'api',
           prompt_text: promptText.trim(),
-          models: selectedModels,
+          models: targetModels,
           providers,
           api_models: apiModels,
-          web_search_enabled: webSearchEnabled,
+          web_search_enabled: useWebSearch,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -255,8 +261,20 @@ export function AdminClient({
       if (!res.ok) {
         setApiError(body.error ?? 'Failed to generate portfolio preview.');
       } else {
-        setPreviews(body.previews ?? []);
-        setActivePreviewIdx(0);
+        const incoming = body.previews ?? [];
+        if (overrideModels && overrideModels.length === 1 && previews.length > 1) {
+          const replacement = incoming[0];
+          if (replacement) {
+            setPreviews((prev) =>
+              prev.map((item) =>
+                item.model_id === overrideModels[0] ? replacement : item
+              )
+            );
+          }
+        } else {
+          setPreviews(incoming);
+          setActivePreviewIdx(0);
+        }
         setSwapInputs({});
         setSwapErrors({});
         setFillError(null);
@@ -267,6 +285,11 @@ export function AdminClient({
     } finally {
       setLoadingMode(null);
     }
+  }
+
+  async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await executeApiGeneration(webSearchEnabled);
   }
 
   async function handleManualValidate() {
@@ -963,9 +986,29 @@ export function AdminClient({
             </div>
 
             {activePreview?.status === 'error' ? (
-              <p className="mt-4 text-xs text-rose-700 dark:text-rose-400">
-                {activePreview.model_id}: {activePreview.error}
-              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="min-w-0 flex-1 text-xs text-rose-700 dark:text-rose-400">
+                  {activePreview.model_id}: {activePreview.error}
+                </p>
+                {lastPreviewWithWebSearch &&
+                /\b(504|gateway\s*timeout|timed?\s*out|timeout)\b/i.test(
+                  activePreview.error
+                ) ? (
+                  <button
+                    type="button"
+                    disabled={loadingMode !== null}
+                    onClick={() => {
+                      setWebSearchEnabled(false);
+                      void executeApiGeneration(false, [activePreview.model_id]);
+                    }}
+                    className="h-8 shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                  >
+                    {loadingMode === 'api'
+                      ? `Retrying... ${elapsedSeconds}s`
+                      : 'Retry without Web Search (High Thinking)'}
+                  </button>
+                ) : null}
+              </div>
             ) : activePreview?.status === 'ok' ? (
               <div className="mt-4 space-y-4">
                 {activePreview.note ? (

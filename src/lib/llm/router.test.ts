@@ -1,9 +1,15 @@
+import { ThinkingLevel } from '@google/genai';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  LLM_GATEWAY_TIMEOUT_MESSAGE,
+  LLM_GOOGLE_MAX_OUTPUT_TOKENS,
+  LLM_LOCAL_TIMEOUT_MESSAGE,
   LLM_REQUEST_TIMEOUT_MS,
   LLM_TIMEOUT_ERROR_MESSAGE,
+  LlmGatewayTimeoutError,
   LlmTimeoutError,
   LlmTruncatedError,
+  buildGoogleGenerateConfig,
   buildSystemPrompt,
   collectGoogleStreamText,
   collectOpenAiStreamText,
@@ -17,8 +23,8 @@ import {
 } from './router';
 
 describe('LLM Router, Streaming & Fast JSON Repair', () => {
-  it('uses a 180s request timeout ceiling and tight rationale caps (<=12 words for >=15 stocks, <=18 otherwise)', async () => {
-    expect(LLM_REQUEST_TIMEOUT_MS).toBe(180_000);
+  it('uses a 240s request timeout ceiling and tight rationale caps (<=12 words for >=15 stocks, <=18 otherwise)', async () => {
+    expect(LLM_REQUEST_TIMEOUT_MS).toBe(240_000);
     expect(
       detectRequestedStockCount(
         'Find 100 companies out of Nifty 500 which have the highest FII buying.'
@@ -224,7 +230,28 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(mockCaller).toHaveBeenCalledTimes(1);
   });
 
-  it('distinguishes timeout errors, HTTP 429 rate limits, and MAX_TOKENS truncation while redacting secrets', () => {
+  it('distinguishes upstream 504 gateway timeouts from local 240s aborts and never auto-retries either', async () => {
+    const gatewayErr = Object.assign(new Error('504 GatewayTimeout'), {
+      status: 504,
+    });
+    const deadlineErr = new Error('DEADLINE_EXCEEDED: Upstream request deadline exceeded');
+    const localAbortErr = Object.assign(new Error('The operation timed out'), {
+      name: 'TimeoutError',
+    });
+
+    expect(formatProviderErrorMessage(gatewayErr)).toBe(
+      LLM_GATEWAY_TIMEOUT_MESSAGE
+    );
+    expect(formatProviderErrorMessage(deadlineErr)).toBe(
+      LLM_GATEWAY_TIMEOUT_MESSAGE
+    );
+    expect(formatProviderErrorMessage(localAbortErr)).toBe(
+      LLM_LOCAL_TIMEOUT_MESSAGE
+    );
+    expect(formatProviderErrorMessage(new LlmTimeoutError())).toBe(
+      LLM_TIMEOUT_ERROR_MESSAGE
+    );
+
     const google429 = Object.assign(
       new Error(
         '{"error":{"code":429,"message":"Quota exceeded for key AIzaSy1234567890"}}'
@@ -234,24 +261,139 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(formatProviderErrorMessage(google429)).toBe(
       '429 Quota exceeded for key [redacted]'
     );
-
-    const timeoutErr = Object.assign(new Error('The operation timed out'), {
-      name: 'TimeoutError',
-    });
-    expect(formatProviderErrorMessage(timeoutErr)).toBe('Request timed out');
-    expect(formatProviderErrorMessage(new LlmTimeoutError())).toBe(
-      LLM_TIMEOUT_ERROR_MESSAGE
-    );
     expect(formatProviderErrorMessage(new LlmTruncatedError())).toContain(
       'finishReason: MAX_TOKENS'
     );
+
+    const mock504Caller = vi.fn(async () => {
+      throw gatewayErr;
+    });
+    await expect(
+      generatePortfolioWithLlm(
+        {
+          promptText: 'Find 30 Nifty Midcap 150 quality stocks.',
+          modelId: 'gemini-4-carbon',
+          webSearchEnabled: true,
+          maxRetries: 2,
+        },
+        mock504Caller
+      )
+    ).rejects.toThrowError(LlmGatewayTimeoutError);
+    expect(mock504Caller).toHaveBeenCalledTimes(1);
   });
 
-  it('injects IST date and active-listing guardrail into buildSystemPrompt and excludes existing symbols in generateReplacementHoldingsWithLlm', async () => {
-    const prompt = buildSystemPrompt(12, '2026-12-15');
-    expect(prompt).toContain(
-      'Today is 2026-12-15. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude delisted, suspended, merged/amalgamated, or old pre-rename tickers. If web search is enabled, verify active listing status before outputting.'
+  it('enforces High thinking + includeThoughts on Gemini 3/4 (no thinkingBudget, no temperature=0.1) and dynamic thinking on Gemini 2.5', () => {
+    const gem4Config = buildGoogleGenerateConfig({
+      provider: 'google',
+      apiModel: 'gemini-4-carbon',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      webSearchEnabled: true,
+    });
+
+    expect(gem4Config.maxOutputTokens).toBe(LLM_GOOGLE_MAX_OUTPUT_TOKENS);
+    expect(gem4Config.temperature).toBeUndefined();
+    expect(gem4Config.thinkingConfig).toEqual({
+      thinkingLevel: ThinkingLevel.HIGH,
+      includeThoughts: true,
+    });
+    expect(gem4Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
+    expect(gem4Config.tools).toEqual([{ googleSearch: {} }]);
+
+    const gem4NoSearch = buildGoogleGenerateConfig({
+      provider: 'google',
+      apiModel: 'gemini-4-hydrogen',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      webSearchEnabled: false,
+    });
+    expect(gem4NoSearch.thinkingConfig).toEqual({
+      thinkingLevel: ThinkingLevel.HIGH,
+      includeThoughts: true,
+    });
+    expect(gem4NoSearch.responseMimeType).toBe('application/json');
+
+    const gem25Config = buildGoogleGenerateConfig({
+      provider: 'google',
+      apiModel: 'gemini-2.5-pro',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      webSearchEnabled: true,
+    });
+    expect(gem25Config.maxOutputTokens).toBe(32768);
+    expect(gem25Config.thinkingConfig).toEqual({ includeThoughts: true });
+    expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingLevel');
+    expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
+
+    const fallbackConfig = buildGoogleGenerateConfig(
+      {
+        provider: 'google',
+        apiModel: 'gemini-4-carbon',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        webSearchEnabled: true,
+      },
+      false
     );
+    expect(fallbackConfig.thinkingConfig).toBeUndefined();
+  });
+
+  it('filters thought:true parts strictly when mixed with JSON parts in the same streamed chunk', async () => {
+    async function* mixedStream() {
+      yield {
+        text: 'SHOULD NOT BE USED WHEN PARTS PRESENT',
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: 'Internal thinking block...', thought: true },
+                { text: '{"title":"Filtered Stream",' },
+              ],
+            },
+          },
+        ],
+      };
+      yield {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: 'More internal reasoning...', thought: true },
+                {
+                  text: '"holdings":[{"symbol":"TCS","weight_pct":100,"rationale":"IT services leader."}]}',
+                  thought: false,
+                },
+              ],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+      };
+    }
+
+    const assembled = await collectGoogleStreamText(mixedStream());
+    expect(assembled.text).not.toContain('Internal thinking block');
+    expect(assembled.text).not.toContain('SHOULD NOT BE USED');
+    const parsed = parseAndValidateLlmJson(assembled.text, 12);
+    expect(parsed.title).toBe('Filtered Stream');
+    expect(parsed.holdings[0].symbol).toBe('TCS');
+  });
+
+  it('injects IST date, scoped 2-3 broad searches guardrail without per-ticker lookup, and excludes existing symbols in replacements', async () => {
+    const promptWithSearch = buildSystemPrompt(12, '2026-12-15', true);
+    expect(promptWithSearch).toContain(
+      'Today is 2026-12-15. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.'
+    );
+    expect(promptWithSearch).toContain(
+      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+    );
+    expect(promptWithSearch).not.toContain(
+      'If web search is enabled, verify active listing status before outputting.'
+    );
+
+    const promptNoSearch = buildSystemPrompt(12, '2026-12-15', false);
+    expect(promptNoSearch).toContain('Today is 2026-12-15.');
+    expect(promptNoSearch).not.toContain('Keep web research focused');
 
     const mockCaller = vi.fn(async (input: ProviderCallInput) => {
       expect(input.systemPrompt).toContain('JBCHEPHARM, TCS');

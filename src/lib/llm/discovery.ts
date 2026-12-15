@@ -9,7 +9,10 @@ import {
   type ModelPreset,
   type ProviderHealthStatus,
 } from '@/lib/llm/models';
-import { formatProviderErrorMessage } from '@/lib/llm/router';
+import {
+  formatProviderErrorMessage,
+  isTimeoutError,
+} from '@/lib/llm/router';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 4500;
@@ -615,7 +618,9 @@ export async function discoverAvailableModels(options?: {
           };
         } catch (err) {
           const latencyMs = Date.now() - t0;
-          const errorDetail = formatProviderErrorMessage(err, secrets);
+          const errorDetail = isTimeoutError(err)
+            ? 'Key check timed out'
+            : formatProviderErrorMessage(err, secrets);
           const authFailed = isAuthFailure(err, errorDetail);
           const models = authFailed ? [] : getProviderFallback(provider, env);
           return {

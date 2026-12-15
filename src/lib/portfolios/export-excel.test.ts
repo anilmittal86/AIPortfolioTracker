@@ -177,12 +177,18 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
     expect(Number(contribResult)).toBeCloseTo(0.065, 6);
   });
 
-  it('includes current IST date and explicit no-delisted/merged/renamed instruction in buildSystemPrompt', () => {
+  it('includes current IST date and scoped search guardrail without per-ticker lookup in buildSystemPrompt', () => {
     const todayIst = getCurrentIstDateIso();
     expect(todayIst).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const systemPrompt = buildSystemPrompt(12);
     expect(systemPrompt).toContain(
-      `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude delisted, suspended, merged/amalgamated, or old pre-rename tickers. If web search is enabled, verify active listing status before outputting.`
+      `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.`
+    );
+    expect(systemPrompt).toContain(
+      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+    );
+    expect(systemPrompt).not.toContain(
+      'If web search is enabled, verify active listing status before outputting.'
     );
   });
 });
