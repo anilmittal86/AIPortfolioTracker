@@ -1,10 +1,8 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 
 export function LoginForm({ nextPath }: { nextPath: string }) {
-  const router = useRouter();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -27,8 +25,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
       }
       const target =
         nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
-      router.push(target);
-      router.refresh();
+      window.location.assign(target);
     } catch {
       setError('Unable to verify password right now.');
       setSubmitting(false);

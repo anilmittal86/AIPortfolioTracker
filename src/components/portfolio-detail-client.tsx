@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   formatDisplayDate,
@@ -26,6 +26,27 @@ export function PortfolioDetailClient({
 }) {
   const [sortKey, setSortKey] = useState<HoldingSortKey>('weight_pct');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  async function handleCopyPrompt() {
+    try {
+      await navigator.clipboard.writeText(detail.portfolio.prompt_text);
+      setCopiedPrompt(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedPrompt(false);
+      }, 1500);
+    } catch {
+      // Ignore clipboard permission denials cleanly
+    }
+  }
 
   function toggleSort(key: HoldingSortKey) {
     if (sortKey === key) {
@@ -59,6 +80,10 @@ export function PortfolioDetailClient({
   };
 
   const { portfolio, metrics } = detail;
+  const totalWeightPct = useMemo(
+    () => detail.holdings.reduce((sum, h) => sum + h.weight_pct, 0),
+    [detail.holdings]
+  );
 
   const returnStrip: Array<{
     label: string;
@@ -100,15 +125,25 @@ export function PortfolioDetailClient({
           <p className="mt-1.5 font-mono text-xs tabular-nums text-[#6B7280]">
             Model: {formatModelLabel(portfolio.model_id)} · Inception:{' '}
             {formatDisplayDate(portfolio.t0_price_date)} ·{' '}
-            {detail.holdings.length} Stocks
+            {detail.holdings.length} Stocks · Prices as of{' '}
+            {formatDisplayDate(metrics.as_of_date)}
           </p>
         </header>
 
         {/* Prompt Box */}
-        <section className="mt-6 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-5 py-4">
+        <section className="mt-6 flex items-start justify-between gap-4 rounded border border-[#EAEAEA] bg-[#FAFAFA] px-5 py-4">
           <p className="text-sm leading-relaxed text-[#111111]">
             {portfolio.prompt_text}
           </p>
+          <button
+            type="button"
+            onClick={handleCopyPrompt}
+            aria-label="Copy prompt"
+            title="Copy prompt"
+            className="shrink-0 text-xs text-[#6B7280] transition-colors hover:text-[#111111]"
+          >
+            {copiedPrompt ? 'Copied' : 'Copy'}
+          </button>
         </section>
 
         {/* 5-Column Return Strip */}
@@ -203,7 +238,10 @@ export function PortfolioDetailClient({
                   <td className="whitespace-nowrap py-4 pr-3 font-mono text-xs font-medium text-[#111111]">
                     {h.symbol}
                   </td>
-                  <td className="max-w-[180px] truncate px-3 py-4 text-xs text-[#111111]">
+                  <td
+                    title={h.company_name}
+                    className="max-w-[180px] truncate px-3 py-4 text-xs text-[#111111]"
+                  >
                     {h.company_name}
                   </td>
                   <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-[#6B7280]">
@@ -228,6 +266,20 @@ export function PortfolioDetailClient({
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t border-[#EAEAEA] bg-[#FAFAFA] text-xs font-medium text-[#111111]">
+                <td className="whitespace-nowrap py-3.5 pr-3 font-mono">
+                  Total
+                </td>
+                <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-[#6B7280]">
+                  {detail.holdings.length} Stocks
+                </td>
+                <td className="whitespace-nowrap px-3 py-3.5 text-right font-mono tabular-nums">
+                  {totalWeightPct.toFixed(2)}%
+                </td>
+                <td colSpan={4} className="py-3.5 pl-3" />
+              </tr>
+            </tfoot>
           </table>
         </section>
 

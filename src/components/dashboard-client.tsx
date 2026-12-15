@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Search } from 'lucide-react';
 import {
   formatDisplayDate,
@@ -37,9 +37,31 @@ export function DashboardClient({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortField, setSortField] = useState<SortField>('itd');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [pendingNavTarget, setPendingNavTarget] = useState<string | null>(null);
+  const [slowNavTarget, setSlowNavTarget] = useState<string | null>(null);
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const data = initialData;
   const errorMsg = initialDbWarning;
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+    };
+  }, []);
+
+  function beginNavigation(targetKey: string) {
+    setPendingNavTarget(targetKey);
+    if (navTimerRef.current) clearTimeout(navTimerRef.current);
+    navTimerRef.current = setTimeout(() => {
+      setSlowNavTarget(targetKey);
+    }, 150);
+  }
+
+  function navigateToPortfolio(slug: string) {
+    beginNavigation(slug);
+    router.push(`/portfolio/${slug}`);
+  }
 
   function handleSort(field: SortField) {
     if (sortField === field) {
@@ -72,7 +94,6 @@ export function DashboardClient({
         (p) =>
           p.title.toLowerCase().includes(q) ||
           p.prompt_text.toLowerCase().includes(q) ||
-          p.model_id.toLowerCase().includes(q) ||
           (p.holding_symbols ?? []).some((sym) =>
             sym.toLowerCase().includes(q)
           )
@@ -88,27 +109,38 @@ export function DashboardClient({
     };
 
     return [...items].sort((a, b) => {
+      let cmp = 0;
       switch (sortField) {
         case 'title':
-          return a.title.localeCompare(b.title) * dir;
+          cmp = a.title.localeCompare(b.title) * dir;
+          break;
         case 'model':
-          return a.model_id.localeCompare(b.model_id) * dir;
+          cmp = a.model_id.localeCompare(b.model_id) * dir;
+          break;
         case 'inception':
-          return a.t0_price_date.localeCompare(b.t0_price_date) * dir;
+          cmp = a.t0_price_date.localeCompare(b.t0_price_date) * dir;
+          break;
         case 'stocks':
-          return (a.stocks_count - b.stocks_count) * dir;
+          cmp = (a.stocks_count - b.stocks_count) * dir;
+          break;
         case '1m':
-          return numCmp(a.metrics.return_1m, b.metrics.return_1m);
+          cmp = numCmp(a.metrics.return_1m, b.metrics.return_1m);
+          break;
         case '3m':
-          return numCmp(a.metrics.return_3m, b.metrics.return_3m);
+          cmp = numCmp(a.metrics.return_3m, b.metrics.return_3m);
+          break;
         case '6m':
-          return numCmp(a.metrics.return_6m, b.metrics.return_6m);
+          cmp = numCmp(a.metrics.return_6m, b.metrics.return_6m);
+          break;
         case '1y':
-          return numCmp(a.metrics.return_1y, b.metrics.return_1y);
+          cmp = numCmp(a.metrics.return_1y, b.metrics.return_1y);
+          break;
         case 'itd':
         default:
-          return numCmp(a.metrics.return_itd, b.metrics.return_itd);
+          cmp = numCmp(a.metrics.return_itd, b.metrics.return_itd);
+          break;
       }
+      return cmp !== 0 ? cmp : b.created_at.localeCompare(a.created_at);
     });
   }, [data.portfolios, selectedModel, searchQuery, sortField, sortDir]);
 
@@ -140,8 +172,8 @@ export function DashboardClient({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search prompts..."
-                aria-label="Search prompts"
+                placeholder="Search prompts or tickers..."
+                aria-label="Search prompts or tickers"
                 className="h-8 w-48 rounded border border-[#EAEAEA] bg-white pr-2.5 pl-8 text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none sm:w-56"
               />
             </div>
@@ -177,11 +209,19 @@ export function DashboardClient({
               ))}
             </nav>
 
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-[#EAEAEA] sm:inline-block"
+            />
+
             <Link
               href="/admin"
-              className="text-sm text-[#6B7280] transition-colors hover:text-[#111111]"
+              onClick={() => beginNavigation('/admin')}
+              className={`text-xs text-[#6B7280] transition-colors hover:text-[#111111] ${
+                pendingNavTarget === '/admin' ? 'opacity-60' : ''
+              }`}
             >
-              Admin
+              {slowNavTarget === '/admin' ? 'Opening Admin...' : 'Admin'}
             </Link>
           </div>
         </header>
@@ -197,7 +237,7 @@ export function DashboardClient({
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="border-b border-[#EAEAEA] text-[11px] font-medium uppercase tracking-wider text-[#9CA3AF]">
-                <th className="py-3 pr-4 text-left font-medium">
+                <th className="sticky left-0 z-10 bg-white py-3 pr-4 text-left font-medium">
                   <button
                     type="button"
                     onClick={() => handleSort('title')}
@@ -283,9 +323,9 @@ export function DashboardClient({
 
             <tbody>
               {/* Pinned Nifty 500 Baseline Row */}
-              <tr className="border-b border-[#EAEAEA] bg-[#FAFAFA] italic text-[#6B7280]">
-                <td className="py-4 pr-4">
-                  <span className="font-medium not-italic text-[#111111]">
+              <tr className="border-b border-[#EAEAEA] bg-[#FAFAFA] text-[#6B7280]">
+                <td className="sticky left-0 z-10 bg-[#FAFAFA] py-4 pr-4">
+                  <span className="font-medium text-[#111111]">
                     Nifty 500
                   </span>{' '}
                   <span className="font-mono text-xs text-[#9CA3AF]">
@@ -354,21 +394,38 @@ export function DashboardClient({
                 visiblePortfolios.map((p) => (
                   <tr
                     key={p.id}
-                    onClick={() => router.push(`/portfolio/${p.slug}`)}
-                    className="cursor-pointer border-b border-[#EAEAEA] transition-colors hover:bg-[#FAFAFA]"
+                    tabIndex={0}
+                    onClick={() => navigateToPortfolio(p.slug)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigateToPortfolio(p.slug);
+                      }
+                    }}
+                    className={`group cursor-pointer border-b border-[#EAEAEA] transition-colors hover:bg-[#FAFAFA] focus-visible:bg-[#FAFAFA] focus-visible:outline-none ${
+                      pendingNavTarget === p.slug ? 'opacity-60' : ''
+                    }`}
                   >
-                    <td className="max-w-xs py-4 pr-4">
+                    <td className="sticky left-0 z-10 max-w-xs bg-white py-4 pr-4 transition-colors group-hover:bg-[#FAFAFA] group-focus-visible:bg-[#FAFAFA]">
                       <div className="flex items-center gap-2">
                         <Link
                           href={`/portfolio/${p.slug}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="truncate font-medium text-[#111111]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            beginNavigation(p.slug);
+                          }}
+                          className="truncate font-medium text-[#111111] hover:underline"
                         >
                           {p.title}
                         </Link>
                         {p.is_demo_seed ? (
                           <span className="shrink-0 text-[11px] text-[#9CA3AF]">
                             Demo
+                          </span>
+                        ) : null}
+                        {slowNavTarget === p.slug ? (
+                          <span className="shrink-0 text-[11px] text-[#9CA3AF]">
+                            Navigating...
                           </span>
                         ) : null}
                       </div>

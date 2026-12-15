@@ -29,5 +29,13 @@
 - [x] Added `src/lib/llm/discovery.ts` + `src/lib/llm/discovery.test.ts` + `GET /api/llm/models` (`src/app/api/llm/models/route.ts`) to inspect configured provider API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`) and dynamically list live models from only those active providers (with TTL cache and curated fallbacks)
 - [x] Wired `discoverAvailableModels()` into `src/app/admin/page.tsx` and `src/components/admin-client.tsx` (with active-key display, inline `Refresh models`, and explicit `providers` map on `POST /api/portfolios/preview`)
 
+## Performance, Diagnostics & Public Frontend Polish [COMPLETE]
+- [x] Removed Google `countTokens` discovery probes; added structured per-provider `providerStatus` diagnostics, HTTP status error redaction, OpenRouter `/api/v1/key` checks, 60s LLM request timeouts, and OpenRouter `:online` fallback retries (`src/lib/llm/discovery.ts`, `src/lib/llm/models.ts`, `src/lib/llm/router.ts`)
+- [x] Added `listAdminPortfolios(db)`, parallel `Promise.all` queries, preview market-data caching (`cachePreviewMarketData`), single-pass snapshot locking (`prepareLockPreviewFromSnapshot`), transactional `db.transaction` locking, and serverless `postgres` pool timeouts (`src/db/index.ts`, `src/lib/portfolios/service.ts`, `src/app/api/portfolios/preview/route.ts`, `src/app/api/portfolios/lock/route.ts`)
+- [x] Enabled Tailwind v4 `@theme inline` font resolution (`src/app/globals.css`), added hairline loading/error boundaries (`src/app/loading.tsx`, `src/app/error.tsx`, `src/app/admin/loading.tsx`, `src/app/portfolio/[slug]/loading.tsx`), and non-blocking async `/admin` model discovery + empty manual JSON UX (`src/app/admin/page.tsx`, `src/components/admin-client.tsx`)
+- [x] Upgraded `/` (`src/components/dashboard-client.tsx`) to 0ms client-side `useMemo` search (prompts & tickers), filtering, and deterministic `created_at` tie-broken sorting, sticky mobile `Portfolio` column, keyboard row navigation with `>150ms` indicator, upright `Nifty 500` baseline row, and aligned `Admin` divider
+- [x] Upgraded `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx`) with `Prices as of` metadata, `Copy` -> `Copied` prompt button, full company-name tooltips, and holdings `<tfoot>` summary row; switched `/login` (`src/app/login/login-form.tsx`) to `window.location.assign`
+- [x] `npm test`: 11 test files, 32 tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed
+
 ### Next Concrete Step
-- Deploy latest `main` commit on Vercel; configured provider keys will populate `/admin` model pills automatically.
+- Deploy latest `main` commit on Vercel and verify `/`, `/portfolio/[slug]`, `/login`, and `/admin` live.

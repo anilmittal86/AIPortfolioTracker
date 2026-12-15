@@ -816,27 +816,39 @@ export async function listPortfoliosSummary(
       return (av - bv) * dir;
     };
 
+    let cmp = 0;
     switch (sortField) {
       case 'title':
-        return a.title.localeCompare(b.title) * dir;
+        cmp = a.title.localeCompare(b.title) * dir;
+        break;
       case 'model':
-        return a.model_id.localeCompare(b.model_id) * dir;
+        cmp = a.model_id.localeCompare(b.model_id) * dir;
+        break;
       case 'inception':
-        return a.t0_price_date.localeCompare(b.t0_price_date) * dir;
+        cmp = a.t0_price_date.localeCompare(b.t0_price_date) * dir;
+        break;
       case 'stocks':
-        return (a.stocks_count - b.stocks_count) * dir;
+        cmp = (a.stocks_count - b.stocks_count) * dir;
+        break;
       case '1m':
-        return numCmp(a.metrics.return_1m, b.metrics.return_1m);
+        cmp = numCmp(a.metrics.return_1m, b.metrics.return_1m);
+        break;
       case '3m':
-        return numCmp(a.metrics.return_3m, b.metrics.return_3m);
+        cmp = numCmp(a.metrics.return_3m, b.metrics.return_3m);
+        break;
       case '6m':
-        return numCmp(a.metrics.return_6m, b.metrics.return_6m);
+        cmp = numCmp(a.metrics.return_6m, b.metrics.return_6m);
+        break;
       case '1y':
-        return numCmp(a.metrics.return_1y, b.metrics.return_1y);
+        cmp = numCmp(a.metrics.return_1y, b.metrics.return_1y);
+        break;
       case 'itd':
       default:
-        return numCmp(a.metrics.return_itd, b.metrics.return_itd);
+        cmp = numCmp(a.metrics.return_itd, b.metrics.return_itd);
+        break;
     }
+
+    return cmp !== 0 ? cmp : b.created_at.localeCompare(a.created_at);
   });
 
   return {
