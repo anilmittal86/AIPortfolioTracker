@@ -128,8 +128,8 @@ export function AdminClient({
     setAvailableModels(next);
     setSelectedModels((prev) => {
       const validIds = new Set(next.models.map((m) => m.id));
-      const kept = prev.filter((id) => validIds.has(id));
-      if (kept.length > 0) return kept;
+      const firstKept = prev.find((id) => validIds.has(id));
+      if (firstKept) return [firstKept];
       return next.models.length > 0 ? [next.models[0].id] : [];
     });
   }
@@ -176,12 +176,9 @@ export function AdminClient({
     return () => window.clearInterval(interval);
   }, [loadingMode]);
 
-  function toggleModel(modelId: string) {
-    setSelectedModels((prev) =>
-      prev.includes(modelId)
-        ? prev.filter((id) => id !== modelId)
-        : [...prev, modelId]
-    );
+  function selectModel(modelId: string) {
+    if (loadingMode !== null) return;
+    setSelectedModels([modelId]);
   }
 
   async function handleRefreshModels() {
@@ -795,16 +792,23 @@ export function AdminClient({
               ) : (
                 <div className="space-y-2.5">
                   {availableModels.models.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="radiogroup"
+                      aria-label="Select AI model"
+                      className="flex flex-wrap items-center gap-2"
+                    >
                       {availableModels.models.map((preset) => {
-                        const checked = selectedModels.includes(preset.id);
+                        const checked = selectedModels[0] === preset.id;
                         return (
                           <button
                             key={`${preset.provider}-${preset.id}`}
                             type="button"
+                            role="radio"
+                            aria-checked={checked}
+                            disabled={loadingMode !== null}
                             title={`${formatProviderLabel(preset.provider)} · ${preset.apiModel}`}
-                            onClick={() => toggleModel(preset.id)}
-                            className={`rounded-lg border px-3 py-1.5 text-xs transition-all ${
+                            onClick={() => selectModel(preset.id)}
+                            className={`rounded-lg border px-3 py-1.5 text-xs transition-all disabled:opacity-60 ${
                               checked
                                 ? 'border-zinc-950 bg-zinc-950 font-medium text-white shadow-2xs dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
                                 : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-50'

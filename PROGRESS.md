@@ -89,5 +89,8 @@
 - [x] Added inline `Retry without Web Search (High Thinking)` recovery button on 504/timeout preview errors in `src/components/admin-client.tsx` and explicit key-check timeout copy in `src/lib/llm/discovery.ts`
 - [x] Added Vitest tests in `src/lib/llm/router.test.ts` and `src/lib/portfolios/export-excel.test.ts` (`14` test files, `51` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## Single-Model Selection in Admin UI [COMPLETE]
+- [x] Replaced multi-select `toggleModel` in `src/components/admin-client.tsx` with single-select `selectModel` radio behavior (`role="radiogroup"`, `role="radio"`, `aria-checked`) and clamped `applyModelsPayload` to at most one selected model (`14` test files, `51` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Push commit to `origin/main` when ready to deploy to Vercel and test `gemini-4-carbon` / `gemini-4-hydrogen` generation in `/admin`.
+- Push commit to `origin/main` to deploy the single-model Admin selector to Vercel.
