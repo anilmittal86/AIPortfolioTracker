@@ -75,9 +75,9 @@ export function PortfolioDetailClient({
   const sortIndicator = (key: HoldingSortKey) => {
     if (sortKey !== key) return null;
     return sortDir === 'desc' ? (
-      <ArrowDown className="h-3 w-3 text-zinc-900" />
+      <ArrowDown className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
     ) : (
-      <ArrowUp className="h-3 w-3 text-zinc-900" />
+      <ArrowUp className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
     );
   };
 
@@ -112,7 +112,7 @@ export function PortfolioDetailClient({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
       <main className="mx-auto max-w-6xl px-6 py-10">
@@ -120,14 +120,14 @@ export function PortfolioDetailClient({
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
           <Link
             href="/"
-            className="text-zinc-500 transition-colors hover:text-zinc-950"
+            className="text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             Portfolios
           </Link>
-          <span aria-hidden="true" className="text-zinc-300">
+          <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
             /
           </span>
-          <span className="truncate font-medium text-zinc-700">
+          <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">
             {portfolio.title}
           </span>
         </nav>
@@ -135,50 +135,50 @@ export function PortfolioDetailClient({
         {/* Header Block */}
         <header className="mt-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
               {portfolio.title}
             </h1>
             {portfolio.is_demo_seed ? (
-              <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80">
+              <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
                 Demo
               </span>
             ) : null}
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600">
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Model:{' '}
-              <span className="font-medium text-zinc-900">
+              <span className="font-medium text-zinc-900 dark:text-zinc-100">
                 {formatModelLabel(portfolio.model_id)}
               </span>
             </span>
-            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Inception: {formatDisplayDate(portfolio.t0_price_date)}
             </span>
-            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               {detail.holdings.length} Stocks
             </span>
-            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600">
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Prices as of {formatDisplayDate(metrics.as_of_date)}
             </span>
           </div>
         </header>
 
         {/* Prompt Card */}
-        <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+        <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="flex items-center justify-between gap-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
               Prompt
             </p>
             <button
               type="button"
               onClick={handleCopyPrompt}
               aria-label="Copy prompt"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
               {copiedPrompt ? (
                 <>
-                  <Check className="h-3 w-3 text-emerald-700" />
+                  <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-400" />
                   <span>Copied</span>
                 </>
               ) : (
@@ -190,7 +190,7 @@ export function PortfolioDetailClient({
             </button>
           </div>
           <p
-            className={`mt-2 text-[14px] leading-relaxed text-zinc-700 ${
+            className={`mt-2 text-[14px] leading-relaxed text-zinc-700 dark:text-zinc-300 ${
               portfolio.prompt_text.trim().length > 160 && !promptExpanded
                 ? 'line-clamp-2'
                 : ''
@@ -202,7 +202,7 @@ export function PortfolioDetailClient({
             <button
               type="button"
               onClick={() => setPromptExpanded((v) => !v)}
-              className="mt-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-950"
+              className="mt-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
               {promptExpanded ? 'Show less' : 'Show more'}
             </button>
@@ -219,9 +219,9 @@ export function PortfolioDetailClient({
             return (
               <div
                 key={stat.label}
-                className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]"
+                className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
               >
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
                   {stat.label}
                 </p>
                 <p
@@ -232,11 +232,11 @@ export function PortfolioDetailClient({
                   {formatReturnText(stat.value)}
                 </p>
                 <div className="mt-2 space-y-0.5 font-mono text-xs tabular-nums">
-                  <p className="text-zinc-500">
+                  <p className="text-zinc-500 dark:text-zinc-400">
                     Nifty 500: {formatReturnText(stat.benchmarkValue)}
                   </p>
                   {spread !== null ? (
-                    <p className="text-zinc-400">
+                    <p className="text-zinc-400 dark:text-zinc-500">
                       <span className={returnColorClass(spread)}>
                         {formatReturnText(spread)}
                       </span>{' '}
@@ -250,16 +250,16 @@ export function PortfolioDetailClient({
         </section>
 
         {/* Holdings Sheet */}
-        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead>
-                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
+                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">
                   <th className="py-3 pr-3 pl-5 text-left font-medium">
                     <button
                       type="button"
                       onClick={() => toggleSort('symbol')}
-                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Ticker {sortIndicator('symbol')}
                     </button>
@@ -268,7 +268,7 @@ export function PortfolioDetailClient({
                     <button
                       type="button"
                       onClick={() => toggleSort('company_name')}
-                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Company {sortIndicator('company_name')}
                     </button>
@@ -277,7 +277,7 @@ export function PortfolioDetailClient({
                     <button
                       type="button"
                       onClick={() => toggleSort('weight_pct')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Weight {sortIndicator('weight_pct')}
                     </button>
@@ -286,7 +286,7 @@ export function PortfolioDetailClient({
                     <button
                       type="button"
                       onClick={() => toggleSort('entry_price')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Entry Close {sortIndicator('entry_price')}
                     </button>
@@ -295,7 +295,7 @@ export function PortfolioDetailClient({
                     <button
                       type="button"
                       onClick={() => toggleSort('latest_price')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Latest Close {sortIndicator('latest_price')}
                     </button>
@@ -304,7 +304,7 @@ export function PortfolioDetailClient({
                     <button
                       type="button"
                       onClick={() => toggleSort('stock_return_pct')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Return {sortIndicator('stock_return_pct')}
                     </button>
@@ -314,7 +314,7 @@ export function PortfolioDetailClient({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {sortedHoldings.map((h) => {
                   const barPct = Math.max(
                     4,
@@ -323,14 +323,14 @@ export function PortfolioDetailClient({
                   return (
                     <tr
                       key={h.symbol}
-                      className="transition-colors hover:bg-zinc-50/70"
+                      className="transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40"
                     >
-                      <td className="whitespace-nowrap py-4 pr-3 pl-5 font-mono text-xs font-medium text-zinc-950">
+                      <td className="whitespace-nowrap py-4 pr-3 pl-5 font-mono text-xs font-medium text-zinc-950 dark:text-zinc-50">
                         {h.symbol}
                       </td>
                       <td
                         title={h.company_name}
-                        className="max-w-[200px] truncate px-3 py-4 text-xs text-zinc-900"
+                        className="max-w-[200px] truncate px-3 py-4 text-xs text-zinc-900 dark:text-zinc-200"
                       >
                         {h.company_name}
                       </td>
@@ -338,22 +338,22 @@ export function PortfolioDetailClient({
                         <div className="inline-flex items-center justify-end gap-2.5">
                           <span
                             aria-hidden="true"
-                            className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-zinc-100 sm:inline-block"
+                            className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-zinc-100 sm:inline-block dark:bg-zinc-800"
                           >
                             <span
-                              className="block h-full rounded-full bg-zinc-800"
+                              className="block h-full rounded-full bg-zinc-800 dark:bg-zinc-300"
                               style={{ width: `${barPct.toFixed(1)}%` }}
                             />
                           </span>
-                          <span className="font-mono text-xs tabular-nums text-zinc-600">
+                          <span className="font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
                             {h.weight_pct.toFixed(2)}%
                           </span>
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-500">
+                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                         {h.entry_price.toFixed(2)}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-950">
+                      <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-950 dark:text-zinc-100">
                         {h.latest_price.toFixed(2)}
                       </td>
                       <td
@@ -363,7 +363,7 @@ export function PortfolioDetailClient({
                       >
                         {formatReturnText(h.stock_return_pct)}
                       </td>
-                      <td className="max-w-md py-4 pr-5 pl-3 text-xs leading-relaxed text-zinc-500">
+                      <td className="max-w-md py-4 pr-5 pl-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
                         {h.rationale}
                       </td>
                     </tr>
@@ -371,11 +371,11 @@ export function PortfolioDetailClient({
                 })}
               </tbody>
               <tfoot>
-                <tr className="border-t border-zinc-200/80 bg-zinc-50/70 text-xs font-medium text-zinc-950">
+                <tr className="border-t border-zinc-200/80 bg-zinc-50/70 text-xs font-medium text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-100">
                   <td className="whitespace-nowrap py-3.5 pr-3 pl-5 font-mono">
                     Total
                   </td>
-                  <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-zinc-500">
+                  <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
                     {detail.holdings.length} Stocks
                   </td>
                   <td className="whitespace-nowrap px-3 py-3.5 text-right font-mono tabular-nums">
@@ -389,7 +389,7 @@ export function PortfolioDetailClient({
         </section>
 
         {portfolio.rejected_symbols.length > 0 ? (
-          <p className="mt-4 text-xs text-zinc-400">
+          <p className="mt-4 text-xs text-zinc-400 dark:text-zinc-500">
             Note: {portfolio.rejected_symbols.length} ticker
             {portfolio.rejected_symbols.length === 1 ? '' : 's'} omitted before
             locking after failing Yahoo Finance lookup (

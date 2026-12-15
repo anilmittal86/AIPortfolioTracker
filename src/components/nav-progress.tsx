@@ -73,7 +73,7 @@ export function NavProgress() {
       className="pointer-events-none fixed top-0 right-0 left-0 z-50 h-0.5 bg-transparent"
     >
       <div
-        className="h-full bg-[#111111] transition-all duration-200 ease-out"
+        className="h-full bg-[#111111] transition-all duration-200 ease-out dark:bg-zinc-100"
         style={{ width: `${progress}%` }}
       />
     </div>

@@ -31,10 +31,12 @@ export function formatReturnText(value: number | null): string {
 }
 
 export function returnColorClass(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return 'text-zinc-400';
-  if (value > 0) return 'text-emerald-700';
-  if (value < 0) return 'text-rose-700';
-  return 'text-zinc-700';
+  if (value === null || !Number.isFinite(value)) {
+    return 'text-zinc-400 dark:text-zinc-500';
+  }
+  if (value > 0) return 'text-emerald-700 dark:text-emerald-400';
+  if (value < 0) return 'text-rose-700 dark:text-rose-400';
+  return 'text-zinc-700 dark:text-zinc-300';
 }
 
 const UPPERCASE_WORDS = new Set(['gpt', 'ai', 'o1', 'o3', 'o4']);

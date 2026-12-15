@@ -24,12 +24,12 @@ interface DashboardClientProps {
 
 function itdPillClass(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value === 0) {
-    return 'bg-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-200/80';
+    return 'bg-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800/80 dark:text-zinc-300 dark:ring-zinc-700/80';
   }
   if (value > 0) {
-    return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/15';
+    return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/15 dark:bg-emerald-950/50 dark:text-emerald-400 dark:ring-emerald-500/25';
   }
-  return 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/15';
+  return 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/15 dark:bg-rose-950/50 dark:text-rose-400 dark:ring-rose-500/25';
 }
 
 export function DashboardClient({
@@ -150,9 +150,9 @@ export function DashboardClient({
   const sortIndicator = (field: SortField) => {
     if (sortField !== field) return null;
     return sortDir === 'desc' ? (
-      <ArrowDown className="h-3 w-3 text-zinc-900" />
+      <ArrowDown className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
     ) : (
-      <ArrowUp className="h-3 w-3 text-zinc-900" />
+      <ArrowUp className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
     );
   };
 
@@ -168,22 +168,22 @@ export function DashboardClient({
   }, [visiblePortfolios]);
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
       <main className="mx-auto max-w-6xl px-6 py-10">
         {/* Page Header */}
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
               Portfolios
             </h1>
-            <p className="mt-1 text-sm text-zinc-500">
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
               Forward-tracked NSE equity baskets locked at inception.
             </p>
           </div>
 
-          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs">
+          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
             <span
               aria-hidden="true"
               className="h-1.5 w-1.5 rounded-full bg-emerald-500"
@@ -195,27 +195,27 @@ export function DashboardClient({
         </header>
 
         {errorMsg ? (
-          <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-xs text-rose-700">
+          <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {errorMsg}
           </div>
         ) : null}
 
-        {/* Single Elevated 6-Column Comparison Ledger */}
-        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+        {/* Single Elevated 5-Column Comparison Ledger */}
+        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800/80">
             <div
               role="group"
               aria-label="Filter by model"
-              className="inline-flex flex-wrap items-center rounded-lg bg-zinc-100 p-0.5"
+              className="inline-flex flex-wrap items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
             >
               <button
                 type="button"
                 onClick={() => setSelectedModel('ALL')}
                 className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                   selectedModel === 'ALL'
-                    ? 'bg-white font-medium text-zinc-950 shadow-2xs'
-                    : 'text-zinc-500 hover:text-zinc-900'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
               >
                 All
@@ -227,8 +227,8 @@ export function DashboardClient({
                   onClick={() => setSelectedModel(model)}
                   className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                     selectedModel === model
-                      ? 'bg-white font-medium text-zinc-950 shadow-2xs'
-                      : 'text-zinc-500 hover:text-zinc-900'
+                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
                   {formatModelLabel(model)}
@@ -237,7 +237,7 @@ export function DashboardClient({
             </div>
 
             <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400" />
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
               <input
                 ref={searchInputRef}
                 type="search"
@@ -251,12 +251,12 @@ export function DashboardClient({
                 }}
                 placeholder="Search prompts or tickers..."
                 aria-label="Search prompts or tickers"
-                className="h-8 w-64 rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                className="h-8 w-64 rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
               />
               {!searchQuery ? (
                 <kbd
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1.5 right-2 rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400"
+                  className="pointer-events-none absolute top-1.5 right-2 rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-500"
                 >
                   /
                 </kbd>
@@ -268,12 +268,12 @@ export function DashboardClient({
           <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full min-w-[580px] table-fixed border-collapse text-sm md:min-w-0">
               <thead>
-                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
+                <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">
                   <th className="w-[48%] min-w-0 py-3 pr-4 pl-5 text-left font-medium">
                     <button
                       type="button"
                       onClick={() => handleSort('title')}
-                      className="inline-flex items-center gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Portfolio {sortIndicator('title')}
                     </button>
@@ -282,7 +282,7 @@ export function DashboardClient({
                     <button
                       type="button"
                       onClick={() => handleSort('itd')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       Since Inception {sortIndicator('itd')}
                     </button>
@@ -291,7 +291,7 @@ export function DashboardClient({
                     <button
                       type="button"
                       onClick={() => handleSort('3m')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       3M {sortIndicator('3m')}
                     </button>
@@ -300,7 +300,7 @@ export function DashboardClient({
                     <button
                       type="button"
                       onClick={() => handleSort('6m')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       6M {sortIndicator('6m')}
                     </button>
@@ -309,7 +309,7 @@ export function DashboardClient({
                     <button
                       type="button"
                       onClick={() => handleSort('1y')}
-                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950"
+                      className="inline-flex items-center justify-end gap-1 hover:text-zinc-950 dark:hover:text-zinc-100"
                     >
                       1Y {sortIndicator('1y')}
                     </button>
@@ -317,18 +317,18 @@ export function DashboardClient({
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {/* Pinned Nifty 500 Reference Row (Aligned Directly Above Portfolios) */}
-                <tr className="border-b border-zinc-200/90 bg-zinc-50/90">
+                <tr className="border-b border-zinc-200/90 bg-zinc-50/90 dark:border-zinc-800 dark:bg-zinc-800/45">
                   <td className="min-w-0 py-3.5 pr-4 pl-5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 text-[13px] font-semibold text-zinc-900">
+                      <span className="shrink-0 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
                         Nifty 500
                       </span>
-                      <span className="shrink-0 rounded bg-zinc-200/60 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600">
+                      <span className="shrink-0 rounded bg-zinc-200/60 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                         ^CRSLDX
                       </span>
-                      <span className="truncate text-[11.5px] text-zinc-400">
+                      <span className="truncate text-[11.5px] text-zinc-400 dark:text-zinc-500">
                         Market baseline
                       </span>
                     </div>
@@ -341,7 +341,7 @@ export function DashboardClient({
                     }
                     className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${
                       sharedBenchmarkSinceInception === null
-                        ? 'text-zinc-400'
+                        ? 'text-zinc-400 dark:text-zinc-500'
                         : returnColorClass(sharedBenchmarkSinceInception)
                     }`}
                   >
@@ -376,12 +376,12 @@ export function DashboardClient({
                   <tr>
                     <td
                       colSpan={5}
-                      className="px-5 py-12 text-center text-xs text-zinc-500"
+                      className="px-5 py-12 text-center text-xs text-zinc-500 dark:text-zinc-400"
                     >
                       No portfolios match the current filters.{' '}
                       <Link
                         href="/admin"
-                        className="font-medium text-zinc-950 underline underline-offset-4"
+                        className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
                       >
                         Add one in Admin
                       </Link>
@@ -406,7 +406,7 @@ export function DashboardClient({
                             navigateToPortfolio(p.slug);
                           }
                         }}
-                        className={`group cursor-pointer transition-colors hover:bg-zinc-50/80 focus-visible:bg-zinc-50/80 focus-visible:outline-none ${
+                        className={`group cursor-pointer transition-colors hover:bg-zinc-50/80 focus-visible:bg-zinc-50/80 focus-visible:outline-none dark:hover:bg-zinc-800/40 dark:focus-visible:bg-zinc-800/40 ${
                           pendingNavSlug === p.slug ? 'opacity-60' : ''
                         }`}
                       >
@@ -420,17 +420,17 @@ export function DashboardClient({
                                 e.stopPropagation();
                                 beginNavigation(p.slug);
                               }}
-                              className="min-w-0 truncate text-[14px] font-medium text-zinc-950 hover:underline"
+                              className="min-w-0 truncate text-[14px] font-medium text-zinc-950 hover:underline dark:text-zinc-50"
                             >
                               {displayTitle}
                             </Link>
                             {p.is_demo_seed ? (
-                              <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-zinc-200/80">
+                              <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/80">
                                 Demo
                               </span>
                             ) : null}
                           </div>
-                          <p className="mt-0.5 truncate text-[12px] text-zinc-500">
+                          <p className="mt-0.5 truncate text-[12px] text-zinc-500 dark:text-zinc-400">
                             {formatModelLabel(p.model_id)} · {p.stocks_count}{' '}
                             stocks · {formatDisplayDate(p.t0_price_date)}
                           </p>
@@ -469,7 +469,7 @@ export function DashboardClient({
                             </span>
                             <ChevronRight
                               aria-hidden="true"
-                              className="h-3.5 w-3.5 shrink-0 text-zinc-300 transition-all group-hover:translate-x-0.5 group-hover:text-zinc-600"
+                              className="h-3.5 w-3.5 shrink-0 text-zinc-300 transition-all group-hover:translate-x-0.5 group-hover:text-zinc-600 dark:text-zinc-600 dark:group-hover:text-zinc-300"
                             />
                           </span>
                         </td>

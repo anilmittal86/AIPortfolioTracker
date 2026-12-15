@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { formatModelLabel, formatPortfolioDisplayTitle } from './format';
+import {
+  formatModelLabel,
+  formatPortfolioDisplayTitle,
+  returnColorClass,
+} from './format';
 
 describe('formatters', () => {
+  it('returns crisp light and dark mode semantic colors for return values', () => {
+    expect(returnColorClass(4.25)).toBe('text-emerald-700 dark:text-emerald-400');
+    expect(returnColorClass(-1.8)).toBe('text-rose-700 dark:text-rose-400');
+    expect(returnColorClass(0)).toBe('text-zinc-700 dark:text-zinc-300');
+    expect(returnColorClass(null)).toBe('text-zinc-400 dark:text-zinc-500');
+  });
   it('formats hyphenated and vendor-prefixed AI model slugs cleanly', () => {
     expect(formatModelLabel('gemini-4-neon')).toBe('Gemini 4 Neon');
     expect(formatModelLabel('gemini-4-neon-high')).toBe('Gemini 4 Neon High');

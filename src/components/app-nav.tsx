@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { NavProgress } from '@/components/nav-progress';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 interface AppNavProps {
   active: 'portfolios' | 'admin';
@@ -15,12 +16,12 @@ export function AppNav({
   onSignOut,
 }: AppNavProps) {
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md">
+    <header className="sticky top-0 z-30 h-14 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/85">
       <NavProgress />
       <div className="mx-auto flex h-full max-w-6xl items-center justify-between px-6">
         <Link
           href="/"
-          className="inline-flex items-center gap-2.5 text-[14px] font-semibold tracking-[-0.015em] text-zinc-950"
+          className="inline-flex items-center gap-2.5 text-[14px] font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50"
         >
           <svg
             width="18"
@@ -28,7 +29,7 @@ export function AppNav({
             viewBox="0 0 18 18"
             fill="none"
             aria-hidden="true"
-            className="shrink-0 text-zinc-950"
+            className="shrink-0 text-zinc-950 dark:text-zinc-50"
           >
             <rect
               x="1"
@@ -58,8 +59,8 @@ export function AppNav({
             prefetch={true}
             className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
               active === 'portfolios'
-                ? 'bg-zinc-100 font-medium text-zinc-950'
-                : 'text-zinc-500 hover:text-zinc-900'
+                ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
             }`}
           >
             Portfolios
@@ -69,17 +70,24 @@ export function AppNav({
             prefetch={true}
             className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
               active === 'admin'
-                ? 'bg-zinc-100 font-medium text-zinc-950'
-                : 'text-zinc-500 hover:text-zinc-900'
+                ? 'bg-zinc-100 font-medium text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
             }`}
           >
             Admin
           </Link>
+
+          <span
+            aria-hidden="true"
+            className="mx-1 h-4 w-px bg-zinc-200/80 dark:bg-zinc-800"
+          />
+          <ThemeToggle />
+
           {showSignOut && onSignOut ? (
             <button
               type="button"
               onClick={onSignOut}
-              className="ml-1 rounded-lg px-2.5 py-1.5 text-xs text-zinc-400 transition-colors hover:text-zinc-900"
+              className="ml-0.5 rounded-lg px-2.5 py-1.5 text-xs text-zinc-400 transition-colors hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-zinc-100"
             >
               Sign out
             </button>

@@ -62,5 +62,11 @@
 - [x] Added quiet `Web search` checkbox toggle (`true` by default) and live elapsed-seconds progress counter (`Generating & verifying... Xs`) with double-submit prevention in `src/components/admin-client.tsx`
 - [x] Added Vitest tests in `src/lib/llm/router.test.ts` and `src/lib/llm/preview-route.test.ts` (`13` test files, `42` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## Dark Mode Support [COMPLETE]
+- [x] Added Tailwind v4 `@custom-variant dark (&:where(.dark, .dark *));` and dark theme CSS tokens (`html.dark`) in `src/app/globals.css`, plus pre-paint synchronous theme initializer (`THEME_INIT_SCRIPT` reading `localStorage.theme` / `prefers-color-scheme`) in `src/app/layout.tsx`
+- [x] Created `src/components/theme-toggle.tsx` (`ThemeToggle`) and mounted it in `src/components/app-nav.tsx` and `src/app/login/page.tsx` with system-theme change listener and cross-tab storage sync
+- [x] Styled all views (`src/components/dashboard-client.tsx`, `src/components/portfolio-detail-client.tsx`, `src/components/admin-client.tsx`, `src/components/nav-progress.tsx`, `src/app/login/login-form.tsx`, `src/app/error.tsx`, `src/app/loading.tsx`, `src/app/admin/loading.tsx`, `src/app/portfolio/[slug]/loading.tsx`, and `returnColorClass` in `src/lib/format.ts`) for high-contrast dark mode
+- [x] Added dark-mode semantic color assertions to `src/lib/format.test.ts` (`13` test files, `43` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Deploy commit to Vercel and verify long-running reasoning + web-search generation (e.g., `gemini-4-hydrogen`) and fast `Web search` off mode in `/admin`.
+- Inspect dark/light toggle across `/`, `/portfolio/[slug]`, `/admin`, and `/login` on Vercel.

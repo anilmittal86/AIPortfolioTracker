@@ -472,7 +472,7 @@ export function AdminClient({
   const activePreview = previews[activePreviewIdx];
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950">
+    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav
         active="admin"
         showSignOut={passwordGateEnabled}
@@ -481,24 +481,24 @@ export function AdminClient({
 
       <main className="mx-auto max-w-3xl space-y-6 px-6 py-10">
         {/* Card 1: New Portfolio */}
-        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-base font-semibold tracking-[-0.015em] text-zinc-950">
+            <h1 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
               New Portfolio
             </h1>
 
             <div
               role="group"
               aria-label="Creation mode"
-              className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5"
+              className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
             >
               <button
                 type="button"
                 onClick={() => setInputMode('api')}
                 className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                   inputMode === 'api'
-                    ? 'bg-white font-medium text-zinc-950 shadow-2xs'
-                    : 'text-zinc-500 hover:text-zinc-900'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
               >
                 Generate via AI
@@ -508,8 +508,8 @@ export function AdminClient({
                 onClick={() => setInputMode('manual')}
                 className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                   inputMode === 'manual'
-                    ? 'bg-white font-medium text-zinc-950 shadow-2xs'
-                    : 'text-zinc-500 hover:text-zinc-900'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
               >
                 Import JSON
@@ -525,7 +525,7 @@ export function AdminClient({
                 onChange={(e) => setPromptText(e.target.value)}
                 placeholder="Find 20 smallcap companies which have low debt, high growth and high profits."
                 aria-label="Investment prompt"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3.5 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3.5 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
               />
 
               {loadingModels ? (
@@ -534,17 +534,17 @@ export function AdminClient({
                   className="space-y-2"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="h-8 w-28 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50" />
-                    <div className="h-8 w-32 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50" />
-                    <div className="h-8 w-24 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50" />
+                    <div className="h-8 w-28 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800" />
+                    <div className="h-8 w-32 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800" />
+                    <div className="h-8 w-24 animate-pulse rounded-lg border border-zinc-200/80 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800" />
                   </div>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-zinc-400 dark:text-zinc-500">
                     Checking configured keys (
                     {configuredProviders.map(formatProviderLabel).join(', ')})...
                   </p>
                 </div>
               ) : configuredProviders.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
                   <span>
                     No LLM API keys configured (GEMINI_API_KEY,
                     ANTHROPIC_API_KEY, OPENROUTER_API_KEY, or OPENAI_API_KEY).
@@ -554,7 +554,7 @@ export function AdminClient({
                     type="button"
                     disabled={refreshingModels}
                     onClick={handleRefreshModels}
-                    className="shrink-0 font-medium text-zinc-900 underline underline-offset-4 disabled:opacity-50"
+                    className="shrink-0 font-medium text-zinc-900 underline underline-offset-4 disabled:opacity-50 dark:text-zinc-100"
                   >
                     {refreshingModels ? 'Checking...' : 'Recheck keys'}
                   </button>
@@ -573,8 +573,8 @@ export function AdminClient({
                             onClick={() => toggleModel(preset.id)}
                             className={`rounded-lg border px-3 py-1.5 text-xs transition-all ${
                               checked
-                                ? 'border-zinc-950 bg-zinc-950 font-medium text-white shadow-2xs'
-                                : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950'
+                                ? 'border-zinc-950 bg-zinc-950 font-medium text-white shadow-2xs dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                                : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-50'
                             }`}
                           >
                             {preset.label}
@@ -589,7 +589,11 @@ export function AdminClient({
                       {availableModels.providerStatus.map((ps) => (
                         <span
                           key={ps.provider}
-                          className={ps.ok ? 'text-zinc-500' : 'text-rose-700'}
+                          className={
+                            ps.ok
+                              ? 'text-zinc-500 dark:text-zinc-400'
+                              : 'text-rose-700 dark:text-rose-400'
+                          }
                         >
                           {formatProviderLabel(ps.provider)} ·{' '}
                           {ps.ok
@@ -601,19 +605,19 @@ export function AdminClient({
                         type="button"
                         disabled={refreshingModels || loadingMode !== null}
                         onClick={handleRefreshModels}
-                        className="text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50"
+                        className="text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:hover:text-zinc-100"
                       >
                         {refreshingModels ? 'Checking...' : 'Recheck keys'}
                       </button>
                     </div>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-600 select-none">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-600 select-none dark:text-zinc-400">
                       <input
                         type="checkbox"
                         checked={webSearchEnabled}
                         disabled={loadingMode !== null}
                         onChange={(e) => setWebSearchEnabled(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-zinc-300 accent-zinc-950"
+                        className="h-3.5 w-3.5 rounded border-zinc-300 accent-zinc-950 dark:border-zinc-700 dark:accent-zinc-100"
                       />
                       <span>Web search</span>
                     </label>
@@ -622,7 +626,9 @@ export function AdminClient({
               )}
 
               {apiError ? (
-                <p className="text-xs text-rose-700">{apiError}</p>
+                <p className="text-xs text-rose-700 dark:text-rose-400">
+                  {apiError}
+                </p>
               ) : null}
 
               <div className="pt-1">
@@ -633,7 +639,7 @@ export function AdminClient({
                     loadingModels ||
                     availableModels.models.length === 0
                   }
-                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40"
+                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   {loadingMode === 'api'
                     ? `Generating & verifying... ${elapsedSeconds}s`
@@ -650,7 +656,7 @@ export function AdminClient({
                   onChange={(e) => setManualTitle(e.target.value)}
                   placeholder="Portfolio title (optional)"
                   aria-label="Portfolio title"
-                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                 />
                 <input
                   type="text"
@@ -658,7 +664,7 @@ export function AdminClient({
                   onChange={(e) => setManualModelId(e.target.value)}
                   placeholder="Model name (e.g. gemini-4-neon-high)"
                   aria-label="Model name"
-                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                 />
               </div>
 
@@ -668,7 +674,7 @@ export function AdminClient({
                 onChange={(e) => setManualPromptText(e.target.value)}
                 placeholder="Verbatim prompt (optional — defaults to title if omitted)"
                 aria-label="Manual prompt text"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
               />
 
               <textarea
@@ -677,11 +683,13 @@ export function AdminClient({
                 onChange={(e) => setManualJsonText(e.target.value)}
                 placeholder='Paste JSON array or { "title": "...", "holdings": [{ "symbol": "CDSL", "weight_pct": 25, "rationale": "..." }] }'
                 aria-label="Manual JSON holdings"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-zinc-50/40 p-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-zinc-50/40 p-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
               />
 
               {manualError ? (
-                <p className="text-xs text-rose-700">{manualError}</p>
+                <p className="text-xs text-rose-700 dark:text-rose-400">
+                  {manualError}
+                </p>
               ) : null}
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -689,7 +697,7 @@ export function AdminClient({
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={handleManualValidate}
-                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40"
+                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   {loadingMode === 'manual' ? 'Validating...' : 'Validate JSON'}
                 </button>
@@ -700,7 +708,7 @@ export function AdminClient({
                     setManualJsonText(SAMPLE_MANUAL_JSON);
                     setManualError(null);
                   }}
-                  className="text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50"
+                  className="text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
                   Load example
                 </button>
@@ -711,14 +719,14 @@ export function AdminClient({
 
         {/* Card 2: Validation Preview */}
         {previews.length > 0 ? (
-          <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+          <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
                 Validation Preview
               </h2>
 
               {previews.length > 1 ? (
-                <div className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5">
+                <div className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80">
                   {previews.map((item, idx) => (
                     <button
                       key={`${item.model_id}-${idx}`}
@@ -726,8 +734,8 @@ export function AdminClient({
                       onClick={() => setActivePreviewIdx(idx)}
                       className={`rounded-md px-2.5 py-1 text-xs transition-all ${
                         idx === activePreviewIdx
-                          ? 'bg-white font-medium text-zinc-950 shadow-2xs'
-                          : 'text-zinc-500 hover:text-zinc-900'
+                          ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                          : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                       }`}
                     >
                       {availableModels.models.find(
@@ -740,20 +748,22 @@ export function AdminClient({
             </div>
 
             {activePreview?.status === 'error' ? (
-              <p className="mt-4 text-xs text-rose-700">
+              <p className="mt-4 text-xs text-rose-700 dark:text-rose-400">
                 {activePreview.model_id}: {activePreview.error}
               </p>
             ) : activePreview?.status === 'ok' ? (
               <div className="mt-4 space-y-4">
                 {activePreview.note ? (
-                  <p className="text-xs text-zinc-500">{activePreview.note}</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {activePreview.note}
+                  </p>
                 ) : null}
 
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-sm font-medium text-zinc-950">
+                  <p className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
                     {activePreview.preview.title}
                   </p>
-                  <p className="font-mono text-xs tabular-nums text-zinc-500">
+                  <p className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                     T0: {formatDisplayDate(activePreview.preview.t0_price_date)}{' '}
                     · Weight sum:{' '}
                     {activePreview.preview.weight_validation.sumPct.toFixed(2)}%
@@ -761,7 +771,7 @@ export function AdminClient({
                 </div>
 
                 {activePreview.preview.rejected_symbols.length > 0 ? (
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     Omitted {activePreview.preview.rejected_symbols.length} ticker
                     {activePreview.preview.rejected_symbols.length === 1
                       ? ''
@@ -774,9 +784,9 @@ export function AdminClient({
                   </p>
                 ) : null}
 
-                <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200/80">
+                <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800">
                   <table className="w-full border-collapse text-xs">
-                    <thead className="sticky top-0 border-b border-zinc-200/70 bg-zinc-50/95 text-[11px] uppercase tracking-[0.06em] text-zinc-500">
+                    <thead className="sticky top-0 border-b border-zinc-200/70 bg-zinc-50/95 text-[11px] uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/95 dark:text-zinc-400">
                       <tr>
                         <th className="py-2.5 pr-3 pl-4 text-left font-medium">
                           Ticker
@@ -792,22 +802,22 @@ export function AdminClient({
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100">
+                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                       {activePreview.preview.valid_holdings.map((h) => (
                         <tr key={h.symbol}>
-                          <td className="py-2.5 pr-3 pl-4 font-mono font-medium text-zinc-950">
+                          <td className="py-2.5 pr-3 pl-4 font-mono font-medium text-zinc-950 dark:text-zinc-50">
                             {h.yf_ticker}
                           </td>
                           <td
                             title={h.company_name}
-                            className="max-w-[220px] truncate px-3 py-2.5 text-zinc-600"
+                            className="max-w-[220px] truncate px-3 py-2.5 text-zinc-600 dark:text-zinc-300"
                           >
                             {h.company_name}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-zinc-900">
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
                             {h.weight_pct.toFixed(2)}%
                           </td>
-                          <td className="py-2.5 pr-4 pl-3 text-right font-mono tabular-nums text-zinc-900">
+                          <td className="py-2.5 pr-4 pl-3 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
                             {h.entry_price.toFixed(2)}
                           </td>
                         </tr>
@@ -817,13 +827,15 @@ export function AdminClient({
                 </div>
 
                 {!activePreview.preview.can_lock ? (
-                  <p className="text-xs text-rose-700">
+                  <p className="text-xs text-rose-700 dark:text-rose-400">
                     {activePreview.preview.blocking_errors[0]}
                   </p>
                 ) : null}
 
                 {lockError ? (
-                  <p className="text-xs text-rose-700">{lockError}</p>
+                  <p className="text-xs text-rose-700 dark:text-rose-400">
+                    {lockError}
+                  </p>
                 ) : null}
 
                 <div className="flex items-center gap-4 pt-1">
@@ -834,7 +846,7 @@ export function AdminClient({
                       lockingModelId !== null
                     }
                     onClick={() => handleLockPortfolio(activePreview)}
-                    className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40"
+                    className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
                   >
                     {lockingModelId === activePreview.model_id
                       ? 'Locking...'
@@ -847,7 +859,7 @@ export function AdminClient({
                       setPreviews([]);
                       setLockError(null);
                     }}
-                    className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40"
+                    className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
                   >
                     Discard
                   </button>
@@ -858,20 +870,24 @@ export function AdminClient({
         ) : null}
 
         {/* Card 3: Market Data & Portfolios */}
-        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)]">
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
                 Market Data &amp; Portfolios
               </h2>
-              <p className="mt-1 font-mono text-xs tabular-nums text-zinc-500">
+              <p className="mt-1 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                 Last EOD sync: {formatTimestampCompact(lastSyncAt)}
               </p>
               {syncMessage ? (
-                <p className="mt-1 text-xs text-emerald-700">{syncMessage}</p>
+                <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
+                  {syncMessage}
+                </p>
               ) : null}
               {syncError ? (
-                <p className="mt-1 text-xs text-rose-700">{syncError}</p>
+                <p className="mt-1 text-xs text-rose-700 dark:text-rose-400">
+                  {syncError}
+                </p>
               ) : null}
             </div>
 
@@ -880,7 +896,7 @@ export function AdminClient({
                 type="button"
                 onClick={() => handleSyncPrices(false)}
                 disabled={syncingMode !== null}
-                className="h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-950 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+                className="h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-950 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:shadow-none dark:hover:border-zinc-700 dark:hover:bg-zinc-800/70"
               >
                 {syncingMode === 'sync' ? 'Refreshing...' : 'Refresh Prices'}
               </button>
@@ -888,7 +904,7 @@ export function AdminClient({
                 type="button"
                 onClick={() => handleSyncPrices(true)}
                 disabled={syncingMode !== null}
-                className="h-8 rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-50"
+                className="h-8 rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
               >
                 {syncingMode === 'rebackfill'
                   ? 'Resetting...'
@@ -898,15 +914,19 @@ export function AdminClient({
           </div>
 
           {renameError ? (
-            <p className="mt-4 text-xs text-rose-700">{renameError}</p>
+            <p className="mt-4 text-xs text-rose-700 dark:text-rose-400">
+              {renameError}
+            </p>
           ) : null}
           {deleteError ? (
-            <p className="mt-4 text-xs text-rose-700">{deleteError}</p>
+            <p className="mt-4 text-xs text-rose-700 dark:text-rose-400">
+              {deleteError}
+            </p>
           ) : null}
 
-          <div className="mt-5 divide-y divide-zinc-100 border-t border-zinc-100">
+          <div className="mt-5 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
             {portfolios.length === 0 ? (
-              <p className="py-6 text-xs text-zinc-500">
+              <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
                 No locked portfolios yet.
               </p>
             ) : (
@@ -934,13 +954,13 @@ export function AdminClient({
                           }}
                           autoFocus
                           aria-label="New portfolio title"
-                          className="h-8 min-w-[220px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none"
+                          className="h-8 min-w-[220px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                         />
                         <button
                           type="button"
                           disabled={savingRenameSlug === p.slug}
                           onClick={() => handleSaveRename(p.slug)}
-                          className="h-8 rounded-lg bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50"
+                          className="h-8 rounded-lg bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
                         >
                           {savingRenameSlug === p.slug ? 'Saving...' : 'Save'}
                         </button>
@@ -951,7 +971,7 @@ export function AdminClient({
                             setRenamingSlug(null);
                             setRenameError(null);
                           }}
-                          className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40"
+                          className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                           Cancel
                         </button>
@@ -959,13 +979,13 @@ export function AdminClient({
                     ) : (
                       <Link
                         href={`/portfolio/${p.slug}`}
-                        className="block truncate text-sm font-medium text-zinc-950 hover:underline"
+                        className="block truncate text-sm font-medium text-zinc-950 hover:underline dark:text-zinc-50"
                       >
                         {p.title}
                       </Link>
                     )}
 
-                    <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-400">
+                    <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-400 dark:text-zinc-500">
                       {formatModelLabel(p.model_id)} ·{' '}
                       {formatDisplayDate(p.t0_price_date)} · {p.stocks_count}{' '}
                       stocks
@@ -987,7 +1007,7 @@ export function AdminClient({
                           setRenamingSlug(p.slug);
                           setRenameValue(p.title);
                         }}
-                        className="text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40"
+                        className="text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
                       >
                         Rename
                       </button>
@@ -999,7 +1019,7 @@ export function AdminClient({
                           type="button"
                           disabled={deletingSlug === p.slug}
                           onClick={() => handleDelete(p.slug)}
-                          className="font-medium text-rose-700 hover:underline disabled:opacity-50"
+                          className="font-medium text-rose-700 hover:underline disabled:opacity-50 dark:text-rose-400"
                         >
                           {deletingSlug === p.slug ? 'Deleting...' : 'Confirm'}
                         </button>
@@ -1007,7 +1027,7 @@ export function AdminClient({
                           type="button"
                           disabled={deletingSlug === p.slug}
                           onClick={() => setConfirmDeleteSlug(null)}
-                          className="text-zinc-500 hover:text-zinc-950 disabled:opacity-40"
+                          className="text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                           Cancel
                         </button>
@@ -1023,7 +1043,7 @@ export function AdminClient({
                           setRenamingSlug(null);
                           setConfirmDeleteSlug(p.slug);
                         }}
-                        className="text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-40"
+                        className="text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-rose-400"
                       >
                         Delete
                       </button>
