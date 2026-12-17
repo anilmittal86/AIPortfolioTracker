@@ -828,7 +828,11 @@ export async function listPortfoliosSummary(
   ]);
 
   const allModels = Array.from(
-    new Set(allPortfolios.map((p) => p.model_id))
+    new Set(
+      allPortfolios
+        .map((p) => p.model_id.trim().toLowerCase())
+        .filter(Boolean)
+    )
   ).sort();
 
   const lastLog = latestLogs[0];
@@ -926,9 +930,9 @@ export async function listPortfoliosSummary(
   });
 
   if (params?.model && params.model !== 'ALL') {
-    const modelFilter = params.model.toLowerCase();
+    const modelFilter = params.model.trim().toLowerCase();
     summaries = summaries.filter(
-      (s) => s.item.model_id.toLowerCase() === modelFilter
+      (s) => s.item.model_id.trim().toLowerCase() === modelFilter
     );
   }
 

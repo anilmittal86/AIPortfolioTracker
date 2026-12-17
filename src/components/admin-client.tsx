@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
 import {
@@ -311,8 +311,13 @@ export function AdminClient({
       manualTitle.trim() ||
       parsed.title ||
       'Manual JSON import';
-    const effectiveModel =
-      manualModelId.trim() || parsed.model_id || 'manual-import';
+    const effectiveModel = (
+      manualModelId.trim() ||
+      parsed.model_id ||
+      'manual-import'
+    )
+      .trim()
+      .toLowerCase();
     const effectiveTitle = (
       manualTitle.trim() ||
       parsed.title ||
@@ -699,6 +704,18 @@ export function AdminClient({
     window.location.assign('/login');
   }
 
+  const existingModelIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          portfolios
+            .map((p) => p.model_id.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      ).sort(),
+    [portfolios]
+  );
+
   const activePreview = previews[activePreviewIdx];
 
   return (
@@ -897,12 +914,18 @@ export function AdminClient({
                 />
                 <input
                   type="text"
+                  list="admin-existing-models"
                   value={manualModelId}
                   onChange={(e) => setManualModelId(e.target.value)}
                   placeholder="Model name (e.g. gemini-4-neon-high)"
                   aria-label="Model name"
                   className="h-9 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                 />
+                <datalist id="admin-existing-models">
+                  {existingModelIds.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </div>
 
               <textarea

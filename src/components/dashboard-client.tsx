@@ -90,12 +90,26 @@ export function DashboardClient({
     }
   }
 
+  const filterModels = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of data.available_models) {
+      const canonical = raw.trim().toLowerCase();
+      if (!canonical || seen.has(canonical)) continue;
+      seen.add(canonical);
+      out.push(canonical);
+    }
+    return out;
+  }, [data.available_models]);
+
   const visiblePortfolios = useMemo(() => {
     let items = data.portfolios;
 
     if (selectedModel !== 'ALL') {
-      const modelLower = selectedModel.toLowerCase();
-      items = items.filter((p) => p.model_id.toLowerCase() === modelLower);
+      const modelLower = selectedModel.trim().toLowerCase();
+      items = items.filter(
+        (p) => p.model_id.trim().toLowerCase() === modelLower
+      );
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -220,7 +234,7 @@ export function DashboardClient({
               >
                 All
               </button>
-              {data.available_models.map((model) => (
+              {filterModels.map((model) => (
                 <button
                   key={model}
                   type="button"

@@ -413,4 +413,53 @@ describe('Portfolio Validator & Lifecycle Service', () => {
 
     await client.close();
   });
+
+  it('deduplicates available_models case-insensitively while filtering all mixed-case portfolio rows', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    await db.insert(schema.portfolios).values([
+      {
+        slug: 'neon-lower',
+        title: 'Neon Lowercase Portfolio',
+        prompt_text: 'Select 2 stocks.',
+        model_id: 'gemini-4-neon-high',
+        model_provider: 'google',
+        web_search_enabled: true,
+        generation_mode: 'manual_import',
+        benchmark_symbol: '^CRSLDX',
+        t0_price_date: '2026-12-14',
+        initial_capital: '1000000.00',
+        rejected_symbols_json: [],
+        is_demo_seed: false,
+      },
+      {
+        slug: 'neon-mixed-case',
+        title: 'Neon Mixed Case Portfolio',
+        prompt_text: 'Select 2 stocks.',
+        model_id: 'gemini-4-neon-High',
+        model_provider: 'google',
+        web_search_enabled: true,
+        generation_mode: 'manual_import',
+        benchmark_symbol: '^CRSLDX',
+        t0_price_date: '2026-12-17',
+        initial_capital: '1000000.00',
+        rejected_symbols_json: [],
+        is_demo_seed: false,
+      },
+    ]);
+
+    const summary = await listPortfoliosSummary(db);
+    expect(summary.available_models).toEqual(['gemini-4-neon-high']);
+
+    const filtered = await listPortfoliosSummary(db, {
+      model: 'gemini-4-neon-high',
+    });
+    expect(filtered.portfolios).toHaveLength(2);
+
+    await client.close();
+  });
 });

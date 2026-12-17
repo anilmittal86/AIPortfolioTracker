@@ -92,5 +92,10 @@
 ## Single-Model Selection in Admin UI [COMPLETE]
 - [x] Replaced multi-select `toggleModel` in `src/components/admin-client.tsx` with single-select `selectModel` radio behavior (`role="radiogroup"`, `role="radio"`, `aria-checked`) and clamped `applyModelsPayload` to at most one selected model (`14` test files, `51` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## Case-Insensitive Model Filter Deduplication [COMPLETE]
+- [x] Deduplicated `available_models` case-insensitively in `listPortfoliosSummary` (`src/lib/portfolios/service.ts`) and defensively in `DashboardClient` (`src/components/dashboard-client.tsx`) without altering locked `T0` database rows
+- [x] Added lowercase normalization and `<datalist>` existing-model suggestions to manual `model_id` import in `src/components/admin-client.tsx`
+- [x] Added Vitest test in `src/lib/portfolios/validator.test.ts` (`14` test files, `52` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
+
 ### Next Concrete Step
-- Push commit to `origin/main` to deploy the single-model Admin selector to Vercel.
+- Push commit to `origin/main` to deploy the deduplicated model filter bar to Vercel.
