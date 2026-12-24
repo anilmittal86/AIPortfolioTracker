@@ -62,49 +62,46 @@ export async function markStaleGenerationJobsFailed(
   db: AnyPgDb,
   staleMs: number = STALE_HEARTBEAT_MS
 ): Promise<number> {
-  const cutoff = new Date(Date.now() - staleMs);
+  const cutoffDate = new Date(Date.now() - staleMs);
+  const cutoffIso = cutoffDate.toISOString();
   const now = new Date();
-  const [interrupted, unclaimed] = await Promise.all([
-    db
-      .update(generationJobs)
-      .set({
-        status: 'failed',
-        progress_stage: 'Worker interrupted',
-        completed_at: now,
-        error_code: 'WORKER_INTERRUPTED',
-        error_message: 'Worker interrupted — retry from saved stage',
-      })
-      .where(
-        and(
-          inArray(generationJobs.status, [
-            'running_llm',
-            'repairing_json',
-            'validating_market',
-          ]),
-          lt(
-            sql`COALESCE(${generationJobs.heartbeat_at}, ${generationJobs.started_at}, ${generationJobs.created_at})`,
-            cutoff
-          )
-        )
+  const interrupted = await db
+    .update(generationJobs)
+    .set({
+      status: 'failed',
+      progress_stage: 'Worker interrupted',
+      completed_at: now,
+      error_code: 'WORKER_INTERRUPTED',
+      error_message: 'Worker interrupted — retry from saved stage',
+    })
+    .where(
+      and(
+        inArray(generationJobs.status, [
+          'running_llm',
+          'repairing_json',
+          'validating_market',
+        ]),
+        sql`COALESCE(${generationJobs.heartbeat_at}, ${generationJobs.started_at}, ${generationJobs.created_at}) < ${cutoffIso}::timestamptz`
       )
-      .returning({ id: generationJobs.id }),
-    db
-      .update(generationJobs)
-      .set({
-        status: 'failed',
-        progress_stage: 'Worker unclaimed',
-        completed_at: now,
-        error_code: 'WORKER_UNCLAIMED',
-        error_message: 'Worker never claimed job — click Retry to dispatch again.',
-      })
-      .where(
-        and(
-          eq(generationJobs.status, 'queued'),
-          lt(generationJobs.created_at, cutoff)
-        )
+    )
+    .returning({ id: generationJobs.id });
+
+  const unclaimed = await db
+    .update(generationJobs)
+    .set({
+      status: 'failed',
+      progress_stage: 'Worker unclaimed',
+      completed_at: now,
+      error_code: 'WORKER_UNCLAIMED',
+      error_message: 'Worker never claimed job — click Retry to dispatch again.',
+    })
+    .where(
+      and(
+        eq(generationJobs.status, 'queued'),
+        lt(generationJobs.created_at, cutoffDate)
       )
-      .returning({ id: generationJobs.id }),
-  ]);
+    )
+    .returning({ id: generationJobs.id });
 
   return interrupted.length + unclaimed.length;
 }

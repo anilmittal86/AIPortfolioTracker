@@ -52,6 +52,7 @@ interface AdminClientProps {
   initialSubmissions?: AdminPromptSubmissionItem[];
   initialPendingSubmissionsCount?: number;
   initialJobs?: GenerationJobItem[];
+  initialJobsError?: string | null;
 }
 
 export function AdminClient({
@@ -63,6 +64,7 @@ export function AdminClient({
   initialSubmissions = [],
   initialPendingSubmissionsCount = 0,
   initialJobs = [],
+  initialJobsError = null,
 }: AdminClientProps) {
   const router = useRouter();
   const generatorCardRef = useRef<HTMLElement | null>(null);
@@ -112,7 +114,7 @@ export function AdminClient({
   const [jobs, setJobs] = useState<GenerationJobItem[]>(initialJobs);
   const [enqueuingJob, setEnqueuingJob] = useState(false);
   const [jobNotice, setJobNotice] = useState<string | null>(null);
-  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [jobsError, setJobsError] = useState<string | null>(initialJobsError);
   const [refreshingJobs, setRefreshingJobs] = useState(false);
   const [jobActionId, setJobActionId] = useState<string | null>(null);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
@@ -1436,39 +1438,43 @@ export function AdminClient({
         </section>
 
         {/* Active & Recent Jobs Tray */}
-        {jobs.length > 0 || jobsError ? (
-          <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
-                  Active &amp; Recent Jobs
-                </h2>
-                {hasActiveJobs ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                    Live
-                  </span>
-                ) : null}
-              </div>
-
-              <button
-                type="button"
-                disabled={refreshingJobs}
-                onClick={handleRefreshJobs}
-                className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
-              >
-                {refreshingJobs ? 'Refreshing...' : 'Refresh'}
-              </button>
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
+                Active &amp; Recent Jobs
+              </h2>
+              {hasActiveJobs ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  Live
+                </span>
+              ) : null}
             </div>
 
-            {jobsError ? (
-              <p className="mt-3 text-xs text-rose-700 dark:text-rose-400">
-                {jobsError}
-              </p>
-            ) : null}
+            <button
+              type="button"
+              disabled={refreshingJobs}
+              onClick={handleRefreshJobs}
+              className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              {refreshingJobs ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
 
-            <div className="mt-4 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
-              {jobs.map((job) => {
+          {jobsError ? (
+            <p className="mt-3 text-xs text-rose-700 dark:text-rose-400">
+              {jobsError}
+            </p>
+          ) : null}
+
+          <div className="mt-4 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
+            {jobs.length === 0 ? (
+              <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
+                No generation jobs yet.
+              </p>
+            ) : (
+              jobs.map((job) => {
                 const active = isActiveJobStatus(job.status);
                 const liveElapsedMs = active
                   ? Math.max(
@@ -1580,10 +1586,10 @@ export function AdminClient({
                     </div>
                   </div>
                 );
-              })}
-            </div>
-          </section>
-        ) : null}
+              })
+            )}
+          </div>
+        </section>
 
         {/* Card 2: Validation Preview */}
         {previews.length > 0 ? (

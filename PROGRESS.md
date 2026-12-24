@@ -167,5 +167,10 @@
 - [x] Updated `formatProviderErrorMessage()` in `src/lib/llm/router.ts` to unwrap double-nested JSON errors (e.g., `@google/genai` `429`) and collapse multiline JSON whitespace into a crisp single-line message
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build` cleanly
 
+## Fix `postgres-js` Timestamp Serialization & Always-Visible Jobs Card [COMPLETE]
+- [x] Fixed `markStaleGenerationJobsFailed()` in `src/lib/jobs/service.ts` to bind `${cutoffIso}::timestamptz` explicitly instead of passing a raw JS `Date` into `lt(sql\`COALESCE(...)\`, cutoff)` (which `postgres-js` serialized as a locale date string and threw on every `/admin` SSR load and `/api/admin/jobs` poll); verified live against Neon Postgres (`COUNT=1 STATUS=completed VALID=30`)
+- [x] Updated `src/app/admin/page.tsx` and `src/components/admin-client.tsx` to always render the **Active & Recent Jobs** card (with empty state and `Refresh` button) and pass/display `initialJobsError` instead of swallowing SSR failures silently
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build` cleanly
+
 ### Next Concrete Step
-- Verify `GEMINI_API_KEY` tier/quota for `gemini-4-neon` (or update the Neon Function secret with a billed key via `neon functions deploy generatejob --env GEMINI_API_KEY=<key>` or test `gemini-4-carbon` / `gemini-4-hydrogen`).
+- Refresh `/admin` once Vercel deploys to load the completed 30-stock `gemini-4-neon` preview (`e292851c-209d-4775-9cd7-73a927314046`).

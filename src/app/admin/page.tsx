@@ -37,6 +37,7 @@ export default async function AdminPage() {
   const cachedModels = getCachedAvailableModels();
   const hasDb = Boolean(process.env.DATABASE_URL?.trim());
 
+  let initialJobsError: string | null = null;
   const [summaryResult, submissionsResult, jobsResult, discoveredModels] =
     await Promise.all([
       hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
@@ -44,7 +45,14 @@ export default async function AdminPage() {
         ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
         : Promise.resolve(null),
       hasDb
-        ? listAdminGenerationJobs(getDb(), 20).catch(() => null)
+        ? listAdminGenerationJobs(getDb(), 20).catch((err) => {
+            console.error('Failed to load generation jobs on /admin:', err);
+            initialJobsError =
+              err instanceof Error
+                ? err.message
+                : 'Failed to load generation jobs.';
+            return null;
+          })
         : Promise.resolve(null),
       !cachedModels && configuredProviders.length > 0
         ? discoverAvailableModels().catch(() => null)
@@ -69,6 +77,7 @@ export default async function AdminPage() {
       initialSubmissions={initialSubmissions}
       initialPendingSubmissionsCount={initialPendingSubmissionsCount}
       initialJobs={initialJobs}
+      initialJobsError={initialJobsError}
     />
   );
 }
