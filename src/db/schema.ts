@@ -34,6 +34,17 @@ export const PROMPT_SUBMISSION_STATUSES = [
 export type PromptSubmissionStatus =
   (typeof PROMPT_SUBMISSION_STATUSES)[number];
 
+export const GENERATION_JOB_STATUSES = [
+  'queued',
+  'running_llm',
+  'repairing_json',
+  'validating_market',
+  'completed',
+  'failed',
+  'cancelled',
+] as const;
+export type GenerationJobStatus = (typeof GENERATION_JOB_STATUSES)[number];
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
@@ -183,6 +194,54 @@ export const promptSubmissions = pgTable(
   ]
 );
 
+export const generationJobs = pgTable(
+  'generation_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    idempotency_key: text('idempotency_key').unique(),
+    submission_id: uuid('submission_id'),
+    prompt_text: text('prompt_text').notNull(),
+    model_id: text('model_id').notNull(),
+    provider: text('provider').notNull(),
+    api_model: text('api_model').notNull(),
+    web_search_enabled: boolean('web_search_enabled').notNull().default(true),
+    actual_web_search_used: boolean('actual_web_search_used'),
+    status: text('status', { enum: GENERATION_JOB_STATUSES })
+      .notNull()
+      .default('queued'),
+    cancel_requested: boolean('cancel_requested').notNull().default(false),
+    progress_stage: text('progress_stage'),
+    attempt_count: integer('attempt_count').notNull().default(0),
+    started_at: timestamp('started_at', { withTimezone: true }),
+    heartbeat_at: timestamp('heartbeat_at', { withTimezone: true }),
+    completed_at: timestamp('completed_at', { withTimezone: true }),
+    ttft_ms: integer('ttft_ms'),
+    elapsed_ms: integer('elapsed_ms'),
+    thought_chunks_count: integer('thought_chunks_count').notNull().default(0),
+    output_chars: integer('output_chars').notNull().default(0),
+    search_queries_count: integer('search_queries_count').notNull().default(0),
+    search_queries_json: jsonb('search_queries_json')
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    finish_reason: text('finish_reason'),
+    raw_llm_output: text('raw_llm_output'),
+    preview_json: jsonb('preview_json').$type<Record<string, unknown> | null>(),
+    error_code: text('error_code'),
+    error_message: text('error_message'),
+    created_at: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('idx_generation_jobs_status_created').on(
+      table.status,
+      table.created_at.asc()
+    ),
+    index('idx_generation_jobs_heartbeat').on(table.heartbeat_at),
+  ]
+);
+
 export type NseSymbolRow = typeof nseSymbols.$inferSelect;
 export type PortfolioRow = typeof portfolios.$inferSelect;
 export type PortfolioHoldingRow = typeof portfolioHoldings.$inferSelect;
@@ -190,3 +249,4 @@ export type DailyPriceRow = typeof dailyPrices.$inferSelect;
 export type PortfolioNavHistoryRow = typeof portfolioNavHistory.$inferSelect;
 export type SyncLogRow = typeof syncLogs.$inferSelect;
 export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;
+export type GenerationJobRow = typeof generationJobs.$inferSelect;

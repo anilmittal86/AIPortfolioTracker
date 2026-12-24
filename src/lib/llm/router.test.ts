@@ -13,6 +13,7 @@ import {
   buildGoogleGenerateConfig,
   buildSystemPrompt,
   collectGoogleStreamText,
+  collectOpenAiResponsesStream,
   collectOpenAiStreamText,
   detectRequestedStockCount,
   extractAnthropicMessageText,
@@ -20,7 +21,9 @@ import {
   generatePortfolioWithLlm,
   generateReplacementHoldingsWithLlm,
   parseAndValidateLlmJson,
+  stripTrailingJsonCommas,
   type ProviderCallInput,
+  type ProviderTelemetryEvent,
 } from './router';
 
 describe('LLM Router, Streaming & Fast JSON Repair', () => {
@@ -484,5 +487,86 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(rep.holdings).toHaveLength(1);
     expect(rep.holdings[0].symbol).toBe('TORNTPHARM');
     expect(rep.webSearchEnabled).toBe(false);
+  });
+
+  it('collects thought chunk counts, grounding queries, OpenAI Responses web search events, and cleans trailing JSON commas deterministically', async () => {
+    expect(
+      stripTrailingJsonCommas('{"a": 1, "b": ["x, ]",],}')
+    ).toBe('{"a": 1, "b": ["x, ]"]}');
+
+    const googleEvents: ProviderTelemetryEvent[] = [];
+    async function* googleGroundedStream() {
+      yield {
+        candidates: [
+          {
+            content: {
+              parts: [{ text: 'hidden reasoning', thought: true }],
+            },
+            groundingMetadata: {
+              webSearchQueries: ['nifty smallcap 250 low debt high ROE 2026'],
+            },
+          },
+        ],
+      };
+      yield {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: '{"title":"Clean Trailing","holdings":[{"symbol":"CDSL","weight_pct":100,"rationale":"Depository.",},],}',
+                },
+              ],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+      };
+    }
+
+    const gOut = await collectGoogleStreamText(googleGroundedStream(), (e) =>
+      googleEvents.push(e)
+    );
+    expect(gOut.searchQueries).toEqual([
+      'nifty smallcap 250 low debt high ROE 2026',
+    ]);
+    expect(
+      googleEvents.filter((e) => e.type === 'chunk' && e.isThought)
+    ).toHaveLength(1);
+    expect(gOut.text).not.toContain('hidden reasoning');
+    expect(parseAndValidateLlmJson(gOut.text, 12).holdings[0].symbol).toBe(
+      'CDSL'
+    );
+
+    const openAiEvents: ProviderTelemetryEvent[] = [];
+    async function* responsesStream() {
+      yield { type: 'response.reasoning_summary_text.delta', delta: 'thinking...' };
+      yield { type: 'response.web_search_call.searching' };
+      yield {
+        type: 'response.output_item.done',
+        item: {
+          type: 'web_search_call',
+          action: { type: 'search', query: 'best nifty 500 momentum stocks 2026' },
+        },
+      };
+      yield {
+        type: 'response.output_text.delta',
+        delta: '{"title":"OpenAI Responses","holdings":[{"symbol":"TCS","weight_pct":100,"rationale":"IT leader."}]}',
+      };
+      yield { type: 'response.completed', response: { status: 'completed' } };
+    }
+
+    const oOut = await collectOpenAiResponsesStream(responsesStream(), (e) =>
+      openAiEvents.push(e)
+    );
+    expect(oOut.actualWebSearchUsed).toBe(true);
+    expect(oOut.searchQueries).toEqual(['best nifty 500 momentum stocks 2026']);
+    expect(oOut.finishReason).toBe('STOP');
+    expect(
+      openAiEvents.filter((e) => e.type === 'chunk' && e.isThought)
+    ).toHaveLength(1);
+    expect(parseAndValidateLlmJson(oOut.text, 12).title).toBe(
+      'OpenAI Responses'
+    );
   });
 });

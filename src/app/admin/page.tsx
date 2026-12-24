@@ -7,6 +7,10 @@ import {
   isAdminRequestAuthenticated,
 } from '@/lib/auth/admin';
 import {
+  listAdminGenerationJobs,
+  type GenerationJobItem,
+} from '@/lib/jobs/service';
+import {
   discoverAvailableModels,
   getCachedAvailableModels,
   getConfiguredProviders,
@@ -33,23 +37,27 @@ export default async function AdminPage() {
   const cachedModels = getCachedAvailableModels();
   const hasDb = Boolean(process.env.DATABASE_URL?.trim());
 
-  const [summaryResult, submissionsResult, discoveredModels] = await Promise.all([
-    hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
-    hasDb
-      ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
-      : Promise.resolve(null),
-    !cachedModels && configuredProviders.length > 0
-      ? discoverAvailableModels().catch(() => null)
-      : Promise.resolve(cachedModels),
-  ]);
+  const [summaryResult, submissionsResult, jobsResult, discoveredModels] =
+    await Promise.all([
+      hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
+      hasDb
+        ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
+        : Promise.resolve(null),
+      hasDb
+        ? listAdminGenerationJobs(getDb(), 20).catch(() => null)
+        : Promise.resolve(null),
+      !cachedModels && configuredProviders.length > 0
+        ? discoverAvailableModels().catch(() => null)
+        : Promise.resolve(cachedModels),
+    ]);
 
   const initialAvailableModels = discoveredModels;
-
   const portfolios: AdminPortfolioListItem[] = summaryResult?.portfolios ?? [];
   const lastSyncAt: string | null = summaryResult?.last_sync_at ?? null;
   const initialSubmissions: AdminPromptSubmissionItem[] =
     submissionsResult?.submissions ?? [];
   const initialPendingSubmissionsCount = submissionsResult?.pending_count ?? 0;
+  const initialJobs: GenerationJobItem[] = jobsResult?.jobs ?? [];
 
   return (
     <AdminClient
@@ -60,6 +68,7 @@ export default async function AdminPage() {
       passwordGateEnabled={passwordGateEnabled}
       initialSubmissions={initialSubmissions}
       initialPendingSubmissionsCount={initialPendingSubmissionsCount}
+      initialJobs={initialJobs}
     />
   );
 }

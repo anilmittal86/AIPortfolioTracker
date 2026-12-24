@@ -224,6 +224,7 @@ export function isProtectedAdminApiPath(
   method: string
 ): boolean {
   if (pathname.startsWith('/api/admin/submissions')) return true;
+  if (pathname.startsWith('/api/admin/jobs')) return true;
   if (pathname.startsWith('/api/llm/')) return true;
   if (pathname.startsWith('/api/sync/')) return true;
   if (

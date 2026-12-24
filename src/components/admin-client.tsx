@@ -4,10 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
-import type {
-  PreviewItemResponse,
-  PreviewStreamEvent,
-} from '@/app/api/portfolios/preview/route';
+import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
 import {
@@ -15,6 +12,10 @@ import {
   formatModelLabel,
   formatTimestampCompact,
 } from '@/lib/format';
+import {
+  isActiveJobStatus,
+  type GenerationJobItem,
+} from '@/lib/jobs/types';
 import {
   formatProviderLabel,
   type AvailableModelsResult,
@@ -50,6 +51,7 @@ interface AdminClientProps {
   passwordGateEnabled: boolean;
   initialSubmissions?: AdminPromptSubmissionItem[];
   initialPendingSubmissionsCount?: number;
+  initialJobs?: GenerationJobItem[];
 }
 
 export function AdminClient({
@@ -60,10 +62,11 @@ export function AdminClient({
   passwordGateEnabled,
   initialSubmissions = [],
   initialPendingSubmissionsCount = 0,
+  initialJobs = [],
 }: AdminClientProps) {
   const router = useRouter();
   const generatorCardRef = useRef<HTMLElement | null>(null);
-  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewCardRef = useRef<HTMLElement | null>(null);
 
   const mintLockKey = useCallback((): string => {
     if (
@@ -105,10 +108,17 @@ export function AdminClient({
   const [lastPreviewWithWebSearch, setLastPreviewWithWebSearch] =
     useState(true);
 
+  // Async Generation Jobs tray
+  const [jobs, setJobs] = useState<GenerationJobItem[]>(initialJobs);
+  const [enqueuingJob, setEnqueuingJob] = useState(false);
+  const [jobNotice, setJobNotice] = useState<string | null>(null);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [refreshingJobs, setRefreshingJobs] = useState(false);
+  const [jobActionId, setJobActionId] = useState<string | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+
   // Card 2: Validation Preview
   const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [previewStage, setPreviewStage] = useState<string | null>(null);
   const [previews, setPreviews] = useState<PreviewItemResponse[]>([]);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
   const [lockIdempotencyKey, setLockIdempotencyKey] = useState('');
@@ -229,31 +239,60 @@ export function AdminClient({
     };
   }, [configuredProviders.length, handleUnauthorizedResponse, initialAvailableModels]);
 
-  useEffect(() => {
-    if (loadingMode !== 'api') {
-      setElapsedSeconds(0);
-      return;
-    }
-    setElapsedSeconds(0);
-    const startedAt = Date.now();
-    const interval = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [loadingMode]);
+  const hasActiveJobs = useMemo(
+    () => jobs.some((j) => isActiveJobStatus(j.status)),
+    [jobs]
+  );
 
   useEffect(() => {
-    return () => {
-      previewAbortRef.current?.abort();
+    if (!hasActiveJobs) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const res = await fetch('/api/admin/jobs', { cache: 'no-store' });
+        if (cancelled) return;
+        if (handleUnauthorizedResponse(res)) return;
+        if (!res.ok) return;
+        const body = (await res.json().catch(() => ({}))) as {
+          jobs?: GenerationJobItem[];
+        };
+        if (!cancelled && Array.isArray(body.jobs)) {
+          setJobs(body.jobs);
+        }
+      } catch {
+        // Transient network hiccup; retry on next poll tick
+      }
     };
-  }, []);
 
-  function handleCancelGeneration() {
-    previewAbortRef.current?.abort();
+    const pollInterval = window.setInterval(() => {
+      void poll();
+    }, 3000);
+    const tickInterval = window.setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollInterval);
+      window.clearInterval(tickInterval);
+    };
+  }, [hasActiveJobs, handleUnauthorizedResponse]);
+
+  function upsertJobsIntoList(incoming: GenerationJobItem[]) {
+    setJobs((prev) => {
+      const byId = new Map(prev.map((j) => [j.id, j]));
+      for (const item of incoming) {
+        byId.set(item.id, item);
+      }
+      return Array.from(byId.values())
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, 20);
+    });
   }
 
   function selectModel(modelId: string) {
-    if (loadingMode !== null) return;
+    if (enqueuingJob || loadingMode !== null) return;
     setSelectedModels([modelId]);
   }
 
@@ -279,17 +318,14 @@ export function AdminClient({
     }
   }
 
-  async function executeApiGeneration(
+  async function enqueueGenerationJobs(
     useWebSearch: boolean,
     overrideModels?: string[]
   ) {
-    if (loadingMode !== null) return;
+    if (enqueuingJob) return;
     setApiError(null);
-    setLockError(null);
-    setFillError(null);
-    setSwapInputs({});
-    setSwapErrors({});
-    setAcknowledgedStaleWarning(false);
+    setJobNotice(null);
+    setJobsError(null);
 
     const targetModels = overrideModels ?? selectedModels;
     if (availableModels.models.length === 0) {
@@ -307,15 +343,6 @@ export function AdminClient({
       return;
     }
 
-    const isSingleModelRetryInMulti =
-      Boolean(overrideModels) &&
-      overrideModels!.length === 1 &&
-      previews.length > 1;
-    if (!isSingleModelRetryInMulti) {
-      setPreviews([]);
-      setActivePreviewIdx(0);
-    }
-
     const providers: Record<string, LlmProvider> = {};
     const apiModels: Record<string, string> = {};
     for (const modelId of targetModels) {
@@ -326,133 +353,161 @@ export function AdminClient({
       }
     }
 
-    const applyIncomingPreviews = (incoming: PreviewItemResponse[]) => {
-      if (isSingleModelRetryInMulti) {
-        const replacement = incoming[0];
-        if (replacement) {
-          setPreviews((prev) =>
-            prev.map((item) =>
-              item.model_id === overrideModels![0] ? replacement : item
-            )
-          );
-        }
-      } else {
-        setPreviews(incoming);
-        setActivePreviewIdx(0);
-      }
-      setLockIdempotencyKey(mintLockKey());
-      setSwapInputs({});
-      setSwapErrors({});
-      setFillError(null);
-      setAcknowledgedStaleWarning(false);
-    };
-
-    previewAbortRef.current?.abort();
-    const controller = new AbortController();
-    previewAbortRef.current = controller;
-
-    setLoadingMode('api');
-    setPreviewStage('Thinking & generating picks...');
+    setEnqueuingJob(true);
     setLastPreviewWithWebSearch(useWebSearch);
     try {
-      const res = await fetch('/api/portfolios/preview', {
+      const res = await fetch('/api/admin/jobs', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
-        },
-        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'api',
           prompt_text: promptText.trim(),
           models: targetModels,
           providers,
           api_models: apiModels,
           web_search_enabled: useWebSearch,
+          submission_id: activeSubmissionId,
+          idempotency_key: mintLockKey() || undefined,
         }),
       });
       if (handleUnauthorizedResponse(res)) return;
-
-      const contentType = res.headers.get('content-type') ?? '';
-      if (res.ok && contentType.includes('text/event-stream') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let receivedFinalResult = false;
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          let sepIdx = buffer.indexOf('\n\n');
-          while (sepIdx !== -1) {
-            const rawFrame = buffer.slice(0, sepIdx);
-            buffer = buffer.slice(sepIdx + 2);
-            sepIdx = buffer.indexOf('\n\n');
-
-            const dataLine = rawFrame
-              .split(/\r?\n/)
-              .find((line) => line.startsWith('data:'));
-            if (!dataLine) continue;
-
-            const jsonStr = dataLine.slice(5).trim();
-            if (!jsonStr) continue;
-            let event: PreviewStreamEvent;
-            try {
-              event = JSON.parse(jsonStr) as PreviewStreamEvent;
-            } catch {
-              continue;
-            }
-
-            if (event.type === 'stage') {
-              setPreviewStage(event.message);
-            } else if (event.type === 'result') {
-              receivedFinalResult = true;
-              applyIncomingPreviews(event.previews);
-            } else if (event.type === 'error') {
-              receivedFinalResult = true;
-              setApiError(event.error);
-            }
-          }
-        }
-
-        if (!receivedFinalResult && !controller.signal.aborted) {
-          setApiError('Connection closed before preview completed. Please retry.');
-        }
-        return;
-      }
-
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
-        previews?: PreviewItemResponse[];
+        jobs?: GenerationJobItem[];
       };
       if (!res.ok) {
-        setApiError(body.error ?? 'Failed to generate portfolio preview.');
-      } else {
-        applyIncomingPreviews(body.previews ?? []);
+        setApiError(body.error ?? 'Failed to enqueue generation job.');
+        return;
       }
-    } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof Error && err.name === 'AbortError')
-      ) {
-        setApiError('Generation cancelled.');
-      } else {
-        setApiError('Network error while generating portfolio.');
+      const created = body.jobs ?? [];
+      if (created.length > 0) {
+        upsertJobsIntoList(created);
+        setNowTickMs(Date.now());
+        setJobNotice(
+          created.some((j) => j.status === 'failed')
+            ? 'Job saved, but worker dispatch failed — check error in Active & Recent Jobs below.'
+            : `Queued ${created.length} job${created.length === 1 ? '' : 's'} on Neon Functions. You can safely leave or reload this page.`
+        );
       }
+    } catch {
+      setApiError('Network error while queuing generation job.');
     } finally {
-      if (previewAbortRef.current === controller) {
-        previewAbortRef.current = null;
-      }
-      setPreviewStage(null);
-      setLoadingMode(null);
+      setEnqueuingJob(false);
     }
+  }
+
+  async function handleRefreshJobs() {
+    if (refreshingJobs) return;
+    setRefreshingJobs(true);
+    setJobsError(null);
+    try {
+      const res = await fetch('/api/admin/jobs', { cache: 'no-store' });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        jobs?: GenerationJobItem[];
+      };
+      if (!res.ok) {
+        setJobsError(body.error ?? 'Failed to refresh jobs.');
+        return;
+      }
+      setJobs(body.jobs ?? []);
+      setNowTickMs(Date.now());
+    } catch {
+      setJobsError('Network error while refreshing jobs.');
+    } finally {
+      setRefreshingJobs(false);
+    }
+  }
+
+  async function handleCancelJob(jobId: string) {
+    if (jobActionId !== null) return;
+    setJobActionId(jobId);
+    setJobsError(null);
+    try {
+      const res = await fetch(`/api/admin/jobs/${jobId}/cancel`, {
+        method: 'POST',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        job?: GenerationJobItem;
+      };
+      if (!res.ok) {
+        setJobsError(body.error ?? 'Failed to cancel job.');
+        return;
+      }
+      if (body.job) {
+        upsertJobsIntoList([body.job]);
+      }
+    } catch {
+      setJobsError('Network error while cancelling job.');
+    } finally {
+      setJobActionId(null);
+    }
+  }
+
+  async function handleRetryJob(jobId: string) {
+    if (jobActionId !== null) return;
+    setJobActionId(jobId);
+    setJobsError(null);
+    try {
+      const res = await fetch(`/api/admin/jobs/${jobId}/retry`, {
+        method: 'POST',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        job?: GenerationJobItem;
+      };
+      if (body.job) {
+        upsertJobsIntoList([body.job]);
+        setNowTickMs(Date.now());
+      }
+      if (!res.ok) {
+        setJobsError(body.error ?? 'Failed to retry job.');
+      }
+    } catch {
+      setJobsError('Network error while retrying job.');
+    } finally {
+      setJobActionId(null);
+    }
+  }
+
+  function handleLoadJobPreview(job: GenerationJobItem) {
+    if (!job.preview_json) return;
+    const note =
+      job.web_search_enabled && job.actual_web_search_used === false
+        ? 'Generated without live web search (unsupported or unused by provider).'
+        : undefined;
+    setPreviews([
+      {
+        model_id: job.model_id,
+        status: 'ok',
+        preview: job.preview_json,
+        ...(note ? { note } : {}),
+      },
+    ]);
+    setActivePreviewIdx(0);
+    setLockIdempotencyKey(mintLockKey());
+    setSwapInputs({});
+    setSwapErrors({});
+    setFillError(null);
+    setLockError(null);
+    setAcknowledgedStaleWarning(false);
+    if (job.submission_id) {
+      setActiveSubmissionId(job.submission_id);
+    }
+    window.setTimeout(() => {
+      previewCardRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 50);
   }
 
   async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    await executeApiGeneration(webSearchEnabled);
+    await enqueueGenerationJobs(webSearchEnabled);
   }
 
   async function handleManualValidate() {
@@ -1260,52 +1315,24 @@ export function AdminClient({
                 </p>
               ) : null}
 
-              <div className="space-y-3 pt-1">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                  <button
-                    type="submit"
-                    disabled={
-                      loadingMode !== null ||
-                      loadingModels ||
-                      availableModels.models.length === 0
-                    }
-                    className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
-                  >
-                    {loadingMode === 'api'
-                      ? `Generating... ${elapsedSeconds}s`
-                      : 'Generate Portfolio'}
-                  </button>
+              {jobNotice ? (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                  {jobNotice}
+                </p>
+              ) : null}
 
-                  {loadingMode === 'api' ? (
-                    <button
-                      type="button"
-                      onClick={handleCancelGeneration}
-                      className="min-h-[44px] w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 sm:h-9 sm:min-h-0 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:border-zinc-600 dark:hover:text-zinc-50"
-                    >
-                      Cancel
-                    </button>
-                  ) : null}
-                </div>
-
-                {loadingMode === 'api' ? (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/60"
-                  >
-                    <div className="flex items-center justify-between gap-3 text-xs">
-                      <span className="truncate text-zinc-700 dark:text-zinc-300">
-                        {previewStage ?? 'Thinking & generating picks...'}
-                      </span>
-                      <span className="shrink-0 font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
-                        {elapsedSeconds}s
-                      </span>
-                    </div>
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800">
-                      <div className="h-full w-2/5 animate-pulse rounded-full bg-zinc-900 dark:bg-zinc-100" />
-                    </div>
-                  </div>
-                ) : null}
+              <div className="pt-1">
+                <button
+                  type="submit"
+                  disabled={
+                    enqueuingJob ||
+                    loadingModels ||
+                    availableModels.models.length === 0
+                  }
+                  className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
+                >
+                  {enqueuingJob ? 'Queuing...' : 'Generate Portfolio'}
+                </button>
               </div>
             </form>
           ) : (
@@ -1384,9 +1411,162 @@ export function AdminClient({
           )}
         </section>
 
+        {/* Active & Recent Jobs Tray */}
+        {jobs.length > 0 || jobsError ? (
+          <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
+                  Active &amp; Recent Jobs
+                </h2>
+                {hasActiveJobs ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                    Live
+                  </span>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                disabled={refreshingJobs}
+                onClick={handleRefreshJobs}
+                className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                {refreshingJobs ? 'Refreshing...' : 'Refresh'}
+              </button>
+            </div>
+
+            {jobsError ? (
+              <p className="mt-3 text-xs text-rose-700 dark:text-rose-400">
+                {jobsError}
+              </p>
+            ) : null}
+
+            <div className="mt-4 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
+              {jobs.map((job) => {
+                const active = isActiveJobStatus(job.status);
+                const liveElapsedMs = active
+                  ? Math.max(
+                      job.elapsed_ms ?? 0,
+                      nowTickMs -
+                        new Date(job.started_at ?? job.created_at).getTime()
+                    )
+                  : (job.elapsed_ms ?? 0);
+                const elapsedSecs = Math.max(0, Math.round(liveElapsedMs / 1000));
+                const statusBadgeClass =
+                  job.status === 'completed'
+                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-500/20'
+                    : job.status === 'failed'
+                      ? 'bg-rose-50 text-rose-700 ring-rose-600/15 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-500/20'
+                      : job.status === 'cancelled'
+                        ? 'bg-zinc-100 text-zinc-500 ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/80'
+                        : 'bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/20';
+
+                return (
+                  <div key={job.id} className="space-y-2 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-medium text-zinc-950 dark:text-zinc-50">
+                          {formatModelLabel(job.model_id)}
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ring-1 ring-inset ${statusBadgeClass}`}
+                        >
+                          {job.status}
+                        </span>
+                        <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                          {job.api_model}
+                        </span>
+                      </div>
+
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                        {formatTimestampCompact(job.created_at)}
+                      </span>
+                    </div>
+
+                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                      {job.prompt_text}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <span>{job.progress_stage ?? job.status}</span>
+                      <span>· {elapsedSecs}s</span>
+                      <span>· {job.thought_chunks_count} thoughts</span>
+                      <span>· {job.output_chars.toLocaleString()} chars</span>
+                      <span>· {job.search_queries_count} searches</span>
+                      {job.web_search_enabled &&
+                      job.actual_web_search_used === false ? (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          · no web search used
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {job.error_message ? (
+                      <p className="text-xs text-rose-700 dark:text-rose-400">
+                        {job.error_code ? `${job.error_code}: ` : ''}
+                        {job.error_message}
+                      </p>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {job.status === 'completed' && job.preview_json ? (
+                        <button
+                          type="button"
+                          onClick={() => handleLoadJobPreview(job)}
+                          className="inline-flex min-h-[40px] items-center rounded-lg bg-zinc-950 px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 sm:h-7 sm:min-h-0 dark:bg-zinc-100 dark:text-zinc-950"
+                        >
+                          Load Preview
+                        </button>
+                      ) : null}
+
+                      {active ? (
+                        <button
+                          type="button"
+                          disabled={
+                            jobActionId === job.id || job.cancel_requested
+                          }
+                          onClick={() => handleCancelJob(job.id)}
+                          className="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 sm:h-7 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-600 dark:hover:text-zinc-50"
+                        >
+                          {job.cancel_requested ? 'Cancelling...' : 'Cancel'}
+                        </button>
+                      ) : null}
+
+                      {job.status === 'failed' || job.status === 'cancelled' ? (
+                        <button
+                          type="button"
+                          disabled={jobActionId === job.id}
+                          onClick={() => handleRetryJob(job.id)}
+                          title={
+                            job.has_raw_llm_output
+                              ? 'Skips LLM call and resumes from saved raw output'
+                              : 'Retries generation from scratch'
+                          }
+                          className="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-7 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                        >
+                          {jobActionId === job.id
+                            ? 'Retrying...'
+                            : job.has_raw_llm_output
+                              ? 'Retry Stage'
+                              : 'Retry'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
         {/* Card 2: Validation Preview */}
         {previews.length > 0 ? (
-          <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <section
+            ref={previewCardRef}
+            className="scroll-mt-20 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
                 Validation Preview
@@ -1430,15 +1610,15 @@ export function AdminClient({
                 ) ? (
                   <button
                     type="button"
-                    disabled={loadingMode !== null}
+                    disabled={enqueuingJob}
                     onClick={() => {
                       setWebSearchEnabled(false);
-                      void executeApiGeneration(false, [activePreview.model_id]);
+                      void enqueueGenerationJobs(false, [activePreview.model_id]);
                     }}
                     className="min-h-[44px] w-full shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-8 sm:min-h-0 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
                   >
-                    {loadingMode === 'api'
-                      ? `Retrying... ${elapsedSeconds}s`
+                    {enqueuingJob
+                      ? 'Queuing...'
                       : 'Retry without Web Search (High Thinking)'}
                   </button>
                 ) : null}

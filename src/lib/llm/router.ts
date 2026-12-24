@@ -35,8 +35,14 @@ export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 export const LLM_REQUEST_TIMEOUT_MS = 210_000;
 export const LLM_REPLACEMENT_TIMEOUT_MS = 120_000;
 export const LLM_REPAIR_TIMEOUT_MS = 35_000;
+export const LLM_WORKER_HARD_TIMEOUT_MS = 720_000; // 12 minutes
+export const LLM_WORKER_IDLE_TIMEOUT_MS = 180_000; // 3 minutes without chunks
+export const LLM_WORKER_REPAIR_TIMEOUT_MS = 45_000;
 export const LLM_OUTPUT_MAX_TOKENS = 16384;
+export const LLM_ANTHROPIC_MAX_TOKENS = 32768;
+export const LLM_OPENAI_MAX_OUTPUT_TOKENS = 32768;
 export const LLM_GOOGLE_MAX_OUTPUT_TOKENS = 32768;
+export const LLM_ANTHROPIC_PAUSE_TURN_MAX = 3;
 
 export const LLM_GATEWAY_TIMEOUT_MESSAGE =
   'Google API returned 504 Gateway Timeout while running High Thinking + Web Search. Retry once, disable Web Search (keeps High Thinking), or try Gemini 4 Neon.';
@@ -45,6 +51,11 @@ export const LLM_LOCAL_TIMEOUT_MESSAGE =
   'Request timed out after 210s waiting for provider response.';
 
 export const LLM_TIMEOUT_ERROR_MESSAGE = LLM_LOCAL_TIMEOUT_MESSAGE;
+
+export function formatElapsedTimeoutMessage(elapsedMs: number): string {
+  const secs = Math.max(1, Math.round(elapsedMs / 1000));
+  return `Request timed out after ${secs}s waiting for provider response.`;
+}
 
 export class LlmGatewayTimeoutError extends Error {
   readonly kind = 'gateway_timeout' as const;
@@ -77,7 +88,18 @@ export class LlmTruncatedError extends Error {
 export interface ProviderMetadata {
   finishReason?: string;
   truncated?: boolean;
+  actualWebSearchUsed?: boolean;
 }
+
+export type ProviderTelemetryEvent =
+  | { type: 'chunk'; isThought: boolean; textChars: number }
+  | { type: 'search_query'; query: string }
+  | {
+      type: 'meta';
+      finishReason?: string;
+      truncated?: boolean;
+      actualWebSearchUsed?: boolean;
+    };
 
 export interface LlmGenerationRequest {
   promptText: string;
@@ -131,16 +153,21 @@ export interface ProviderCallInput {
   userPrompt: string;
   webSearchEnabled: boolean;
   disableThinking?: boolean;
+  includeThoughts?: boolean;
   timeoutMs?: number;
+  idleTimeoutMs?: number;
   signal?: AbortSignal;
   onNotice?: (message: string) => void;
   onMetadata?: (meta: ProviderMetadata) => void;
+  onTelemetry?: (event: ProviderTelemetryEvent) => void;
 }
 
 export interface ProviderCallOutput {
   text: string;
   finishReason?: string;
   truncated?: boolean;
+  actualWebSearchUsed?: boolean;
+  searchQueries?: string[];
 }
 
 export type ProviderCaller = (
@@ -256,7 +283,7 @@ export function buildSystemPrompt(
   ].join('\n');
 }
 
-function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
+export function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
   return [
     'You are a strict JSON repair formatter.',
     'Do NOT perform web searches or add extra explanation.',
@@ -266,7 +293,7 @@ function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
   ].join('\n');
 }
 
-function buildJsonRepairUserPrompt(
+export function buildJsonRepairUserPrompt(
   originalPrompt: string,
   malformedOutput: string,
   validationError: string
@@ -280,15 +307,54 @@ function buildJsonRepairUserPrompt(
   ].join('\n\n');
 }
 
+export function stripTrailingJsonCommas(jsonText: string): string {
+  let out = '';
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < jsonText.length; i++) {
+    const ch = jsonText[i];
+    if (inString) {
+      out += ch;
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < jsonText.length && /\s/.test(jsonText[j])) j++;
+      if (jsonText[j] === '}' || jsonText[j] === ']') {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function extractJsonObjectText(rawText: string): string {
-  const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced ? fenced[1] : rawText).trim();
+  const fencedMatches = Array.from(
+    rawText.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)
+  );
+  const candidate =
+    fencedMatches.length > 0
+      ? fencedMatches[fencedMatches.length - 1][1].trim()
+      : rawText.trim();
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start === -1 || end === -1 || end <= start) {
     throw new Error('Response does not contain a JSON object.');
   }
-  return candidate.slice(start, end + 1);
+  return stripTrailingJsonCommas(candidate.slice(start, end + 1));
 }
 
 export function enforceWordLimit(text: string, maxWords: number): string {
@@ -323,6 +389,9 @@ export interface GoogleStreamChunkLike {
   text?: string;
   candidates?: Array<{
     finishReason?: unknown;
+    groundingMetadata?: {
+      webSearchQueries?: string[];
+    };
     content?: {
       parts?: Array<{ text?: string; thought?: boolean }>;
     };
@@ -352,6 +421,26 @@ export function isGemini25Model(apiModel: string): boolean {
   return /^gemini-2\.5/i.test(apiModel.trim());
 }
 
+export function isAnthropicAdaptiveThinkingModel(apiModel: string): boolean {
+  return /claude-(?:opus-4[-.]6|sonnet-4[-.]6|fable-5|opus-5|sonnet-5)/i.test(
+    apiModel.trim()
+  );
+}
+
+export function isOpenAiReasoningModel(apiModel: string): boolean {
+  return /^(?:o[134](?:\b|-)|gpt-5(?:\b|-))/i.test(apiModel.trim());
+}
+
+export function isOfficialOpenAiBaseUrl(baseUrl: string | undefined): boolean {
+  if (!baseUrl || !baseUrl.trim()) return true;
+  try {
+    const host = new URL(baseUrl.trim()).hostname.toLowerCase();
+    return host === 'api.openai.com';
+  } catch {
+    return false;
+  }
+}
+
 function composeAbortSignal(
   timeoutMs: number,
   externalSignal?: AbortSignal
@@ -369,17 +458,18 @@ export function buildGoogleGenerateConfig(
   const timeoutMs = input.timeoutMs ?? LLM_REQUEST_TIMEOUT_MS;
   const isV34 = isGemini3Or4Model(input.apiModel);
   const isV25 = isGemini25Model(input.apiModel);
+  const includeThoughts = Boolean(input.includeThoughts);
 
   let thinkingConfig: GenerateContentConfig['thinkingConfig'];
   if (includeThinkingConfig && !input.disableThinking) {
     if (isV34) {
       thinkingConfig = {
         thinkingLevel: ThinkingLevel.HIGH,
-        includeThoughts: false,
+        includeThoughts,
       };
     } else if (isV25) {
       thinkingConfig = {
-        includeThoughts: false,
+        includeThoughts,
       };
     }
   }
@@ -396,17 +486,121 @@ export function buildGoogleGenerateConfig(
   };
 }
 
+function createIdleWatchdog(
+  idleTimeoutMs: number | undefined,
+  onIdle: () => void
+): { reset: () => void; clear: () => void } {
+  if (!idleTimeoutMs || idleTimeoutMs <= 0) {
+    return { reset: () => {}, clear: () => {} };
+  }
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(
+    onIdle,
+    idleTimeoutMs
+  );
+  return {
+    reset: () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(onIdle, idleTimeoutMs);
+    },
+    clear: () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
+function createStreamAbortController(
+  externalSignal?: AbortSignal
+): {
+  controller: AbortController;
+  cleanup: () => void;
+  markIdleTimedOut: () => void;
+  didIdleTimeout: () => boolean;
+} {
+  const controller = new AbortController();
+  let idleTimedOut = false;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  return {
+    controller,
+    cleanup: () => {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+    markIdleTimedOut: () => {
+      idleTimedOut = true;
+      const err = new LlmTimeoutError(
+        'Stream stalled with no chunks received before idle watchdog deadline.'
+      );
+      controller.abort(err);
+    },
+    didIdleTimeout: () => idleTimedOut,
+  };
+}
+
 export async function collectGoogleStreamText(
-  stream: AsyncIterable<GoogleStreamChunkLike>
-): Promise<{ text: string; finishReason?: string; truncated: boolean }> {
+  stream: AsyncIterable<GoogleStreamChunkLike>,
+  onTelemetry?: (event: ProviderTelemetryEvent) => void,
+  onChunkActivity?: () => void
+): Promise<{
+  text: string;
+  finishReason?: string;
+  truncated: boolean;
+  searchQueries: string[];
+}> {
   let text = '';
   let finishReason: string | undefined;
+  const searchQueries = new Set<string>();
+
   for await (const chunk of stream) {
-    const chunkText = extractGoogleChunkText(chunk);
-    if (chunkText) {
-      text += chunkText;
+    onChunkActivity?.();
+    const candidate = chunk.candidates?.[0];
+    const parts = candidate?.content?.parts;
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        if (part.thought) {
+          onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+          continue;
+        }
+        if (typeof part.text === 'string' && part.text.length > 0) {
+          text += part.text;
+          onTelemetry?.({
+            type: 'chunk',
+            isThought: false,
+            textChars: part.text.length,
+          });
+        }
+      }
+    } else if (typeof chunk.text === 'string' && chunk.text.length > 0) {
+      text += chunk.text;
+      onTelemetry?.({
+        type: 'chunk',
+        isThought: false,
+        textChars: chunk.text.length,
+      });
     }
-    const reason = chunk.candidates?.[0]?.finishReason;
+
+    const queries = candidate?.groundingMetadata?.webSearchQueries;
+    if (Array.isArray(queries)) {
+      for (const q of queries) {
+        const trimmed = q.trim();
+        if (trimmed && !searchQueries.has(trimmed)) {
+          searchQueries.add(trimmed);
+          onTelemetry?.({ type: 'search_query', query: trimmed });
+        }
+      }
+    }
+
+    const reason = candidate?.finishReason;
     if (reason) {
       finishReason = String(reason);
     }
@@ -415,6 +609,7 @@ export async function collectGoogleStreamText(
     text,
     finishReason,
     truncated: finishReason === 'MAX_TOKENS',
+    searchQueries: Array.from(searchQueries),
   };
 }
 
@@ -426,14 +621,22 @@ export interface OpenAiStreamChunkLike {
 }
 
 export async function collectOpenAiStreamText(
-  stream: AsyncIterable<OpenAiStreamChunkLike>
+  stream: AsyncIterable<OpenAiStreamChunkLike>,
+  onTelemetry?: (event: ProviderTelemetryEvent) => void,
+  onChunkActivity?: () => void
 ): Promise<{ text: string; finishReason?: string; truncated: boolean }> {
   let text = '';
   let rawFinishReason: string | undefined;
   for await (const chunk of stream) {
+    onChunkActivity?.();
     const choice = chunk.choices?.[0];
     if (choice?.delta?.content) {
       text += choice.delta.content;
+      onTelemetry?.({
+        type: 'chunk',
+        isThought: false,
+        textChars: choice.delta.content.length,
+      });
     }
     if (choice?.finish_reason) {
       rawFinishReason = choice.finish_reason;
@@ -444,6 +647,102 @@ export async function collectOpenAiStreamText(
     text,
     finishReason: truncated ? 'MAX_TOKENS' : rawFinishReason,
     truncated,
+  };
+}
+
+export interface OpenAiResponseStreamEventLike {
+  type: string;
+  delta?: string;
+  item?: {
+    type?: string;
+    action?: {
+      type?: string;
+      query?: string;
+      queries?: string[];
+    };
+  };
+  response?: {
+    status?: string;
+    incomplete_details?: { reason?: string | null } | null;
+  };
+}
+
+export async function collectOpenAiResponsesStream(
+  stream: AsyncIterable<OpenAiResponseStreamEventLike>,
+  onTelemetry?: (event: ProviderTelemetryEvent) => void,
+  onChunkActivity?: () => void
+): Promise<{
+  text: string;
+  finishReason?: string;
+  truncated: boolean;
+  actualWebSearchUsed: boolean;
+  searchQueries: string[];
+}> {
+  let text = '';
+  let finishReason: string | undefined;
+  let truncated = false;
+  let actualWebSearchUsed = false;
+  const searchQueries = new Set<string>();
+
+  for await (const event of stream) {
+    onChunkActivity?.();
+    if (event.type === 'response.output_text.delta' && event.delta) {
+      text += event.delta;
+      onTelemetry?.({
+        type: 'chunk',
+        isThought: false,
+        textChars: event.delta.length,
+      });
+    } else if (
+      event.type === 'response.reasoning_text.delta' ||
+      event.type === 'response.reasoning_summary_text.delta'
+    ) {
+      onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+    } else if (
+      event.type === 'response.web_search_call.in_progress' ||
+      event.type === 'response.web_search_call.searching' ||
+      event.type === 'response.web_search_call.completed'
+    ) {
+      actualWebSearchUsed = true;
+    } else if (
+      event.type === 'response.output_item.done' &&
+      event.item?.type === 'web_search_call'
+    ) {
+      actualWebSearchUsed = true;
+      const action = event.item.action;
+      if (action?.query?.trim()) {
+        const q = action.query.trim();
+        if (!searchQueries.has(q)) {
+          searchQueries.add(q);
+          onTelemetry?.({ type: 'search_query', query: q });
+        }
+      }
+      if (Array.isArray(action?.queries)) {
+        for (const rawQ of action.queries) {
+          const q = rawQ.trim();
+          if (q && !searchQueries.has(q)) {
+            searchQueries.add(q);
+            onTelemetry?.({ type: 'search_query', query: q });
+          }
+        }
+      }
+    } else if (event.type === 'response.incomplete') {
+      const reason = event.response?.incomplete_details?.reason;
+      truncated = reason === 'max_output_tokens';
+      finishReason = truncated ? 'MAX_TOKENS' : reason ?? 'incomplete';
+    } else if (event.type === 'response.completed') {
+      if (!finishReason) {
+        finishReason = 'STOP';
+      }
+    }
+  }
+
+  return {
+    text,
+    finishReason,
+    truncated,
+    actualWebSearchUsed,
+    searchQueries: Array.from(searchQueries),
   };
 }
 
@@ -500,249 +799,527 @@ function isThinkingConfigRejectedError(err: unknown): boolean {
   );
 }
 
+function isAnthropicThinkingRejectedError(err: unknown): boolean {
+  const status = getErrorHttpStatus(err);
+  if (status !== 400) return false;
+  const msg = formatProviderErrorMessage(err);
+  return /thinking|adaptive|budget_tokens|temperature|max_tokens/i.test(msg);
+}
+
 export async function defaultProviderCaller(
   input: ProviderCallInput
-): Promise<string> {
+): Promise<ProviderCallOutput> {
   const timeoutMs = input.timeoutMs ?? LLM_REQUEST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const streamCtrl = createStreamAbortController(input.signal);
+  const watchdog = createIdleWatchdog(input.idleTimeoutMs, () => {
+    streamCtrl.markIdleTimedOut();
+  });
+  const combinedSignal = streamCtrl.controller.signal;
 
-  if (input.provider === 'google') {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error('GEMINI_API_KEY is not configured.');
-    }
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { timeout: timeoutMs },
-    });
+  const cleanup = () => {
+    watchdog.clear();
+    streamCtrl.cleanup();
+  };
 
-    const runGoogleStream = async (useThinkingConfig: boolean) => {
-      const config = buildGoogleGenerateConfig(input, useThinkingConfig);
-      const stream = await ai.models.generateContentStream({
-        model: input.apiModel,
-        contents: input.userPrompt,
-        config,
-      });
-      return collectGoogleStreamText(stream);
-    };
-
-    const initialThinking =
-      !input.disableThinking &&
-      (isGemini3Or4Model(input.apiModel) || isGemini25Model(input.apiModel));
-
-    let assembled;
-    try {
-      assembled = await runGoogleStream(initialThinking);
-    } catch (err) {
-      if (initialThinking && isThinkingConfigRejectedError(err)) {
-        assembled = await runGoogleStream(false);
-        input.onNotice?.(
-          `Model ${input.apiModel} rejected thinkingConfig (400); retried without thinkingConfig.`
-        );
-      } else {
-        throw err;
+  try {
+    if (input.provider === 'google') {
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        throw new Error('GEMINI_API_KEY is not configured.');
       }
-    }
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { timeout: timeoutMs },
+      });
 
-    if (assembled.finishReason) {
+      const runGoogleStream = async (useThinkingConfig: boolean) => {
+        const config = buildGoogleGenerateConfig(
+          { ...input, signal: combinedSignal },
+          useThinkingConfig
+        );
+        const stream = await ai.models.generateContentStream({
+          model: input.apiModel,
+          contents: input.userPrompt,
+          config,
+        });
+        return collectGoogleStreamText(
+          stream,
+          input.onTelemetry,
+          watchdog.reset
+        );
+      };
+
+      const initialThinking =
+        !input.disableThinking &&
+        (isGemini3Or4Model(input.apiModel) || isGemini25Model(input.apiModel));
+
+      let assembled;
+      try {
+        assembled = await runGoogleStream(initialThinking);
+      } catch (err) {
+        if (initialThinking && isThinkingConfigRejectedError(err)) {
+          assembled = await runGoogleStream(false);
+          input.onNotice?.(
+            `Model ${input.apiModel} rejected thinkingConfig (400); retried without thinkingConfig.`
+          );
+        } else {
+          throw err;
+        }
+      }
+
+      const actualWebSearchUsed =
+        input.webSearchEnabled && assembled.searchQueries.length > 0;
       input.onMetadata?.({
         finishReason: assembled.finishReason,
         truncated: assembled.truncated,
+        actualWebSearchUsed,
       });
-    }
-    if (!assembled.text.trim()) {
-      if (assembled.truncated) {
-        throw new LlmTruncatedError(
-          'Google GenAI reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+      input.onTelemetry?.({
+        type: 'meta',
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed,
+      });
+      if (!assembled.text.trim()) {
+        if (assembled.truncated) {
+          throw new LlmTruncatedError(
+            'Google GenAI reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+          );
+        }
+        throw new Error(
+          assembled.finishReason && assembled.finishReason !== 'STOP'
+            ? `Google GenAI returned an empty response (finishReason: ${assembled.finishReason}).`
+            : 'Google GenAI returned an empty response.'
         );
       }
-      throw new Error(
-        assembled.finishReason && assembled.finishReason !== 'STOP'
-          ? `Google GenAI returned an empty response (finishReason: ${assembled.finishReason}).`
-          : 'Google GenAI returned an empty response.'
-      );
+      return {
+        text: assembled.text,
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed,
+        searchQueries: assembled.searchQueries,
+      };
     }
-    return assembled.text;
-  }
 
-  if (input.provider === 'anthropic') {
-    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error('ANTHROPIC_API_KEY is not configured.');
-    }
-    const client = new Anthropic({
-      apiKey,
-      timeout: timeoutMs,
-    });
-    const stream = client.messages.stream(
-      {
-        model: input.apiModel,
-        max_tokens: LLM_OUTPUT_MAX_TOKENS,
-        system: input.systemPrompt,
-        messages: [{ role: 'user', content: input.userPrompt }],
-        ...(input.webSearchEnabled
-          ? {
-              tools: [
-                {
-                  type: 'web_search_20250305',
-                  name: 'web_search',
-                  max_uses: 5,
-                },
-              ],
-            }
-          : {}),
-      },
-      {
+    if (input.provider === 'anthropic') {
+      const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+      if (!apiKey) {
+        throw new Error('ANTHROPIC_API_KEY is not configured.');
+      }
+      const client = new Anthropic({
+        apiKey,
         timeout: timeoutMs,
-        signal: composeAbortSignal(timeoutMs, input.signal),
-      }
-    );
+      });
 
-    const message = await stream.finalMessage();
-    const assembled = extractAnthropicMessageText(message);
-    if (assembled.finishReason) {
+      const runAnthropicWithConfig = async (
+        thinkingMode: 'adaptive' | 'enabled' | 'none',
+        maxTokens: number
+      ): Promise<ProviderCallOutput> => {
+        const messages: Anthropic.MessageParam[] = [
+          { role: 'user', content: input.userPrompt },
+        ];
+        const allTextChunks: string[] = [];
+        const searchQueries = new Set<string>();
+        let actualWebSearchUsed = false;
+        let finalStopReason: string | undefined;
+        let truncated = false;
+
+        for (let turn = 0; turn <= LLM_ANTHROPIC_PAUSE_TURN_MAX; turn++) {
+          const thinkingParam: Anthropic.ThinkingConfigParam | undefined =
+            thinkingMode === 'adaptive'
+              ? { type: 'adaptive', display: 'summarized' }
+              : thinkingMode === 'enabled'
+                ? {
+                    type: 'enabled',
+                    budget_tokens: Math.max(1024, Math.min(16384, maxTokens - 4096)),
+                  }
+                : undefined;
+
+          const stream = client.messages.stream(
+            {
+              model: input.apiModel,
+              max_tokens: maxTokens,
+              ...(thinkingParam
+                ? { thinking: thinkingParam }
+                : { temperature: 0.1 }),
+              system: input.systemPrompt,
+              messages,
+              ...(input.webSearchEnabled
+                ? {
+                    tools: [
+                      {
+                        type: 'web_search_20250305',
+                        name: 'web_search',
+                        max_uses: 5,
+                      },
+                    ],
+                  }
+                : {}),
+            },
+            {
+              timeout: timeoutMs,
+              signal: composeAbortSignal(timeoutMs, combinedSignal),
+            }
+          );
+
+          for await (const event of stream) {
+            watchdog.reset();
+            if (event.type === 'content_block_delta') {
+              if (event.delta.type === 'thinking_delta') {
+                input.onTelemetry?.({
+                  type: 'chunk',
+                  isThought: true,
+                  textChars: 0,
+                });
+              } else if (
+                event.delta.type === 'text_delta' &&
+                event.delta.text.length > 0
+              ) {
+                input.onTelemetry?.({
+                  type: 'chunk',
+                  isThought: false,
+                  textChars: event.delta.text.length,
+                });
+              }
+            }
+          }
+
+          const message = await stream.finalMessage();
+          for (const block of message.content) {
+            if (block.type === 'server_tool_use' && block.name === 'web_search') {
+              actualWebSearchUsed = true;
+              const rawInput = block.input as { query?: unknown } | null;
+              if (typeof rawInput?.query === 'string' && rawInput.query.trim()) {
+                const q = rawInput.query.trim();
+                if (!searchQueries.has(q)) {
+                  searchQueries.add(q);
+                  input.onTelemetry?.({ type: 'search_query', query: q });
+                }
+              }
+            }
+          }
+
+          const assembled = extractAnthropicMessageText(message);
+          if (assembled.text) {
+            allTextChunks.push(assembled.text);
+          }
+          finalStopReason = assembled.finishReason;
+          truncated = assembled.truncated;
+
+          if (
+            message.stop_reason === 'pause_turn' &&
+            turn < LLM_ANTHROPIC_PAUSE_TURN_MAX
+          ) {
+            messages.push({
+              role: 'assistant',
+              content: message.content as Anthropic.ContentBlockParam[],
+            });
+            continue;
+          }
+          break;
+        }
+
+        const combinedText = allTextChunks.join('\n').trim();
+        return {
+          text: combinedText,
+          finishReason: finalStopReason,
+          truncated,
+          actualWebSearchUsed,
+          searchQueries: Array.from(searchQueries),
+        };
+      };
+
+      const initialMode: 'adaptive' | 'enabled' | 'none' = input.disableThinking
+        ? 'none'
+        : isAnthropicAdaptiveThinkingModel(input.apiModel)
+          ? 'adaptive'
+          : 'enabled';
+      const initialMaxTokens = input.disableThinking
+        ? LLM_OUTPUT_MAX_TOKENS
+        : LLM_ANTHROPIC_MAX_TOKENS;
+
+      let out: ProviderCallOutput;
+      try {
+        out = await runAnthropicWithConfig(initialMode, initialMaxTokens);
+      } catch (err) {
+        if (initialMode !== 'none' && isAnthropicThinkingRejectedError(err)) {
+          if (initialMode === 'adaptive') {
+            try {
+              out = await runAnthropicWithConfig('enabled', initialMaxTokens);
+              input.onNotice?.(
+                `Anthropic model ${input.apiModel} rejected adaptive thinking; fell back to extended thinking.`
+              );
+            } catch (secondErr) {
+              if (isAnthropicThinkingRejectedError(secondErr)) {
+                out = await runAnthropicWithConfig('none', LLM_OUTPUT_MAX_TOKENS);
+                input.onNotice?.(
+                  `Anthropic model ${input.apiModel} rejected thinking config; retried without thinking.`
+                );
+              } else {
+                throw secondErr;
+              }
+            }
+          } else {
+            out = await runAnthropicWithConfig('none', LLM_OUTPUT_MAX_TOKENS);
+            input.onNotice?.(
+              `Anthropic model ${input.apiModel} rejected thinking config; retried without thinking.`
+            );
+          }
+        } else {
+          throw err;
+        }
+      }
+
+      input.onMetadata?.({
+        finishReason: out.finishReason,
+        truncated: out.truncated,
+        actualWebSearchUsed: out.actualWebSearchUsed,
+      });
+      input.onTelemetry?.({
+        type: 'meta',
+        finishReason: out.finishReason,
+        truncated: out.truncated,
+        actualWebSearchUsed: out.actualWebSearchUsed,
+      });
+      if (!out.text) {
+        if (out.truncated) {
+          throw new LlmTruncatedError(
+            'Anthropic reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+          );
+        }
+        throw new Error('Anthropic returned an empty text response.');
+      }
+      return out;
+    }
+
+    if (input.provider === 'openrouter') {
+      const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+      if (!apiKey) {
+        throw new Error('OPENROUTER_API_KEY is not configured.');
+      }
+      const client = new OpenAI({
+        apiKey,
+        baseURL: 'https://openrouter.ai/api/v1',
+        timeout: timeoutMs,
+        defaultHeaders: {
+          'X-Title': 'AI Portfolio Benchmark',
+        },
+      });
+      const effectiveModel =
+        input.webSearchEnabled && !input.apiModel.endsWith(':online')
+          ? `${input.apiModel}:online`
+          : input.apiModel;
+
+      const runChatStream = async (modelName: string) => {
+        const stream = await client.chat.completions.create(
+          {
+            model: modelName,
+            stream: true,
+            temperature: 0.1,
+            max_tokens: LLM_OUTPUT_MAX_TOKENS,
+            messages: [
+              { role: 'system', content: input.systemPrompt },
+              { role: 'user', content: input.userPrompt },
+            ],
+          },
+          {
+            timeout: timeoutMs,
+            signal: composeAbortSignal(timeoutMs, combinedSignal),
+          }
+        );
+        return collectOpenAiStreamText(
+          stream,
+          input.onTelemetry,
+          watchdog.reset
+        );
+      };
+
+      let usedFallbackWithoutOnline = false;
+      let assembled;
+      try {
+        assembled = await runChatStream(effectiveModel);
+      } catch (err) {
+        if (effectiveModel !== input.apiModel && isOnlineUnsupportedError(err)) {
+          try {
+            assembled = await runChatStream(input.apiModel);
+            usedFallbackWithoutOnline = true;
+            input.onNotice?.(
+              `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`
+            );
+          } catch (retryErr) {
+            throw new Error(
+              `OpenRouter :online unsupported and fallback "${input.apiModel}" failed: ${formatProviderErrorMessage(retryErr)}`
+            );
+          }
+        } else {
+          throw err;
+        }
+      }
+
+      const actualWebSearchUsed =
+        input.webSearchEnabled && !usedFallbackWithoutOnline;
       input.onMetadata?.({
         finishReason: assembled.finishReason,
         truncated: assembled.truncated,
+        actualWebSearchUsed,
       });
-    }
-    if (!assembled.text) {
-      if (assembled.truncated) {
-        throw new LlmTruncatedError(
-          'Anthropic reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
-        );
+      input.onTelemetry?.({
+        type: 'meta',
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed,
+      });
+      if (!assembled.text.trim()) {
+        if (assembled.truncated) {
+          throw new LlmTruncatedError(
+            'OpenRouter reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
+          );
+        }
+        throw new Error('OpenRouter returned an empty completion.');
       }
-      throw new Error('Anthropic returned an empty text response.');
+      return {
+        text: assembled.text,
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed,
+        searchQueries: [],
+      };
     }
-    return assembled.text;
-  }
 
-  if (input.provider === 'openrouter') {
-    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error('OPENROUTER_API_KEY is not configured.');
+    const openaiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!openaiKey) {
+      throw new Error('OPENAI_API_KEY is not configured.');
     }
-    const client = new OpenAI({
-      apiKey,
-      baseURL: 'https://openrouter.ai/api/v1',
+    const baseUrl = process.env.OPENAI_BASE_URL?.trim() || undefined;
+    const isOfficialOpenAi = isOfficialOpenAiBaseUrl(baseUrl);
+    const openaiClient = new OpenAI({
+      apiKey: openaiKey,
+      baseURL: baseUrl,
       timeout: timeoutMs,
-      defaultHeaders: {
-        'X-Title': 'AI Portfolio Benchmark',
-      },
     });
-    const effectiveModel =
-      input.webSearchEnabled && !input.apiModel.endsWith(':online')
-        ? `${input.apiModel}:online`
-        : input.apiModel;
+    const isReasoningModel = isOpenAiReasoningModel(input.apiModel);
 
-    const runChatStream = async (modelName: string) => {
-      const stream = await client.chat.completions.create(
+    if (isOfficialOpenAi) {
+      const stream = await openaiClient.responses.create(
         {
-          model: modelName,
+          model: input.apiModel,
           stream: true,
-          temperature: 0.1,
-          max_tokens: LLM_OUTPUT_MAX_TOKENS,
-          messages: [
-            { role: 'system', content: input.systemPrompt },
-            { role: 'user', content: input.userPrompt },
-          ],
+          instructions: input.systemPrompt,
+          input: input.userPrompt,
+          max_output_tokens: input.disableThinking
+            ? LLM_OUTPUT_MAX_TOKENS
+            : LLM_OPENAI_MAX_OUTPUT_TOKENS,
+          ...(isReasoningModel && !input.disableThinking
+            ? { reasoning: { effort: 'high' as const } }
+            : !isReasoningModel
+              ? { temperature: 0.1 }
+              : {}),
+          ...(input.webSearchEnabled
+            ? { tools: [{ type: 'web_search' as const }] }
+            : {}),
         },
         {
           timeout: timeoutMs,
-          signal: composeAbortSignal(timeoutMs, input.signal),
+          signal: composeAbortSignal(timeoutMs, combinedSignal),
         }
       );
-      return collectOpenAiStreamText(stream);
-    };
 
-    let assembled;
-    try {
-      assembled = await runChatStream(effectiveModel);
-    } catch (err) {
-      if (effectiveModel !== input.apiModel && isOnlineUnsupportedError(err)) {
-        try {
-          assembled = await runChatStream(input.apiModel);
-          input.onNotice?.(
-            `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`
-          );
-        } catch (retryErr) {
-          throw new Error(
-            `OpenRouter :online unsupported and fallback "${input.apiModel}" failed: ${formatProviderErrorMessage(retryErr)}`
-          );
-        }
-      } else {
-        throw err;
-      }
-    }
-
-    if (assembled.finishReason) {
+      const assembled = await collectOpenAiResponsesStream(
+        stream as AsyncIterable<OpenAiResponseStreamEventLike>,
+        input.onTelemetry,
+        watchdog.reset
+      );
       input.onMetadata?.({
         finishReason: assembled.finishReason,
         truncated: assembled.truncated,
+        actualWebSearchUsed: assembled.actualWebSearchUsed,
       });
-    }
-    if (!assembled.text.trim()) {
-      if (assembled.truncated) {
-        throw new LlmTruncatedError(
-          'OpenRouter reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON. Try disabling Web Search or selecting a faster model.'
-        );
+      input.onTelemetry?.({
+        type: 'meta',
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed: assembled.actualWebSearchUsed,
+      });
+      if (!assembled.text.trim()) {
+        if (assembled.truncated) {
+          throw new LlmTruncatedError(
+            'OpenAI Responses API reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON.'
+          );
+        }
+        throw new Error('OpenAI Responses API returned an empty completion.');
       }
-      throw new Error('OpenRouter returned an empty completion.');
+      return {
+        text: assembled.text,
+        finishReason: assembled.finishReason,
+        truncated: assembled.truncated,
+        actualWebSearchUsed: assembled.actualWebSearchUsed,
+        searchQueries: assembled.searchQueries,
+      };
     }
-    return assembled.text;
-  }
 
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!openaiKey) {
-    throw new Error('OPENAI_API_KEY is not configured.');
-  }
-  if (input.webSearchEnabled) {
-    input.onNotice?.(
-      'Web search is not supported on this OpenAI endpoint; generated without web search.'
-    );
-  }
-  const baseUrl = process.env.OPENAI_BASE_URL?.trim() || undefined;
-  const openaiClient = new OpenAI({
-    apiKey: openaiKey,
-    baseURL: baseUrl,
-    timeout: timeoutMs,
-  });
-  const isReasoningModel = /^(?:o[134](?:\b|-)|gpt-5(?:\b|-))/i.test(
-    input.apiModel
-  );
-  const stream = await openaiClient.chat.completions.create(
-    {
-      model: input.apiModel,
-      stream: true,
-      ...(isReasoningModel ? {} : { temperature: 0.1 }),
-      ...(isReasoningModel && !baseUrl
-        ? { max_completion_tokens: LLM_OUTPUT_MAX_TOKENS }
-        : { max_tokens: LLM_OUTPUT_MAX_TOKENS }),
-      messages: [
-        { role: 'system', content: input.systemPrompt },
-        { role: 'user', content: input.userPrompt },
-      ],
-    },
-    {
-      timeout: timeoutMs,
-      signal: composeAbortSignal(timeoutMs, input.signal),
+    if (input.webSearchEnabled) {
+      input.onNotice?.(
+        'Web search is not supported on this custom OpenAI base URL; generated without web search.'
+      );
     }
-  );
-  const assembled = await collectOpenAiStreamText(stream);
-  if (assembled.finishReason) {
+    const stream = await openaiClient.chat.completions.create(
+      {
+        model: input.apiModel,
+        stream: true,
+        ...(isReasoningModel ? {} : { temperature: 0.1 }),
+        max_tokens: LLM_OUTPUT_MAX_TOKENS,
+        messages: [
+          { role: 'system', content: input.systemPrompt },
+          { role: 'user', content: input.userPrompt },
+        ],
+      },
+      {
+        timeout: timeoutMs,
+        signal: composeAbortSignal(timeoutMs, combinedSignal),
+      }
+    );
+    const assembled = await collectOpenAiStreamText(
+      stream,
+      input.onTelemetry,
+      watchdog.reset
+    );
     input.onMetadata?.({
       finishReason: assembled.finishReason,
       truncated: assembled.truncated,
+      actualWebSearchUsed: false,
     });
-  }
-  if (!assembled.text.trim()) {
-    if (assembled.truncated) {
-      throw new LlmTruncatedError(
-        'OpenAI-compatible endpoint reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON.'
+    input.onTelemetry?.({
+      type: 'meta',
+      finishReason: assembled.finishReason,
+      truncated: assembled.truncated,
+      actualWebSearchUsed: false,
+    });
+    if (!assembled.text.trim()) {
+      if (assembled.truncated) {
+        throw new LlmTruncatedError(
+          'OpenAI-compatible endpoint reached max output tokens (finishReason: MAX_TOKENS) before emitting JSON.'
+        );
+      }
+      throw new Error('OpenAI-compatible endpoint returned an empty completion.');
+    }
+    return {
+      text: assembled.text,
+      finishReason: assembled.finishReason,
+      truncated: assembled.truncated,
+      actualWebSearchUsed: false,
+      searchQueries: [],
+    };
+  } catch (err) {
+    if (streamCtrl.didIdleTimeout()) {
+      throw new LlmTimeoutError(
+        `Stream stalled with no chunks received for ${Math.round((input.idleTimeoutMs ?? 0) / 1000)}s (elapsed ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s).`
       );
     }
-    throw new Error('OpenAI-compatible endpoint returned an empty completion.');
+    throw err;
+  } finally {
+    cleanup();
   }
-  return assembled.text;
 }
 
 export function sanitizeSecretText(
@@ -953,7 +1530,8 @@ async function executeLlmWithRepair<T>(params: {
   );
 
   let onlineFallbackUsed = false;
-  let webSearchUnsupported = provider === 'openai' && params.webSearchEnabled;
+  let webSearchUnsupported = false;
+  let actualWebSearchUsed: boolean | undefined;
   let callNotice: string | undefined;
   let lastRawText = '';
   let lastError: Error | null = null;
@@ -991,6 +1569,9 @@ async function executeLlmWithRepair<T>(params: {
           if (meta.truncated !== undefined) {
             lastTruncated = meta.truncated;
           }
+          if (meta.actualWebSearchUsed !== undefined) {
+            actualWebSearchUsed = meta.actualWebSearchUsed;
+          }
         },
       });
     } catch (err) {
@@ -1018,6 +1599,9 @@ async function executeLlmWithRepair<T>(params: {
     ) {
       lastTruncated =
         Boolean(normalized.truncated) || normalized.finishReason === 'MAX_TOKENS';
+    }
+    if (normalized.actualWebSearchUsed !== undefined) {
+      actualWebSearchUsed = normalized.actualWebSearchUsed;
     }
     return normalized.text;
   };
@@ -1070,7 +1654,7 @@ async function executeLlmWithRepair<T>(params: {
         webSearchEnabled:
           onlineFallbackUsed || webSearchUnsupported
             ? false
-            : params.webSearchEnabled,
+            : (actualWebSearchUsed ?? params.webSearchEnabled),
         attempts: attempt,
         note: callNotice,
       };
