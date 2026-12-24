@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { requireAdminApiAuth } from '@/lib/auth/admin';
 import {
   formatProviderErrorMessage,
   generateReplacementHoldingsWithLlm,
@@ -27,6 +28,9 @@ const replaceMissingSchema = z.object({
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const authError = await requireAdminApiAuth(request);
+  if (authError) return authError;
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();

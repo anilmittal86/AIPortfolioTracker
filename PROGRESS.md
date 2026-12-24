@@ -104,5 +104,12 @@
 - [x] Upgraded `/admin` (`src/components/admin-client.tsx`) for mobile with stacked creation mode toggle, full-width primary CTAs (`min-h-[44px]`), `16px` mobile form controls, `grid-cols-2` Sanity Audit Strip, stacked ticker swap controls, compact 2-line preview holdings list (`md:hidden`), and stacked portfolio rename/delete controls
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`14` test files, `52` tests passed), and `npm run build` cleanly; verified rendered routes (`/`, `/portfolio/[slug]`, `/admin`) with headless Playwright across `360px`, `390px`, `430px`, `768px`, and `1280px` in light and dark modes (zero horizontal overflow, single-row `360px` header without brand truncation, `16px` mobile fields)
 
+## Admin Password Protection (`apb_admin_session`) [COMPLETE]
+- [x] Created `src/lib/auth/admin.ts` using Web Crypto (`globalThis.crypto.subtle`) HMAC-SHA256 signing (`"apb-admin-v1:"` prefix over `ADMIN_SESSION_SECRET || ADMIN_PASSWORD`, `<base64url(payload)>.<base64url(signature)>`, 7-day TTL), constant-time SHA-256 comparison (`verifyAdminPassword`), `isAdminPasswordConfigured`, `isAdminRequestAuthenticated`, `requireAdminApiAuth` (fail-closed `503` when unconfigured, `401` when unauthorized), and `isProtectedAdminApiPath`
+- [x] Added `POST /api/admin/login` (400ms failure delay, `503` fail-closed check, `HttpOnly`/`SameSite=Lax`/`Path=/`/`Secure` in prod `apb_admin_session` cookie) and `POST /api/admin/logout` (`maxAge: 0`)
+- [x] Added `src/components/admin-login-gate.tsx` (`AdminLoginGate` with configuration alert when unset, `16px` mobile password input, `router.refresh()` on success), gated `src/app/admin/page.tsx` before loading DB/provider metadata, added quiet `Lock` button + `401` session expiration `router.refresh()` handling in `src/components/admin-client.tsx`
+- [x] Enforced `requireAdminApiAuth` at handler entry in `/api/portfolios/preview`, `/api/portfolios/lock`, `/api/portfolios/verify-ticker`, `/api/portfolios/replace-missing`, `PATCH`/`DELETE /api/portfolios/[slug]`, `/api/sync/prices`, and `/api/llm/models`, plus Edge defense-in-depth in `src/middleware.ts`, keeping `/`, `/portfolio/[slug]`, public `GET` routes, and `GET /api/cron/update-nav` (`CRON_SECRET`) open
+- [x] Documented `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` in `.env.example`, updated `src/lib/llm/preview-route.test.ts`, and added `src/lib/auth/admin.test.ts` (`15` test files, `58` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed with zero warnings)
+
 ### Next Concrete Step
-- Deploy the mobile-optimized build cleanly to Vercel via `git push`.
+- Configure `ADMIN_PASSWORD` (and optional `ADMIN_SESSION_SECRET`) in Vercel project environment variables and push to `origin/main`.

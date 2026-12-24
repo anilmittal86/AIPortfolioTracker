@@ -1,5 +1,9 @@
 import { NextRequest } from 'next/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  createAdminSessionToken,
+} from '@/lib/auth/admin';
 
 const {
   generatePortfolioWithLlmMock,
@@ -37,8 +41,14 @@ import { POST, maxDuration } from '@/app/api/portfolios/preview/route';
 import { LLM_TIMEOUT_ERROR_MESSAGE, LlmTimeoutError } from '@/lib/llm/router';
 
 describe('POST /api/portfolios/preview', () => {
-  beforeEach(() => {
+  const originalEnv = { ...process.env };
+  let validAdminCookie = '';
+
+  beforeEach(async () => {
     vi.clearAllMocks();
+    process.env.ADMIN_PASSWORD = 'test-admin-password';
+    delete process.env.ADMIN_SESSION_SECRET;
+    validAdminCookie = `${ADMIN_SESSION_COOKIE_NAME}=${await createAdminSessionToken()}`;
     generatePortfolioWithLlmMock.mockResolvedValue({
       title: 'Debt-Free Smallcaps',
       holdings: [
@@ -87,7 +97,10 @@ describe('POST /api/portfolios/preview', () => {
 
     const req = new NextRequest('http://localhost:3000/api/portfolios/preview', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: validAdminCookie,
+      },
       body: JSON.stringify({
         mode: 'api',
         prompt_text: 'Select 20 Nifty Smallcap 250 companies.',
@@ -120,7 +133,10 @@ describe('POST /api/portfolios/preview', () => {
 
     const req = new NextRequest('http://localhost:3000/api/portfolios/preview', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: validAdminCookie,
+      },
       body: JSON.stringify({
         mode: 'api',
         prompt_text: 'Select 20 Nifty Smallcap 250 companies.',
@@ -140,5 +156,9 @@ describe('POST /api/portfolios/preview', () => {
         error: LLM_TIMEOUT_ERROR_MESSAGE,
       },
     ]);
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
   });
 });

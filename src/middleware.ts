@@ -5,34 +5,38 @@ import {
   isPublicMiddlewarePath,
   verifySessionCookie,
 } from '@/lib/auth';
+import {
+  isProtectedAdminApiPath,
+  requireAdminApiAuth,
+} from '@/lib/auth/admin';
 
 export async function middleware(request: NextRequest): Promise<NextResponse> {
-  if (!isPasswordGateEnabled()) {
-    return NextResponse.next();
-  }
-
   const { pathname } = request.nextUrl;
-  if (isPublicMiddlewarePath(pathname)) {
-    return NextResponse.next();
+
+  if (isPasswordGateEnabled() && !isPublicMiddlewarePath(pathname)) {
+    const cookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+    const valid = await verifySessionCookie(cookie);
+    if (!valid) {
+      if (pathname.startsWith('/api/')) {
+        return NextResponse.json(
+          { error: 'Authentication required' },
+          { status: 401 }
+        );
+      }
+
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = '/login';
+      loginUrl.searchParams.set('next', pathname);
+      return NextResponse.redirect(loginUrl);
+    }
   }
 
-  const cookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const valid = await verifySessionCookie(cookie);
-  if (valid) {
-    return NextResponse.next();
+  if (isProtectedAdminApiPath(pathname, request.method)) {
+    const authError = await requireAdminApiAuth(request);
+    if (authError) return authError;
   }
 
-  if (pathname.startsWith('/api/')) {
-    return NextResponse.json(
-      { error: 'Authentication required' },
-      { status: 401 }
-    );
-  }
-
-  const loginUrl = request.nextUrl.clone();
-  loginUrl.pathname = '/login';
-  loginUrl.searchParams.set('next', pathname);
-  return NextResponse.redirect(loginUrl);
+  return NextResponse.next();
 }
 
 export const config = {

@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Lock } from 'lucide-react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
 import {
@@ -123,6 +124,18 @@ export function AdminClient({
   );
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [lockingSession, setLockingSession] = useState(false);
+
+  const handleUnauthorizedResponse = useCallback(
+    (res: Response): boolean => {
+      if (res.status === 401) {
+        router.refresh();
+        return true;
+      }
+      return false;
+    },
+    [router]
+  );
 
   function applyModelsPayload(next: AvailableModelsResult) {
     setAvailableModels(next);
@@ -142,7 +155,9 @@ export function AdminClient({
     async function loadModelsOnMount() {
       try {
         const res = await fetch('/api/llm/models', { cache: 'no-store' });
-        if (!res.ok || cancelled) return;
+        if (cancelled) return;
+        if (handleUnauthorizedResponse(res)) return;
+        if (!res.ok) return;
         const next = (await res.json()) as AvailableModelsResult;
         if (!cancelled) {
           applyModelsPayload(next);
@@ -161,7 +176,7 @@ export function AdminClient({
     return () => {
       cancelled = true;
     };
-  }, [configuredProviders.length, initialAvailableModels]);
+  }, [configuredProviders.length, handleUnauthorizedResponse, initialAvailableModels]);
 
   useEffect(() => {
     if (loadingMode !== 'api') {
@@ -188,6 +203,7 @@ export function AdminClient({
       const res = await fetch('/api/llm/models?refresh=1', {
         cache: 'no-store',
       });
+      if (handleUnauthorizedResponse(res)) return;
       if (!res.ok) {
         setApiError('Failed to check available models.');
         return;
@@ -251,6 +267,7 @@ export function AdminClient({
           web_search_enabled: useWebSearch,
         }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         previews?: PreviewItemResponse[];
@@ -342,6 +359,7 @@ export function AdminClient({
           holdings: parsed.holdings,
         }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         previews?: PreviewItemResponse[];
@@ -411,6 +429,7 @@ export function AdminClient({
           benchmark_date: item.preview.t0_price_date ?? undefined,
         }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as
         | SingleTickerVerifyResult
         | { error?: string };
@@ -511,6 +530,7 @@ export function AdminClient({
           benchmark_date: p.t0_price_date ?? undefined,
         }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         holdings?: VerifiedTickerPayload[];
@@ -581,6 +601,11 @@ export function AdminClient({
         }),
       });
 
+      if (handleUnauthorizedResponse(res)) {
+        setLockingModelId(null);
+        return;
+      }
+
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         portfolio?: { slug: string };
@@ -612,6 +637,7 @@ export function AdminClient({
           force_benchmark_rebackfill: forceBenchmarkRebackfill,
         }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         benchmarkRebackfilled?: boolean;
@@ -655,6 +681,7 @@ export function AdminClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: trimmed }),
       });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         portfolio?: { slug: string; title: string };
@@ -684,6 +711,7 @@ export function AdminClient({
     setDeleteError(null);
     try {
       const res = await fetch(`/api/portfolios/${slug}`, { method: 'DELETE' });
+      if (handleUnauthorizedResponse(res)) return;
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         setDeleteError(body.error ?? `Failed to delete "${slug}".`);
@@ -702,6 +730,17 @@ export function AdminClient({
   async function handleSignOut() {
     await fetch('/api/auth/logout', { method: 'POST' });
     window.location.assign('/login');
+  }
+
+  async function handleLockAdminSession() {
+    if (lockingSession) return;
+    setLockingSession(true);
+    try {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      router.refresh();
+    } finally {
+      setLockingSession(false);
+    }
   }
 
   const existingModelIds = useMemo(
@@ -727,6 +766,21 @@ export function AdminClient({
       />
 
       <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:space-y-6 sm:px-6 sm:py-10">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+            Admin Workspace
+          </p>
+          <button
+            type="button"
+            disabled={lockingSession}
+            onClick={handleLockAdminSession}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1 text-xs font-medium text-zinc-600 shadow-2xs transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:shadow-none dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+          >
+            <Lock className="h-3 w-3" aria-hidden="true" />
+            <span>{lockingSession ? 'Locking...' : 'Lock'}</span>
+          </button>
+        </div>
+
         {/* Card 1: New Portfolio */}
         <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -1,5 +1,10 @@
 import { AdminClient } from '@/components/admin-client';
+import { AdminLoginGate } from '@/components/admin-login-gate';
 import { isPasswordGateEnabled } from '@/lib/auth';
+import {
+  isAdminPasswordConfigured,
+  isAdminRequestAuthenticated,
+} from '@/lib/auth/admin';
 import {
   getCachedAvailableModels,
   getConfiguredProviders,
@@ -10,6 +15,13 @@ import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 export const dynamic = 'force-dynamic';
 
 export default async function AdminPage() {
+  const adminConfigured = isAdminPasswordConfigured();
+  const adminAuthenticated = await isAdminRequestAuthenticated();
+
+  if (!adminAuthenticated) {
+    return <AdminLoginGate configured={adminConfigured} />;
+  }
+
   const passwordGateEnabled = isPasswordGateEnabled();
   const configuredProviders = getConfiguredProviders();
   const initialAvailableModels = getCachedAvailableModels();

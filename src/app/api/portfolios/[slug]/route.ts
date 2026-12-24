@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
+import { requireAdminApiAuth } from '@/lib/auth/admin';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   deletePortfolioBySlug,
@@ -44,6 +45,9 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
+  const authError = await requireAdminApiAuth(request);
+  if (authError) return authError;
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();
@@ -82,9 +86,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
+  const authError = await requireAdminApiAuth(request);
+  if (authError) return authError;
+
   try {
     const { slug } = await context.params;
     const deleted = await deletePortfolioBySlug(getDb(), slug);

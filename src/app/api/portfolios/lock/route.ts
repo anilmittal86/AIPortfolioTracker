@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { GENERATION_MODES, REJECTION_REASON_CODES } from '@/db/schema';
+import { requireAdminApiAuth } from '@/lib/auth/admin';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   lockValidatedPortfolio,
@@ -48,6 +49,9 @@ const lockRequestSchema = z.object({
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const authError = await requireAdminApiAuth(request);
+  if (authError) return authError;
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();
