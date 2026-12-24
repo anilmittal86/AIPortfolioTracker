@@ -18,11 +18,11 @@ export default async function LoginPage({
   const nextPath = params.next ?? '/';
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center bg-[#F9F9FB] px-4 dark:bg-zinc-950">
+    <main className="relative flex min-h-screen items-center justify-center overflow-x-clip bg-[#F9F9FB] px-4 py-8 dark:bg-zinc-950">
       <div className="fixed top-4 right-4">
         <ThemeToggle />
       </div>
-      <div className="w-full max-w-sm rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+      <div className="w-full max-w-sm rounded-xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
         <div className="mb-5 border-b border-zinc-100 pb-4 dark:border-zinc-800">
           <div className="flex items-center gap-2 text-zinc-950 dark:text-zinc-50">
             <svg

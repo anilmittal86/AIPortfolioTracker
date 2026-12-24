@@ -182,12 +182,12 @@ export function DashboardClient({
   }, [visiblePortfolios]);
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {/* Page Header */}
-        <header className="flex flex-wrap items-end justify-between gap-4">
+        <header className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
               Portfolios
@@ -217,16 +217,16 @@ export function DashboardClient({
         {/* Single Elevated 5-Column Comparison Ledger */}
         <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800/80">
+          <div className="flex flex-col gap-2.5 border-b border-zinc-100 px-4 py-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-5 dark:border-zinc-800/80">
             <div
               role="group"
               aria-label="Filter by model"
-              className="inline-flex flex-wrap items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
+              className="no-scrollbar inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-lg bg-zinc-100 p-0.5 md:flex-wrap dark:bg-zinc-800/80"
             >
               <button
                 type="button"
                 onClick={() => setSelectedModel('ALL')}
-                className={`rounded-md px-2.5 py-1 text-xs transition-all ${
+                className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs transition-all md:min-h-0 md:px-2.5 ${
                   selectedModel === 'ALL'
                     ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
                     : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -239,7 +239,7 @@ export function DashboardClient({
                   key={model}
                   type="button"
                   onClick={() => setSelectedModel(model)}
-                  className={`rounded-md px-2.5 py-1 text-xs transition-all ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs transition-all md:min-h-0 md:px-2.5 ${
                     selectedModel === model
                       ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
                       : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -250,8 +250,8 @@ export function DashboardClient({
               ))}
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+            <div className="relative w-full md:w-auto">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
               <input
                 ref={searchInputRef}
                 type="search"
@@ -265,22 +265,245 @@ export function DashboardClient({
                 }}
                 placeholder="Search prompts or tickers..."
                 aria-label="Search prompts or tickers"
-                className="h-8 w-64 rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
+                className="h-11 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 pr-3 pl-8 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:pr-8 sm:text-sm md:w-64 md:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
               />
               {!searchQuery ? (
                 <kbd
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1.5 right-2 rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-500"
+                  className="pointer-events-none hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 sm:absolute sm:top-1.5 sm:right-2 sm:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-500"
                 >
                   /
                 </kbd>
               ) : null}
             </div>
+
+            {/* Mobile Sort Control */}
+            <div className="flex items-center gap-2 md:hidden">
+              <label
+                htmlFor="mobile-portfolio-sort"
+                className="shrink-0 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:text-zinc-400"
+              >
+                Sort
+              </label>
+              <select
+                id="mobile-portfolio-sort"
+                aria-label="Sort portfolios by"
+                value={sortField}
+                onChange={(e) => setSortField(e.target.value as SortField)}
+                className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 text-base text-zinc-950 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-sm dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:focus:border-zinc-400"
+              >
+                <option value="itd">Since Inception</option>
+                <option value="3m">3M Return</option>
+                <option value="6m">6M Return</option>
+                <option value="1y">1Y Return</option>
+                <option value="title">Portfolio Name</option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                }
+                aria-label={
+                  sortDir === 'desc'
+                    ? 'Sorted descending. Switch to ascending.'
+                    : 'Sorted ascending. Switch to descending.'
+                }
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors active:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:active:bg-zinc-900"
+              >
+                {sortDir === 'desc' ? (
+                  <>
+                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{sortField === 'title' ? 'Z–A' : 'Desc'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{sortField === 'title' ? 'A–Z' : 'Asc'}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Fixed-Layout 5-Column Table (Zero Desktop Horizontal Scroll) */}
-          <div className="overflow-x-auto md:overflow-x-visible">
-            <table className="w-full min-w-[580px] table-fixed border-collapse text-sm md:min-w-0">
+          {/* Mobile Vertically-Aligned Comparison List */}
+          <div className="md:hidden">
+            {/* Pinned Nifty 500 Baseline Card */}
+            <div className="border-b border-zinc-200/90 bg-zinc-50/90 px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+                  Nifty 500
+                </span>
+                <span className="rounded bg-zinc-200/60 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  ^CRSLDX
+                </span>
+                <span className="text-[11.5px] text-zinc-400 dark:text-zinc-500">
+                  Market baseline
+                </span>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-4 gap-2">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                    Inception
+                  </span>
+                  <span
+                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${
+                      sharedBenchmarkSinceInception === null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : returnColorClass(sharedBenchmarkSinceInception)
+                    }`}
+                  >
+                    {sharedBenchmarkSinceInception === null
+                      ? '—'
+                      : formatReturnText(sharedBenchmarkSinceInception)}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                    3M
+                  </span>
+                  <span
+                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
+                      nifty.return_3m
+                    )}`}
+                  >
+                    {formatReturnText(nifty.return_3m)}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                    6M
+                  </span>
+                  <span
+                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
+                      nifty.return_6m
+                    )}`}
+                  >
+                    {formatReturnText(nifty.return_6m)}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                    1Y
+                  </span>
+                  <span
+                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
+                      nifty.return_1y
+                    )}`}
+                  >
+                    {formatReturnText(nifty.return_1y)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {visiblePortfolios.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                No portfolios match the current filters.{' '}
+                <Link
+                  href="/admin"
+                  className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
+                >
+                  Add one in Admin
+                </Link>
+                .
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                {visiblePortfolios.map((p) => {
+                  const displayTitle = formatPortfolioDisplayTitle(p.title);
+                  return (
+                    <Link
+                      key={p.id}
+                      href={`/portfolio/${p.slug}`}
+                      prefetch={true}
+                      onClick={() => beginNavigation(p.slug)}
+                      className={`block min-h-[44px] px-4 py-4 transition-colors active:bg-zinc-50 dark:active:bg-zinc-900 ${
+                        pendingNavSlug === p.slug ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                          <span className="line-clamp-2 text-[14px] leading-snug font-medium text-zinc-950 dark:text-zinc-50">
+                            {displayTitle}
+                          </span>
+                          {p.is_demo_seed ? (
+                            <span className="mt-0.5 shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/80">
+                              Demo
+                            </span>
+                          ) : null}
+                        </div>
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500"
+                        />
+                      </div>
+
+                      <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                        {formatModelLabel(p.model_id)} · {p.stocks_count} stocks ·{' '}
+                        {formatDisplayDate(p.t0_price_date)}
+                      </p>
+
+                      <div className="mt-3 grid grid-cols-4 items-center gap-2">
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                            Inception
+                          </span>
+                          <span
+                            className={`mt-0.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums ${itdPillClass(
+                              p.metrics.return_itd
+                            )}`}
+                          >
+                            {formatReturnText(p.metrics.return_itd)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                            3M
+                          </span>
+                          <span
+                            className={`mt-1 block font-mono text-xs tabular-nums ${returnColorClass(
+                              p.metrics.return_3m
+                            )}`}
+                          >
+                            {formatReturnText(p.metrics.return_3m)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                            6M
+                          </span>
+                          <span
+                            className={`mt-1 block font-mono text-xs tabular-nums ${returnColorClass(
+                              p.metrics.return_6m
+                            )}`}
+                          >
+                            {formatReturnText(p.metrics.return_6m)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                            1Y
+                          </span>
+                          <span
+                            className={`mt-1 block font-mono text-xs tabular-nums ${returnColorClass(
+                              p.metrics.return_1y
+                            )}`}
+                          >
+                            {formatReturnText(p.metrics.return_1y)}
+                          </span>
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Fixed-Layout 5-Column Desktop Table */}
+          <div className="hidden md:block">
+            <table className="w-full table-fixed border-collapse text-sm">
               <thead>
                 <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">
                   <th className="w-[48%] min-w-0 py-3 pr-4 pl-5 text-left font-medium">

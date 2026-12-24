@@ -719,17 +719,17 @@ export function AdminClient({
   const activePreview = previews[activePreviewIdx];
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav
         active="admin"
         showSignOut={passwordGateEnabled}
         onSignOut={handleSignOut}
       />
 
-      <main className="mx-auto max-w-3xl space-y-6 px-6 py-10">
+      <main className="mx-auto max-w-3xl space-y-5 px-4 py-6 sm:space-y-6 sm:px-6 sm:py-10">
         {/* Card 1: New Portfolio */}
-        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h1 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
               New Portfolio
             </h1>
@@ -737,12 +737,12 @@ export function AdminClient({
             <div
               role="group"
               aria-label="Creation mode"
-              className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
+              className="inline-flex w-full items-center rounded-lg bg-zinc-100 p-0.5 sm:w-auto dark:bg-zinc-800/80"
             >
               <button
                 type="button"
                 onClick={() => setInputMode('api')}
-                className={`rounded-md px-2.5 py-1 text-xs transition-all ${
+                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
                   inputMode === 'api'
                     ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
                     : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -753,7 +753,7 @@ export function AdminClient({
               <button
                 type="button"
                 onClick={() => setInputMode('manual')}
-                className={`rounded-md px-2.5 py-1 text-xs transition-all ${
+                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
                   inputMode === 'manual'
                     ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
                     : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -772,7 +772,7 @@ export function AdminClient({
                 onChange={(e) => setPromptText(e.target.value)}
                 placeholder="Find 20 smallcap companies which have low debt, high growth and high profits."
                 aria-label="Investment prompt"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3.5 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3.5 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-sm dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
               />
 
               {loadingModels ? (
@@ -825,7 +825,7 @@ export function AdminClient({
                             disabled={loadingMode !== null}
                             title={`${formatProviderLabel(preset.provider)} · ${preset.apiModel}`}
                             onClick={() => selectModel(preset.id)}
-                            className={`rounded-lg border px-3 py-1.5 text-xs transition-all disabled:opacity-60 ${
+                            className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-xs transition-all disabled:opacity-60 sm:min-h-0 ${
                               checked
                                 ? 'border-zinc-950 bg-zinc-950 font-medium text-white shadow-2xs dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
                                 : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-50'
@@ -838,7 +838,7 @@ export function AdminClient({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       {availableModels.providerStatus.map((ps) => (
                         <span
@@ -859,19 +859,19 @@ export function AdminClient({
                         type="button"
                         disabled={refreshingModels || loadingMode !== null}
                         onClick={handleRefreshModels}
-                        className="text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:hover:text-zinc-100"
+                        className="inline-flex min-h-[36px] items-center text-zinc-400 underline underline-offset-4 hover:text-zinc-900 disabled:opacity-50 sm:min-h-0 dark:text-zinc-500 dark:hover:text-zinc-100"
                       >
                         {refreshingModels ? 'Checking...' : 'Recheck keys'}
                       </button>
                     </div>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-600 select-none dark:text-zinc-400">
+                    <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 text-xs text-zinc-600 select-none sm:min-h-0 sm:gap-1.5 dark:text-zinc-400">
                       <input
                         type="checkbox"
                         checked={webSearchEnabled}
                         disabled={loadingMode !== null}
                         onChange={(e) => setWebSearchEnabled(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-zinc-300 accent-zinc-950 dark:border-zinc-700 dark:accent-zinc-100"
+                        className="h-4 w-4 rounded border-zinc-300 accent-zinc-950 sm:h-3.5 sm:w-3.5 dark:border-zinc-700 dark:accent-zinc-100"
                       />
                       <span>Web search</span>
                     </label>
@@ -893,7 +893,7 @@ export function AdminClient({
                     loadingModels ||
                     availableModels.models.length === 0
                   }
-                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                  className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   {loadingMode === 'api'
                     ? `Generating & verifying... ${elapsedSeconds}s`
@@ -910,7 +910,7 @@ export function AdminClient({
                   onChange={(e) => setManualTitle(e.target.value)}
                   placeholder="Portfolio title (optional)"
                   aria-label="Portfolio title"
-                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                  className="h-11 rounded-lg border border-zinc-200 bg-white px-3 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                 />
                 <input
                   type="text"
@@ -919,7 +919,7 @@ export function AdminClient({
                   onChange={(e) => setManualModelId(e.target.value)}
                   placeholder="Model name (e.g. gemini-4-neon-high)"
                   aria-label="Model name"
-                  className="h-9 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                  className="h-11 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                 />
                 <datalist id="admin-existing-models">
                   {existingModelIds.map((m) => (
@@ -934,7 +934,7 @@ export function AdminClient({
                 onChange={(e) => setManualPromptText(e.target.value)}
                 placeholder="Verbatim prompt (optional — defaults to title if omitted)"
                 aria-label="Manual prompt text"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
               />
 
               <textarea
@@ -943,7 +943,7 @@ export function AdminClient({
                 onChange={(e) => setManualJsonText(e.target.value)}
                 placeholder='Paste JSON array or { "title": "...", "holdings": [{ "symbol": "CDSL", "weight_pct": 25, "rationale": "..." }] }'
                 aria-label="Manual JSON holdings"
-                className="w-full resize-none rounded-lg border border-zinc-200 bg-zinc-50/40 p-3 font-mono text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
+                className="w-full resize-none rounded-lg border border-zinc-200 bg-zinc-50/40 p-3 font-mono text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
               />
 
               {manualError ? (
@@ -952,12 +952,12 @@ export function AdminClient({
                 </p>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                 <button
                   type="button"
                   disabled={loadingMode !== null}
                   onClick={handleManualValidate}
-                  className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                  className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   {loadingMode === 'manual' ? 'Validating...' : 'Validate JSON'}
                 </button>
@@ -968,7 +968,7 @@ export function AdminClient({
                     setManualJsonText(SAMPLE_MANUAL_JSON);
                     setManualError(null);
                   }}
-                  className="text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  className="inline-flex min-h-[40px] items-center justify-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
                   Load example
                 </button>
@@ -979,7 +979,7 @@ export function AdminClient({
 
         {/* Card 2: Validation Preview */}
         {previews.length > 0 ? (
-          <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
                 Validation Preview
@@ -1013,7 +1013,7 @@ export function AdminClient({
             </div>
 
             {activePreview?.status === 'error' ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="min-w-0 flex-1 text-xs text-rose-700 dark:text-rose-400">
                   {activePreview.model_id}: {activePreview.error}
                 </p>
@@ -1028,7 +1028,7 @@ export function AdminClient({
                       setWebSearchEnabled(false);
                       void executeApiGeneration(false, [activePreview.model_id]);
                     }}
-                    className="h-8 shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                    className="min-h-[44px] w-full shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-8 sm:min-h-0 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
                   >
                     {loadingMode === 'api'
                       ? `Retrying... ${elapsedSeconds}s`
@@ -1060,7 +1060,7 @@ export function AdminClient({
                       activePreview.preview.rejected_symbols.length === 0 &&
                       validCount >= denominator;
                     return (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <div className="grid grid-cols-2 gap-2 font-mono text-xs tabular-nums text-zinc-500 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1.5 dark:text-zinc-400">
                         <span className="inline-flex items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
                           <span
                             aria-hidden="true"
@@ -1098,14 +1098,14 @@ export function AdminClient({
                     <p className="font-medium">
                       {activePreview.preview.stale_warning}
                     </p>
-                    <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                    <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 select-none sm:min-h-0">
                       <input
                         type="checkbox"
                         checked={acknowledgedStaleWarning}
                         onChange={(e) =>
                           setAcknowledgedStaleWarning(e.target.checked)
                         }
-                        className="h-3.5 w-3.5 rounded border-amber-400 accent-zinc-950 dark:accent-zinc-100"
+                        className="h-4 w-4 shrink-0 rounded border-amber-400 accent-zinc-950 sm:h-3.5 sm:w-3.5 dark:accent-zinc-100"
                       />
                       <span>
                         I acknowledge that fewer than 80% of stocks survived and
@@ -1118,7 +1118,7 @@ export function AdminClient({
                 {/* Actionable Omitted Tickers Box */}
                 {activePreview.preview.rejected_symbols.length > 0 ? (
                   <div className="space-y-3 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                       <div className="space-y-0.5">
                         <p className="font-medium text-zinc-900 dark:text-zinc-100">
                           Omitted tickers (
@@ -1138,7 +1138,7 @@ export function AdminClient({
                           lockingModelId !== null
                         }
                         onClick={() => handleAskAiFillMissing(activePreview)}
-                        className="h-7 shrink-0 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                        className="min-h-[40px] w-full shrink-0 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-7 sm:min-h-0 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
                       >
                         {fillingMissingModelId === activePreview.model_id
                           ? 'Filling...'
@@ -1163,9 +1163,9 @@ export function AdminClient({
                         return (
                           <div
                             key={`${r.symbol}-${r.reason}`}
-                            className="space-y-1.5 py-2.5 first:pt-2.5 last:pb-0"
+                            className="space-y-2 py-2.5 first:pt-2.5 last:pb-0"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                               <p className="min-w-0 flex-1 text-zinc-600 dark:text-zinc-400">
                                 <span className="font-mono font-medium text-zinc-950 dark:text-zinc-50">
                                   {r.symbol}
@@ -1176,7 +1176,7 @@ export function AdminClient({
                                 — {r.reason}
                               </p>
 
-                              <div className="flex shrink-0 items-center gap-1.5">
+                              <div className="flex w-full flex-col gap-2 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center sm:gap-1.5">
                                 <input
                                   type="text"
                                   value={swapInputs[swapKey] ?? ''}
@@ -1198,7 +1198,7 @@ export function AdminClient({
                                     verifyingSwapSymbol !== null ||
                                     fillingMissingModelId !== null
                                   }
-                                  className="h-7 w-36 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                                  className="h-11 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base text-zinc-950 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:opacity-50 sm:h-7 sm:w-36 sm:px-2 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                                 />
                                 <button
                                   type="button"
@@ -1210,7 +1210,7 @@ export function AdminClient({
                                   onClick={() =>
                                     handleSubstituteTicker(r.symbol)
                                   }
-                                  className="h-7 rounded-md bg-zinc-950 px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                                  className="min-h-[44px] w-full rounded-md bg-zinc-950 px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-7 sm:min-h-0 sm:w-auto sm:px-2.5 dark:bg-zinc-100 dark:text-zinc-950"
                                 >
                                   {isSwappingThis
                                     ? 'Checking...'
@@ -1232,7 +1232,27 @@ export function AdminClient({
                 ) : null}
 
                 <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800">
-                  <table className="w-full border-collapse text-xs">
+                  {/* Mobile Compact 2-Line Preview Rows */}
+                  <div className="divide-y divide-zinc-100 md:hidden dark:divide-zinc-800/70">
+                    {activePreview.preview.valid_holdings.map((h) => (
+                      <div key={h.symbol} className="px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-medium text-zinc-950 dark:text-zinc-50">
+                            {h.yf_ticker}
+                          </span>
+                          <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {h.weight_pct.toFixed(2)}% · {h.entry_price.toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-zinc-500 dark:text-zinc-400">
+                          {h.company_name}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Preview Table */}
+                  <table className="hidden w-full border-collapse text-xs md:table">
                     <thead className="sticky top-0 border-b border-zinc-200/70 bg-zinc-50/95 text-[11px] uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/95 dark:text-zinc-400">
                       <tr>
                         <th className="py-2.5 pr-3 pl-4 text-left font-medium">
@@ -1285,7 +1305,7 @@ export function AdminClient({
                   </p>
                 ) : null}
 
-                <div className="flex items-center gap-4 pt-1">
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:gap-4">
                   <button
                     type="button"
                     disabled={
@@ -1297,7 +1317,7 @@ export function AdminClient({
                         !acknowledgedStaleWarning)
                     }
                     onClick={() => handleLockPortfolio(activePreview)}
-                    className="h-9 rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                    className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
                   >
                     {lockingModelId === activePreview.model_id
                       ? 'Locking...'
@@ -1318,7 +1338,7 @@ export function AdminClient({
                       setFillError(null);
                       setAcknowledgedStaleWarning(false);
                     }}
-                    className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 sm:min-h-0 sm:w-auto dark:text-zinc-400 dark:hover:text-zinc-100"
                   >
                     Discard
                   </button>
@@ -1329,8 +1349,8 @@ export function AdminClient({
         ) : null}
 
         {/* Card 3: Market Data & Portfolios */}
-        <section className="rounded-xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
                 Market Data &amp; Portfolios
@@ -1350,12 +1370,12 @@ export function AdminClient({
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <button
                 type="button"
                 onClick={() => handleSyncPrices(false)}
                 disabled={syncingMode !== null}
-                className="h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-950 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:shadow-none dark:hover:border-zinc-700 dark:hover:bg-zinc-800/70"
+                className="min-h-[44px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-950 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-8 sm:min-h-0 sm:flex-initial dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:shadow-none dark:hover:border-zinc-700 dark:hover:bg-zinc-800/70"
               >
                 {syncingMode === 'sync' ? 'Refreshing...' : 'Refresh Prices'}
               </button>
@@ -1363,7 +1383,7 @@ export function AdminClient({
                 type="button"
                 onClick={() => handleSyncPrices(true)}
                 disabled={syncingMode !== null}
-                className="h-8 rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
+                className="min-h-[44px] flex-1 rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-50 sm:h-8 sm:min-h-0 sm:flex-initial dark:text-zinc-400 dark:hover:text-zinc-100"
               >
                 {syncingMode === 'rebackfill'
                   ? 'Resetting...'
@@ -1392,11 +1412,11 @@ export function AdminClient({
               portfolios.map((p) => (
                 <div
                   key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-4 py-3.5"
+                  className="flex flex-col gap-2.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="w-full min-w-0 sm:flex-1">
                     {renamingSlug === p.slug ? (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                         <input
                           type="text"
                           value={renameValue}
@@ -1413,27 +1433,31 @@ export function AdminClient({
                           }}
                           autoFocus
                           aria-label="New portfolio title"
-                          className="h-8 min-w-[220px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
+                          className="h-11 w-full rounded-lg border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:min-w-[220px] sm:flex-1 sm:text-xs dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                         />
-                        <button
-                          type="button"
-                          disabled={savingRenameSlug === p.slug}
-                          onClick={() => handleSaveRename(p.slug)}
-                          className="h-8 rounded-lg bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
-                        >
-                          {savingRenameSlug === p.slug ? 'Saving...' : 'Save'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingRenameSlug === p.slug}
-                          onClick={() => {
-                            setRenamingSlug(null);
-                            setRenameError(null);
-                          }}
-                          className="text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
-                        >
-                          Cancel
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={savingRenameSlug === p.slug}
+                            onClick={() => handleSaveRename(p.slug)}
+                            className="min-h-[44px] flex-1 rounded-lg bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 sm:h-8 sm:min-h-0 sm:flex-initial dark:bg-zinc-100 dark:text-zinc-950"
+                          >
+                            {savingRenameSlug === p.slug
+                              ? 'Saving...'
+                              : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRenameSlug === p.slug}
+                            onClick={() => {
+                              setRenamingSlug(null);
+                              setRenameError(null);
+                            }}
+                            className="inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 sm:min-h-0 sm:px-1 dark:text-zinc-400 dark:hover:text-zinc-100"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <Link
@@ -1452,7 +1476,7 @@ export function AdminClient({
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-3 text-xs">
+                  <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
                     {renamingSlug !== p.slug && confirmDeleteSlug !== p.slug ? (
                       <button
                         type="button"
@@ -1466,7 +1490,7 @@ export function AdminClient({
                           setRenamingSlug(p.slug);
                           setRenameValue(p.title);
                         }}
-                        className="text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
+                        className="inline-flex min-h-[40px] items-center rounded-md px-2.5 text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 sm:min-h-0 sm:px-0 dark:text-zinc-400 dark:hover:text-zinc-100"
                       >
                         Rename
                       </button>
@@ -1478,7 +1502,7 @@ export function AdminClient({
                           type="button"
                           disabled={deletingSlug === p.slug}
                           onClick={() => handleDelete(p.slug)}
-                          className="font-medium text-rose-700 hover:underline disabled:opacity-50 dark:text-rose-400"
+                          className="inline-flex min-h-[40px] items-center rounded-md px-2.5 font-medium text-rose-700 hover:underline disabled:opacity-50 sm:min-h-0 sm:px-0 dark:text-rose-400"
                         >
                           {deletingSlug === p.slug ? 'Deleting...' : 'Confirm'}
                         </button>
@@ -1486,7 +1510,7 @@ export function AdminClient({
                           type="button"
                           disabled={deletingSlug === p.slug}
                           onClick={() => setConfirmDeleteSlug(null)}
-                          className="text-zinc-500 hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
+                          className="inline-flex min-h-[40px] items-center rounded-md px-2.5 text-zinc-500 hover:text-zinc-950 disabled:opacity-40 sm:min-h-0 sm:px-0 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                           Cancel
                         </button>
@@ -1502,7 +1526,7 @@ export function AdminClient({
                           setRenamingSlug(null);
                           setConfirmDeleteSlug(p.slug);
                         }}
-                        className="text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-rose-400"
+                        className="inline-flex min-h-[40px] items-center rounded-md px-2.5 text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-40 sm:min-h-0 sm:px-0 dark:text-zinc-400 dark:hover:text-rose-400"
                       >
                         Delete
                       </button>

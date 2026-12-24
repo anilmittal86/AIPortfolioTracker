@@ -74,7 +74,7 @@ export function ThemeToggle() {
             : 'Switch to dark mode'
           : 'Toggle color theme'
       }
-      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50"
+      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 sm:h-8 sm:w-8 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50"
     >
       <Moon className="h-3.5 w-3.5 dark:hidden" aria-hidden="true" />
       <Sun className="hidden h-3.5 w-3.5 dark:block" aria-hidden="true" />

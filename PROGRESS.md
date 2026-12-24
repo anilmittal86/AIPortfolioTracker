@@ -97,5 +97,12 @@
 - [x] Added lowercase normalization and `<datalist>` existing-model suggestions to manual `model_id` import in `src/components/admin-client.tsx`
 - [x] Added Vitest test in `src/lib/portfolios/validator.test.ts` (`14` test files, `52` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed)
 
+## Mobile Viewport Optimization [COMPLETE]
+- [x] Added `viewport` config (`width: 'device-width', initialScale: 1`, pinch-to-zoom enabled), `overflow-x-clip` shell containment, `.no-scrollbar` utility, `16px` mobile input typography (`text-base sm:text-sm` / `sm:text-xs`), and mobile `>= 40px` / `44px` tap targets across `src/app/layout.tsx`, `src/app/globals.css`, `src/components/app-nav.tsx`, `src/components/theme-toggle.tsx`, `src/app/login/login-form.tsx`, `src/app/login/page.tsx`, `src/app/error.tsx`, and loading skeletons (`src/app/loading.tsx`, `src/app/admin/loading.tsx`, `src/app/portfolio/[slug]/loading.tsx`)
+- [x] Added mobile leaderboard view (`md:hidden`) in `src/components/dashboard-client.tsx` with stacked header/toolbar, horizontal scrollable model filter strip, mobile sort dropdown + direction toggle, pinned `Nifty 500` baseline card, and aligned `grid-cols-4` portfolio cards while keeping the 5-column desktop table untouched (`hidden md:block`)
+- [x] Upgraded `/portfolio/[slug]` (`src/components/portfolio-detail-client.tsx`) for `< 768px` with stacked `Export Excel` button (`w-full min-h-[44px] sm:w-auto`), compact 2-column performance cards, and a mobile holdings card list (`<N> Stocks · Total Weight ...%`) while preserving the 7-column desktop table (`hidden md:block`)
+- [x] Upgraded `/admin` (`src/components/admin-client.tsx`) for mobile with stacked creation mode toggle, full-width primary CTAs (`min-h-[44px]`), `16px` mobile form controls, `grid-cols-2` Sanity Audit Strip, stacked ticker swap controls, compact 2-line preview holdings list (`md:hidden`), and stacked portfolio rename/delete controls
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`14` test files, `52` tests passed), and `npm run build` cleanly; verified rendered routes (`/`, `/portfolio/[slug]`, `/admin`) with headless Playwright across `360px`, `390px`, `430px`, `768px`, and `1280px` in light and dark modes (zero horizontal overflow, single-row `360px` header without brand truncation, `16px` mobile fields)
+
 ### Next Concrete Step
-- Push commit to `origin/main` to deploy the deduplicated model filter bar to Vercel.
+- Deploy the mobile-optimized build cleanly to Vercel via `git push`.

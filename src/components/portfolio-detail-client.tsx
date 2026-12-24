@@ -149,31 +149,31 @@ export function PortfolioDetailClient({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {/* Breadcrumb */}
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
           <Link
             href="/"
-            className="text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+            className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             Portfolios
           </Link>
           <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
             /
           </span>
-          <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">
+          <span className="min-w-0 truncate font-medium text-zinc-700 dark:text-zinc-300">
             {portfolio.title}
           </span>
         </nav>
 
         {/* Header Block */}
         <header className="mt-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold tracking-[-0.025em] text-zinc-950 sm:text-2xl dark:text-zinc-50">
                 {portfolio.title}
               </h1>
               {portfolio.is_demo_seed ? (
@@ -187,7 +187,7 @@ export function PortfolioDetailClient({
               type="button"
               onClick={handleExportExcel}
               disabled={exporting}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:border-zinc-700 dark:hover:text-zinc-50"
+              className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 sm:w-auto dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:border-zinc-700 dark:hover:text-zinc-50"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{exporting ? 'Exporting...' : 'Export Excel'}</span>
@@ -201,7 +201,7 @@ export function PortfolioDetailClient({
           ) : null}
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+            <span className="max-w-full truncate rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Model:{' '}
               <span className="font-medium text-zinc-900 dark:text-zinc-100">
                 {formatModelLabel(portfolio.model_id)}
@@ -220,7 +220,7 @@ export function PortfolioDetailClient({
         </header>
 
         {/* Prompt Card */}
-        <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+        <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-4 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:px-5 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           <div className="flex items-center justify-between gap-4">
             <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
               Prompt
@@ -229,7 +229,7 @@ export function PortfolioDetailClient({
               type="button"
               onClick={handleCopyPrompt}
               aria-label="Copy prompt"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md border border-zinc-200/80 bg-zinc-50/70 px-3 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950 sm:min-h-0 sm:px-2.5 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
               {copiedPrompt ? (
                 <>
@@ -265,7 +265,7 @@ export function PortfolioDetailClient({
         </section>
 
         {/* 4-Column Performance Cards */}
-        <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <section className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
           {returnCards.map((stat) => {
             const spread =
               stat.value !== null && stat.benchmarkValue !== null
@@ -274,24 +274,24 @@ export function PortfolioDetailClient({
             return (
               <div
                 key={stat.label}
-                className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
+                className="min-w-0 rounded-xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-4 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
               >
                 <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
                   {stat.label}
                 </p>
                 <p
-                  className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums ${returnColorClass(
+                  className={`mt-1.5 font-mono text-xl font-semibold tabular-nums sm:text-2xl ${returnColorClass(
                     stat.value
                   )}`}
                 >
                   {formatReturnText(stat.value)}
                 </p>
-                <div className="mt-2 space-y-0.5 font-mono text-xs tabular-nums">
-                  <p className="text-zinc-500 dark:text-zinc-400">
+                <div className="mt-2 space-y-0.5 font-mono text-[11px] tabular-nums sm:text-xs">
+                  <p className="truncate text-zinc-500 dark:text-zinc-400">
                     Nifty 500: {formatReturnText(stat.benchmarkValue)}
                   </p>
                   {spread !== null ? (
-                    <p className="text-zinc-400 dark:text-zinc-500">
+                    <p className="truncate text-zinc-400 dark:text-zinc-500">
                       <span className={returnColorClass(spread)}>
                         {formatReturnText(spread)}
                       </span>{' '}
@@ -306,7 +306,66 @@ export function PortfolioDetailClient({
 
         {/* Holdings Sheet */}
         <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
-          <div className="overflow-x-auto">
+          {/* Mobile Holdings Card List */}
+          <div className="md:hidden">
+            <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50/70 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/90">
+              <span className="font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
+                {detail.holdings.length} Stocks · Total Weight{' '}
+                <span className="text-zinc-950 dark:text-zinc-50">
+                  {totalWeightPct.toFixed(2)}%
+                </span>
+              </span>
+            </div>
+
+            <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              {sortedHoldings.map((h) => (
+                <div key={h.symbol} className="px-4 py-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                        {h.symbol}
+                      </span>
+                      <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                        {h.weight_pct.toFixed(2)}%
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 font-mono text-sm font-medium tabular-nums ${returnColorClass(
+                        h.stock_return_pct
+                      )}`}
+                    >
+                      {formatReturnText(h.stock_return_pct)}
+                    </span>
+                  </div>
+
+                  <p className="mt-1 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                    {h.company_name}
+                  </p>
+
+                  <p className="mt-1.5 font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
+                    Entry{' '}
+                    {h.entry_price.toLocaleString('en-IN', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    · Latest{' '}
+                    {h.latest_price.toLocaleString('en-IN', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </p>
+
+                  {h.rationale ? (
+                    <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                      {h.rationale}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">

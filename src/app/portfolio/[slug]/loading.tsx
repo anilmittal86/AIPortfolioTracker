@@ -1,8 +1,8 @@
 export default function PortfolioDetailLoading() {
   return (
-    <div className="min-h-screen bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <div className="h-14 border-b border-zinc-200/80 bg-white/85 dark:border-zinc-800/80 dark:bg-zinc-950/85" />
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         <div className="h-3.5 w-40 animate-pulse rounded bg-zinc-200/60 dark:bg-zinc-800" />
 
         <div className="mt-4 space-y-2">
@@ -38,10 +38,10 @@ export default function PortfolioDetailLoading() {
                 key={idx}
                 className="flex items-center justify-between px-5 py-4"
               >
-                <div className="h-4 w-24 animate-pulse rounded bg-zinc-200/70 dark:bg-zinc-800" />
-                <div className="h-4 w-48 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800/60" />
-                <div className="h-4 w-20 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800/60" />
-                <div className="h-4 w-24 animate-pulse rounded bg-zinc-200/60 dark:bg-zinc-800/70" />
+                <div className="h-4 w-20 animate-pulse rounded bg-zinc-200/70 dark:bg-zinc-800" />
+                <div className="h-4 w-28 animate-pulse rounded bg-zinc-100 sm:w-48 dark:bg-zinc-800/60" />
+                <div className="hidden h-4 w-20 animate-pulse rounded bg-zinc-100 sm:block dark:bg-zinc-800/60" />
+                <div className="h-4 w-16 animate-pulse rounded bg-zinc-200/60 sm:w-24 dark:bg-zinc-800/70" />
               </div>
             ))}
           </div>
