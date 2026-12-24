@@ -111,5 +111,11 @@
 - [x] Enforced `requireAdminApiAuth` at handler entry in `/api/portfolios/preview`, `/api/portfolios/lock`, `/api/portfolios/verify-ticker`, `/api/portfolios/replace-missing`, `PATCH`/`DELETE /api/portfolios/[slug]`, `/api/sync/prices`, and `/api/llm/models`, plus Edge defense-in-depth in `src/middleware.ts`, keeping `/`, `/portfolio/[slug]`, public `GET` routes, and `GET /api/cron/update-nav` (`CRON_SECRET`) open
 - [x] Documented `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` in `.env.example`, updated `src/lib/llm/preview-route.test.ts`, and added `src/lib/auth/admin.test.ts` (`15` test files, `58` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed with zero warnings)
 
+## Admin Login Reload Fix & Browser Brand Identity [COMPLETE]
+- [x] Switched admin login, lock, and `401` session expiration transitions in `src/components/admin-login-gate.tsx` and `src/components/admin-client.tsx` from `router.refresh()` to clean full-document navigation (`window.location.assign('/admin')`) with `dispatchNavStart()`, eliminating stuck `"Verifying..."` state caused by RSC transition/cache races
+- [x] Updated `src/app/api/admin/login/route.ts` and `src/app/api/admin/logout/route.ts` to derive cookie `secure` flag from request HTTPS/forwarded protocol headers cleanly (`Cache-Control: private, no-store`)
+- [x] Created matching monochrome obsidian brand icon assets (`src/app/icon.svg`, `src/app/favicon.ico`, `src/app/apple-icon.png`, `src/app/manifest.ts`) and shared `BrandLogo` component (`src/components/brand-logo.tsx`) used in `AppNav` and `/login`, plus updated `metadata` in `src/app/layout.tsx` and exempted icon/manifest paths in `src/lib/auth.ts` + `src/middleware.ts`
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings
+
 ### Next Concrete Step
-- Configure `ADMIN_PASSWORD` (and optional `ADMIN_SESSION_SECRET`) in Vercel project environment variables and push to `origin/main`.
+- Ensure `ADMIN_PASSWORD` is configured in Vercel **Production** (and **Preview** if using preview links) and verify the newly deployed browser tab logo and `/admin` unlock flow on Vercel.

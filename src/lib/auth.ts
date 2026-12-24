@@ -66,6 +66,9 @@ export function isPublicMiddlewarePath(pathname: string): boolean {
     pathname.startsWith('/api/cron/') ||
     pathname.startsWith('/_next/') ||
     pathname === '/favicon.ico' ||
+    pathname === '/icon.svg' ||
+    pathname === '/apple-icon.png' ||
+    pathname === '/manifest.webmanifest' ||
     pathname === '/robots.txt'
   ) {
     return true;

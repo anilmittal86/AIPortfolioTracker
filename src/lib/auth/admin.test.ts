@@ -217,7 +217,11 @@ describe('Admin HMAC Auth & Protected Routes', () => {
     expect(cookie?.maxAge).toBe(ADMIN_SESSION_TTL_SECONDS);
     expect(await verifyAdminSessionToken(cookie?.value)).toBe(true);
 
-    const logoutRes = await adminLogoutPost();
+    const logoutRes = await adminLogoutPost(
+      new NextRequest('http://localhost:3000/api/admin/logout', {
+        method: 'POST',
+      })
+    );
     expect(logoutRes.status).toBe(200);
     const cleared = logoutRes.cookies.get(ADMIN_SESSION_COOKIE_NAME);
     expect(cleared?.maxAge).toBe(0);

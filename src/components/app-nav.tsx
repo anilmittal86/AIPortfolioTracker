@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { BrandLogo } from '@/components/brand-logo';
 import { NavProgress } from '@/components/nav-progress';
 import { ThemeToggle } from '@/components/theme-toggle';
 
@@ -21,32 +22,9 @@ export function AppNav({
       <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6">
         <Link
           href="/"
-          className="inline-flex min-w-0 shrink items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.015em] text-zinc-950 sm:gap-2.5 sm:text-[14px] dark:text-zinc-50"
+          className="inline-flex min-w-0 shrink items-center gap-1.5 text-[12.5px] font-semibold tracking-[-0.02em] text-zinc-950 sm:gap-2.5 sm:text-[14px] dark:text-zinc-50"
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 18 18"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 text-zinc-950 dark:text-zinc-50"
-          >
-            <rect
-              x="1"
-              y="1"
-              width="16"
-              height="16"
-              rx="4"
-              stroke="currentColor"
-              strokeWidth="1.4"
-            />
-            <path
-              d="M5.25 12.25V8.75M9 12.25V5.75M12.75 12.25V7.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-          </svg>
+          <BrandLogo size={18} />
           <span className="truncate">AI Portfolio Benchmark</span>
         </Link>
 

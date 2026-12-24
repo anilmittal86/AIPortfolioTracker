@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Lock } from 'lucide-react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
+import { dispatchNavStart } from '@/components/nav-progress';
 import {
   formatDisplayDate,
   formatModelLabel,
@@ -129,12 +130,13 @@ export function AdminClient({
   const handleUnauthorizedResponse = useCallback(
     (res: Response): boolean => {
       if (res.status === 401) {
-        router.refresh();
+        dispatchNavStart();
+        window.location.assign('/admin');
         return true;
       }
       return false;
     },
-    [router]
+    []
   );
 
   function applyModelsPayload(next: AvailableModelsResult) {
@@ -737,7 +739,8 @@ export function AdminClient({
     setLockingSession(true);
     try {
       await fetch('/api/admin/logout', { method: 'POST' });
-      router.refresh();
+      dispatchNavStart();
+      window.location.assign('/admin');
     } finally {
       setLockingSession(false);
     }

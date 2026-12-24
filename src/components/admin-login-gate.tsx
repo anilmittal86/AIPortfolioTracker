@@ -1,16 +1,15 @@
 'use client';
 
 import { Lock } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { AppNav } from '@/components/app-nav';
+import { dispatchNavStart } from '@/components/nav-progress';
 
 interface AdminLoginGateProps {
   configured: boolean;
 }
 
 export function AdminLoginGate({ configured }: AdminLoginGateProps) {
-  const router = useRouter();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -37,8 +36,8 @@ export function AdminLoginGate({ configured }: AdminLoginGateProps) {
         return;
       }
 
-      setPassword('');
-      router.refresh();
+      dispatchNavStart();
+      window.location.assign('/admin');
     } catch {
       setError('Network error while verifying admin password.');
       setSubmitting(false);
