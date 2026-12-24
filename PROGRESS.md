@@ -172,5 +172,10 @@
 - [x] Updated `src/app/admin/page.tsx` and `src/components/admin-client.tsx` to always render the **Active & Recent Jobs** card (with empty state and `Refresh` button) and pass/display `initialJobsError` instead of swallowing SSR failures silently
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build` cleanly
 
+## Enforce Live Web Search Grounding Metadata on Gemini 4 [COMPLETE]
+- [x] A/B tested `gemini-4-neon` with `tools: [{ googleSearch: {} }]`: pure-JSON prompt (`Return ONLY raw JSON`) returned `groundingMetadata: null` (`0` queries), while 2–3 short research summary bullets + fenced ```` ```json ```` block returned full `groundingMetadata` (`5` live `webSearchQueries`, `7` `groundingChunks`)
+- [x] Updated `buildActiveListingGuardrail()`, `buildSystemPrompt()`, `generatePortfolioWithLlm()` (`src/lib/llm/router.ts`), and `functions/generatejob.ts` to require 2–4 broad live web searches and emit 2–3 summary bullets before the fenced ```` ```json ```` block when `webSearchEnabled` is true (keeping pure JSON mode when web search is off and during JSON repair), updated `collectGoogleStreamText()` to also recognize `groundingChunks` / `searchEntryPoint`, and added a collapsible **"View N search queries"** list in `src/components/admin-client.tsx`
+- [x] Updated prompt assertions in `src/lib/llm/router.test.ts` and `src/lib/portfolios/export-excel.test.ts`; verified `typecheck`, `lint`, `test`, and `build`
+
 ### Next Concrete Step
-- Refresh `/admin` once Vercel deploys to load the completed 30-stock `gemini-4-neon` preview (`e292851c-209d-4775-9cd7-73a927314046`).
+- Run a new job on `/admin` with **Web search** enabled to verify live `search_queries_count > 0` and expandable search queries in **Active & Recent Jobs**.

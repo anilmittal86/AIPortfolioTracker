@@ -469,7 +469,10 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
       'Today is 2026-12-15. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.'
     );
     expect(promptWithSearch).toContain(
-      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+      'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NSE tickers directly).'
+    );
+    expect(promptWithSearch).toContain(
+      'First write 2–3 concise bullet points summarizing what you found from your live web searches'
     );
     expect(promptWithSearch).not.toContain(
       'If web search is enabled, verify active listing status before outputting.'
@@ -477,7 +480,8 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
 
     const promptNoSearch = buildSystemPrompt(12, '2026-12-15', false);
     expect(promptNoSearch).toContain('Today is 2026-12-15.');
-    expect(promptNoSearch).not.toContain('Keep web research focused');
+    expect(promptNoSearch).toContain('Return ONLY raw JSON');
+    expect(promptNoSearch).not.toContain('Web search is ENABLED and REQUIRED');
 
     const mockCaller = vi.fn(async (input: ProviderCallInput) => {
       expect(input.systemPrompt).toContain('JBCHEPHARM, TCS');

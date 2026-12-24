@@ -1533,6 +1533,22 @@ export function AdminClient({
                       ) : null}
                     </div>
 
+                    {job.search_queries.length > 0 ? (
+                      <details className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <summary className="cursor-pointer select-none hover:text-zinc-900 dark:hover:text-zinc-200">
+                          View {job.search_queries.length} search quer
+                          {job.search_queries.length === 1 ? 'y' : 'ies'}
+                        </summary>
+                        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                          {job.search_queries.map((q) => (
+                            <li key={q} className="break-words">
+                              {q}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+
                     {job.error_message ? (
                       <p className="break-words text-xs leading-relaxed text-rose-700 dark:text-rose-400">
                         {job.error_code ? `${job.error_code}: ` : ''}

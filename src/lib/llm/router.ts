@@ -259,7 +259,7 @@ export function buildActiveListingGuardrail(
   ];
   if (webSearchEnabled) {
     lines.push(
-      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+      'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NSE tickers directly).'
     );
   }
   return lines.join('\n');
@@ -272,14 +272,24 @@ export function buildSystemPrompt(
 ): string {
   const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
 
+  const outputInstruction = webSearchEnabled
+    ? [
+        'First write 2–3 concise bullet points summarizing what you found from your live web searches (dates, sectors, and leaders).',
+        'Then output a single fenced ```json code block matching this exact schema:',
+        '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+      ]
+    : [
+        'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
+        '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+      ];
+
   return [
     'You are an Indian equity portfolio research assistant.',
     buildActiveListingGuardrail(todayIst, webSearchEnabled),
     'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
-    'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
-    '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+    ...outputInstruction,
   ].join('\n');
 }
 
@@ -391,6 +401,8 @@ export interface GoogleStreamChunkLike {
     finishReason?: unknown;
     groundingMetadata?: {
       webSearchQueries?: string[];
+      groundingChunks?: unknown[];
+      searchEntryPoint?: unknown;
     };
     content?: {
       parts?: Array<{ text?: string; thought?: boolean }>;
@@ -556,9 +568,11 @@ export async function collectGoogleStreamText(
   finishReason?: string;
   truncated: boolean;
   searchQueries: string[];
+  hasGroundingMetadata: boolean;
 }> {
   let text = '';
   let finishReason: string | undefined;
+  let hasGroundingMetadata = false;
   const searchQueries = new Set<string>();
 
   for await (const chunk of stream) {
@@ -589,13 +603,22 @@ export async function collectGoogleStreamText(
       });
     }
 
-    const queries = candidate?.groundingMetadata?.webSearchQueries;
-    if (Array.isArray(queries)) {
-      for (const q of queries) {
-        const trimmed = q.trim();
-        if (trimmed && !searchQueries.has(trimmed)) {
-          searchQueries.add(trimmed);
-          onTelemetry?.({ type: 'search_query', query: trimmed });
+    const gm = candidate?.groundingMetadata;
+    if (gm) {
+      if (
+        (Array.isArray(gm.groundingChunks) && gm.groundingChunks.length > 0) ||
+        Boolean(gm.searchEntryPoint)
+      ) {
+        hasGroundingMetadata = true;
+      }
+      if (Array.isArray(gm.webSearchQueries)) {
+        for (const q of gm.webSearchQueries) {
+          const trimmed = q.trim();
+          if (trimmed && !searchQueries.has(trimmed)) {
+            searchQueries.add(trimmed);
+            hasGroundingMetadata = true;
+            onTelemetry?.({ type: 'search_query', query: trimmed });
+          }
         }
       }
     }
@@ -610,6 +633,7 @@ export async function collectGoogleStreamText(
     finishReason,
     truncated: finishReason === 'MAX_TOKENS',
     searchQueries: Array.from(searchQueries),
+    hasGroundingMetadata,
   };
 }
 
@@ -869,7 +893,8 @@ export async function defaultProviderCaller(
       }
 
       const actualWebSearchUsed =
-        input.webSearchEnabled && assembled.searchQueries.length > 0;
+        input.webSearchEnabled &&
+        (assembled.searchQueries.length > 0 || assembled.hasGroundingMetadata);
       input.onMetadata?.({
         finishReason: assembled.finishReason,
         truncated: assembled.truncated,
@@ -1700,7 +1725,15 @@ export async function generatePortfolioWithLlm(
       getCurrentIstDateIso(),
       webSearchEnabled
     ),
-    primaryUserPrompt: `Investment Prompt: ${req.promptText.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`,
+    primaryUserPrompt: [
+      `Investment Prompt: ${req.promptText.trim()}`,
+      'Benchmark Index: Nifty 500 (^CRSLDX)',
+      ...(webSearchEnabled
+        ? [
+            'First perform 2–4 broad live web searches and write 2–3 short bullet lines summarizing the current market leaders you found, then output the ```json portfolio block.',
+          ]
+        : []),
+    ].join('\n'),
     repairSystemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
     repairSchemaHint:
       'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',

@@ -185,7 +185,10 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
       `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.`
     );
     expect(systemPrompt).toContain(
-      'Keep web research focused: run at most 2–3 broad screening searches total to verify macro/fundamental candidates. Do NOT run individual per-ticker listing lookup searches.'
+      'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NSE tickers directly).'
+    );
+    expect(systemPrompt).toContain(
+      'First write 2–3 concise bullet points summarizing what you found from your live web searches'
     );
     expect(systemPrompt).not.toContain(
       'If web search is enabled, verify active listing status before outputting.'

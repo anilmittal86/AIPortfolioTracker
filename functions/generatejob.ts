@@ -262,7 +262,15 @@ async function runGenerationJobPipeline(
           getCurrentIstDateIso(),
           job.web_search_enabled
         ),
-        userPrompt: `Investment Prompt: ${job.prompt_text.trim()}\nBenchmark Index: Nifty 500 (^CRSLDX)`,
+        userPrompt: [
+          `Investment Prompt: ${job.prompt_text.trim()}`,
+          'Benchmark Index: Nifty 500 (^CRSLDX)',
+          ...(job.web_search_enabled
+            ? [
+                'First perform 2–4 broad live web searches and write 2–3 short bullet lines summarizing the current market leaders you found, then output the ```json portfolio block.',
+              ]
+            : []),
+        ].join('\n'),
         webSearchEnabled: job.web_search_enabled,
         includeThoughts: true,
         timeoutMs: LLM_WORKER_HARD_TIMEOUT_MS,
