@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
+import { SuggestPromptModal } from '@/components/suggest-prompt-modal';
 import {
   formatDisplayDate,
   formatModelLabel,
@@ -70,6 +71,7 @@ export function DashboardClient({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [pendingNavSlug, setPendingNavSlug] = useState<string | null>(null);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
+  const [suggestOpen, setSuggestOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -210,14 +212,24 @@ export function DashboardClient({
               Which AI models build the best stock portfolios?
             </h1>
 
-            <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-              />
-              <span className="font-mono tabular-nums">
-                EOD {formatDisplayDate(data.latest_eod_date)}
-              </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSuggestOpen(true)}
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-zinc-200/80 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:text-zinc-950 sm:min-h-0 sm:py-1 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:shadow-none dark:hover:border-zinc-700 dark:hover:text-zinc-50"
+              >
+                Suggest a Prompt
+              </button>
+
+              <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                />
+                <span className="font-mono tabular-nums">
+                  EOD {formatDisplayDate(data.latest_eod_date)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -712,6 +724,11 @@ export function DashboardClient({
           </div>
         </section>
       </main>
+
+      <SuggestPromptModal
+        open={suggestOpen}
+        onClose={() => setSuggestOpen(false)}
+      />
     </div>
   );
 }

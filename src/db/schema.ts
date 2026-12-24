@@ -26,6 +26,14 @@ export const REJECTION_REASON_CODES = [
 ] as const;
 export type RejectionReasonCode = (typeof REJECTION_REASON_CODES)[number];
 
+export const PROMPT_SUBMISSION_STATUSES = [
+  'pending',
+  'used',
+  'dismissed',
+] as const;
+export type PromptSubmissionStatus =
+  (typeof PROMPT_SUBMISSION_STATUSES)[number];
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
@@ -148,9 +156,37 @@ export const syncLogs = pgTable('sync_logs', {
   status: text('status').notNull(),
 });
 
+export const promptSubmissions = pgTable(
+  'prompt_submissions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    prompt_text: text('prompt_text').notNull(),
+    submitter_name: text('submitter_name'),
+    submitter_contact: text('submitter_contact'),
+    status: text('status', { enum: PROMPT_SUBMISSION_STATUSES })
+      .notNull()
+      .default('pending'),
+    ip_hash: text('ip_hash').notNull(),
+    created_at: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('idx_prompt_submissions_status_created').on(
+      table.status,
+      table.created_at.desc()
+    ),
+    index('idx_prompt_submissions_ip_created').on(
+      table.ip_hash,
+      table.created_at.desc()
+    ),
+  ]
+);
+
 export type NseSymbolRow = typeof nseSymbols.$inferSelect;
 export type PortfolioRow = typeof portfolios.$inferSelect;
 export type PortfolioHoldingRow = typeof portfolioHoldings.$inferSelect;
 export type DailyPriceRow = typeof dailyPrices.$inferSelect;
 export type PortfolioNavHistoryRow = typeof portfolioNavHistory.$inferSelect;
 export type SyncLogRow = typeof syncLogs.$inferSelect;
+export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;

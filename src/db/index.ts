@@ -102,6 +102,17 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     tickers_failed_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     status TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS prompt_submissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prompt_text TEXT NOT NULL,
+    submitter_name TEXT,
+    submitter_contact TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    ip_hash TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_submissions_status_created ON prompt_submissions (status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_submissions_ip_created ON prompt_submissions (ip_hash, created_at DESC)`,
 ];
 
 export { schema };

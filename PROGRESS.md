@@ -135,5 +135,13 @@
 - [x] Updated `metadata.description` in `src/app/layout.tsx`, web manifest `description` in `src/app/manifest.ts`, and skeleton geometry in `src/app/loading.tsx`
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings, plus Playwright visual & accessibility checks across `360px`, `390px`, `768px`, and `1280px` in light and dark modes
 
+## Moderated Public Prompt Submission Workflow [COMPLETE]
+- [x] Added `prompt_submissions` table (`id`, `prompt_text`, `submitter_name`, `submitter_contact`, `status`, `ip_hash`, `created_at`) plus `(status, created_at DESC)` and `(ip_hash, created_at DESC)` indexes in `src/db/schema.ts` and `SCHEMA_DDL_STATEMENTS` (`src/db/index.ts`), and added shared DB/validation/rate-limit helpers in `src/lib/submissions/service.ts`
+- [x] Added public `POST /api/submissions` (`src/app/api/submissions/route.ts`) with Zod validation (`20–1000` chars), silent honeypot (`201`), salted SHA-256 IP hashing, `3/hour` DB-backed rate limit (`429`), and `100`-row pending queue circuit breaker (`503`) without exposing `ip_hash` or `submitter_contact`
+- [x] Added admin-protected `GET /api/admin/submissions` and `PATCH`/`DELETE /api/admin/submissions/[id]` routes (enforced by both `requireAdminApiAuth` and `isProtectedAdminApiPath` in `src/lib/auth/admin.ts`)
+- [x] Added accessible `SuggestPromptModal` (`src/components/suggest-prompt-modal.tsx`) and hero `Suggest a Prompt` trigger on `/` (`src/components/dashboard-client.tsx`) with `16px` mobile inputs, `44px` tap targets, character counter, honeypot, and light/dark styling
+- [x] Added server-loaded `Prompt Submissions` review queue card (`Pending (N)`, `Pending`/`All` toggle, `Load into Generator`, auto-mark `Used` on lock, `Mark Used`, `Dismiss`, inline-confirmed `Delete`) in `src/app/admin/page.tsx` and `src/components/admin-client.tsx`
+- [x] Added `PGlite`-backed unit/integration tests in `src/lib/submissions/service.test.ts` (`16` test files, `63` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed with zero warnings), plus Playwright modal verification across `360px`, `390px`, `430px`, and `1280px` in light and dark modes
+
 ### Next Concrete Step
-- Push commit to `origin/main` when ready to deploy to Vercel.
+- Run `npm run db:push` against Neon PostgreSQL to create the `prompt_submissions` table and indexes, then push `main` to `origin/main` to deploy to Vercel.

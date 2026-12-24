@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
@@ -26,7 +26,11 @@ import {
 } from '@/lib/portfolios/preview-helpers';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 import type { SingleTickerVerifyResult } from '@/lib/portfolios/validator';
-import type { RejectedSymbolAudit } from '@/db/schema';
+import type { AdminPromptSubmissionItem } from '@/lib/submissions/service';
+import type {
+  PromptSubmissionStatus,
+  RejectedSymbolAudit,
+} from '@/db/schema';
 
 const SAMPLE_MANUAL_JSON = `[
   { "symbol": "CDSL", "weight_pct": 25, "rationale": "Debt-free monopoly depository." },
@@ -41,6 +45,8 @@ interface AdminClientProps {
   configuredProviders: LlmProvider[];
   initialAvailableModels: AvailableModelsResult | null;
   passwordGateEnabled: boolean;
+  initialSubmissions?: AdminPromptSubmissionItem[];
+  initialPendingSubmissionsCount?: number;
 }
 
 export function AdminClient({
@@ -49,8 +55,11 @@ export function AdminClient({
   configuredProviders,
   initialAvailableModels,
   passwordGateEnabled,
+  initialSubmissions = [],
+  initialPendingSubmissionsCount = 0,
 }: AdminClientProps) {
   const router = useRouter();
+  const generatorCardRef = useRef<HTMLElement | null>(null);
 
   const emptyModelsResult: AvailableModelsResult = {
     models: [],
@@ -126,6 +135,30 @@ export function AdminClient({
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [lockingSession, setLockingSession] = useState(false);
+
+  // Prompt Submissions queue
+  const [submissions, setSubmissions] =
+    useState<AdminPromptSubmissionItem[]>(initialSubmissions);
+  const [pendingSubmissionsCount, setPendingSubmissionsCount] = useState(
+    initialPendingSubmissionsCount
+  );
+  const [submissionFilter, setSubmissionFilter] = useState<'pending' | 'all'>(
+    'pending'
+  );
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
+  const [updatingSubmissionId, setUpdatingSubmissionId] = useState<
+    string | null
+  >(null);
+  const [confirmDeleteSubmissionId, setConfirmDeleteSubmissionId] = useState<
+    string | null
+  >(null);
+  const [deletingSubmissionId, setDeletingSubmissionId] = useState<
+    string | null
+  >(null);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(
+    null
+  );
 
   const handleUnauthorizedResponse = useCallback(
     (res: Response): boolean => {
@@ -618,6 +651,14 @@ export function AdminClient({
         return;
       }
 
+      if (activeSubmissionId) {
+        await fetch(`/api/admin/submissions/${activeSubmissionId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'used' }),
+        }).catch(() => undefined);
+      }
+
       router.push(`/portfolio/${body.portfolio.slug}`);
       router.refresh();
     } catch {
@@ -746,6 +787,130 @@ export function AdminClient({
     }
   }
 
+  async function handleFilterSubmissions(nextFilter: 'pending' | 'all') {
+    setSubmissionFilter(nextFilter);
+    setSubmissionError(null);
+    setLoadingSubmissions(true);
+    try {
+      const res = await fetch(`/api/admin/submissions?status=${nextFilter}`, {
+        cache: 'no-store',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        submissions?: AdminPromptSubmissionItem[];
+        pending_count?: number;
+      };
+      if (!res.ok) {
+        setSubmissionError(body.error ?? 'Failed to refresh submissions.');
+        return;
+      }
+      setSubmissions(body.submissions ?? []);
+      if (typeof body.pending_count === 'number') {
+        setPendingSubmissionsCount(body.pending_count);
+      }
+    } catch {
+      setSubmissionError('Network error while loading submissions.');
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }
+
+  function handleLoadSubmission(sub: AdminPromptSubmissionItem) {
+    setInputMode('api');
+    setPromptText(sub.prompt_text);
+    setActiveSubmissionId(sub.id);
+    setApiError(null);
+    generatorCardRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  }
+
+  async function handleUpdateSubmissionStatus(
+    id: string,
+    status: PromptSubmissionStatus
+  ) {
+    if (updatingSubmissionId !== null) return;
+    setUpdatingSubmissionId(id);
+    setSubmissionError(null);
+    try {
+      const res = await fetch(`/api/admin/submissions/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        submission?: AdminPromptSubmissionItem;
+      };
+      if (!res.ok || !body.submission) {
+        setSubmissionError(body.error ?? 'Failed to update submission status.');
+        return;
+      }
+
+      const prevRow = submissions.find((s) => s.id === id);
+      if (prevRow && prevRow.status !== status) {
+        if (prevRow.status === 'pending' && status !== 'pending') {
+          setPendingSubmissionsCount((c) => Math.max(0, c - 1));
+        } else if (prevRow.status !== 'pending' && status === 'pending') {
+          setPendingSubmissionsCount((c) => c + 1);
+        }
+      }
+
+      setSubmissions((prev) =>
+        prev.map((s) => (s.id === id ? body.submission! : s))
+      );
+      if (activeSubmissionId === id && status !== 'pending') {
+        setActiveSubmissionId(null);
+      }
+    } catch {
+      setSubmissionError('Network error while updating submission.');
+    } finally {
+      setUpdatingSubmissionId(null);
+    }
+  }
+
+  async function handleDeleteSubmission(id: string) {
+    if (deletingSubmissionId !== null) return;
+    setDeletingSubmissionId(id);
+    setSubmissionError(null);
+    try {
+      const res = await fetch(`/api/admin/submissions/${id}`, {
+        method: 'DELETE',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setSubmissionError(body.error ?? 'Failed to delete submission.');
+        return;
+      }
+
+      const removed = submissions.find((s) => s.id === id);
+      if (removed?.status === 'pending') {
+        setPendingSubmissionsCount((c) => Math.max(0, c - 1));
+      }
+      setSubmissions((prev) => prev.filter((s) => s.id !== id));
+      setConfirmDeleteSubmissionId(null);
+      if (activeSubmissionId === id) {
+        setActiveSubmissionId(null);
+      }
+    } catch {
+      setSubmissionError('Network error while deleting submission.');
+    } finally {
+      setDeletingSubmissionId(null);
+    }
+  }
+
+  const visibleSubmissions = useMemo(
+    () =>
+      submissionFilter === 'pending'
+        ? submissions.filter((s) => s.status === 'pending')
+        : submissions,
+    [submissions, submissionFilter]
+  );
+
   const existingModelIds = useMemo(
     () =>
       Array.from(
@@ -785,7 +950,10 @@ export function AdminClient({
         </div>
 
         {/* Card 1: New Portfolio */}
-        <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+        <section
+          ref={generatorCardRef}
+          className="scroll-mt-20 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
+        >
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h1 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
               New Portfolio
@@ -823,6 +991,34 @@ export function AdminClient({
 
           {inputMode === 'api' ? (
             <form onSubmit={handleGenerateSubmit} className="mt-5 space-y-4">
+              {activeSubmissionId ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
+                  <span>
+                    Loaded from community submission — locking a portfolio marks
+                    it as <span className="font-medium text-zinc-900 dark:text-zinc-100">Used</span>.
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={updatingSubmissionId === activeSubmissionId}
+                      onClick={() =>
+                        handleUpdateSubmissionStatus(activeSubmissionId, 'used')
+                      }
+                      className="font-medium text-zinc-900 underline underline-offset-4 disabled:opacity-50 dark:text-zinc-100"
+                    >
+                      Mark Used
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubmissionId(null)}
+                      className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <textarea
                 rows={4}
                 value={promptText}
@@ -1404,6 +1600,167 @@ export function AdminClient({
             ) : null}
           </section>
         ) : null}
+
+        {/* Prompt Submissions Review Queue */}
+        <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
+                Prompt Submissions
+              </h2>
+              <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
+                Pending ({pendingSubmissionsCount})
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Filter prompt submissions"
+              className="inline-flex w-full items-center rounded-lg bg-zinc-100 p-0.5 sm:w-auto dark:bg-zinc-800/80"
+            >
+              <button
+                type="button"
+                onClick={() => handleFilterSubmissions('pending')}
+                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
+                  submissionFilter === 'pending'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                Pending
+              </button>
+              <button
+                type="button"
+                onClick={() => handleFilterSubmissions('all')}
+                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
+                  submissionFilter === 'all'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                All
+              </button>
+            </div>
+          </div>
+
+          {submissionError ? (
+            <p className="mt-3 text-xs text-rose-700 dark:text-rose-400">
+              {submissionError}
+            </p>
+          ) : null}
+
+          <div className="mt-4 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
+            {loadingSubmissions ? (
+              <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
+                Loading submissions...
+              </p>
+            ) : visibleSubmissions.length === 0 ? (
+              <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
+                {submissionFilter === 'pending'
+                  ? 'No pending prompt submissions.'
+                  : 'No prompt submissions yet.'}
+              </p>
+            ) : (
+              visibleSubmissions.map((sub) => (
+                <div key={sub.id} className="space-y-2.5 py-4">
+                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-900 dark:text-zinc-100">
+                    {sub.prompt_text}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10.5px] font-medium capitalize text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
+                      {sub.status}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {formatTimestampCompact(sub.created_at)}
+                    </span>
+                    {sub.submitter_name ? (
+                      <span>· {sub.submitter_name}</span>
+                    ) : null}
+                    {sub.submitter_contact ? (
+                      <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                        · {sub.submitter_contact}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSubmission(sub)}
+                      className="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 sm:h-7 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-600 dark:hover:bg-zinc-800"
+                    >
+                      Load into Generator
+                    </button>
+
+                    {sub.status !== 'used' ? (
+                      <button
+                        type="button"
+                        disabled={updatingSubmissionId !== null}
+                        onClick={() =>
+                          handleUpdateSubmissionStatus(sub.id, 'used')
+                        }
+                        className="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 text-xs text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-40 sm:h-7 sm:min-h-0 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-50"
+                      >
+                        {updatingSubmissionId === sub.id
+                          ? 'Updating...'
+                          : 'Mark Used'}
+                      </button>
+                    ) : null}
+
+                    {sub.status === 'pending' ? (
+                      <button
+                        type="button"
+                        disabled={updatingSubmissionId !== null}
+                        onClick={() =>
+                          handleUpdateSubmissionStatus(sub.id, 'dismissed')
+                        }
+                        className="inline-flex min-h-[40px] items-center rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 sm:h-7 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                      >
+                        Dismiss
+                      </button>
+                    ) : null}
+
+                    {confirmDeleteSubmissionId === sub.id ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingSubmissionId === sub.id}
+                          onClick={() => handleDeleteSubmission(sub.id)}
+                          className="inline-flex min-h-[40px] items-center rounded-md px-2 text-xs font-medium text-rose-700 hover:underline disabled:opacity-50 sm:h-7 sm:min-h-0 dark:text-rose-400"
+                        >
+                          {deletingSubmissionId === sub.id
+                            ? 'Deleting...'
+                            : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingSubmissionId === sub.id}
+                          onClick={() => setConfirmDeleteSubmissionId(null)}
+                          className="inline-flex min-h-[40px] items-center rounded-md px-2 text-xs text-zinc-500 hover:text-zinc-950 disabled:opacity-40 sm:h-7 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={deletingSubmissionId !== null}
+                        onClick={() => {
+                          setSubmissionError(null);
+                          setConfirmDeleteSubmissionId(sub.id);
+                        }}
+                        className="inline-flex min-h-[40px] items-center rounded-lg px-2.5 text-xs text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-40 sm:h-7 sm:min-h-0 dark:text-zinc-400 dark:hover:text-rose-400"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
 
         {/* Card 3: Market Data & Portfolios */}
         <section className="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
