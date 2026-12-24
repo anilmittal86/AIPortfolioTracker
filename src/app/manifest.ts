@@ -4,7 +4,8 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'AI Portfolio Benchmark',
     short_name: 'AIPB',
-    description: 'Live performance tracking for AI-generated NSE portfolios.',
+    description:
+      'Which AI models build the best stock portfolios? Live, forward-tracked NSE equity benchmark measuring real-world frontier AI capability with zero backtesting.',
     start_url: '/',
     display: 'standalone',
     background_color: '#f9f9fb',

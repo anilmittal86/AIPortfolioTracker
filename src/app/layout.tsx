@@ -20,7 +20,8 @@ export const metadata: Metadata = {
     template: '%s · AI Portfolio Benchmark',
   },
   applicationName: 'AI Portfolio Benchmark',
-  description: 'Live performance tracking for AI-generated NSE portfolios.',
+  description:
+    'Which AI models build the best stock portfolios? Live, forward-tracked NSE equity benchmark measuring real-world frontier AI capability with zero backtesting.',
 };
 
 export const viewport: Viewport = {

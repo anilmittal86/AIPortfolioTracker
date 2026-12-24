@@ -130,5 +130,10 @@
 - [x] Kept `^CRSLDX` syncing, cron updates, `listPortfoliosSummary` API payload backward compatibility (`nifty500_baseline` + `latest_eod_date`), `/portfolio/[slug]` per-portfolio Nifty 500 comparison cards, and Excel export benchmark comparison intact
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly, plus Playwright layout & screenshot verification at `360px`, `430px`, and `1280px` in light and dark modes
 
+## Hero Explainer Strip & Methodology Disclosure [COMPLETE]
+- [x] Replaced the compact `/` header in `src/components/dashboard-client.tsx` with the visible `"Which AI models build the best stock portfolios?"` `<h1>`, EOD status pill, lead copy, compact 3-step strip (`01 Prompted`, `02 Locked`, `03 Tracked Live`), and accessible collapsible `"How this benchmark works"` disclosure (`aria-expanded`, `aria-controls`, 4 methodology & disclaimer bullets)
+- [x] Updated `metadata.description` in `src/app/layout.tsx`, web manifest `description` in `src/app/manifest.ts`, and skeleton geometry in `src/app/loading.tsx`
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings, plus Playwright visual & accessibility checks across `360px`, `390px`, `768px`, and `1280px` in light and dark modes
+
 ### Next Concrete Step
 - Push commit to `origin/main` when ready to deploy to Vercel.

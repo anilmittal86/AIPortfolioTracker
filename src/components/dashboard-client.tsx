@@ -3,7 +3,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Search } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Search,
+} from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
 import {
@@ -21,6 +27,27 @@ interface DashboardClientProps {
   initialData: ListPortfoliosResult;
   initialDbWarning?: string | null;
 }
+
+const BENCHMARK_STEPS = [
+  {
+    step: '01',
+    title: 'Prompted',
+    description:
+      'Frontier AI models receive identical investment criteria and select NSE equities.',
+  },
+  {
+    step: '02',
+    title: 'Locked',
+    description:
+      'Tickers and weights freeze at real closing prices so results cannot be cherry-picked.',
+  },
+  {
+    step: '03',
+    title: 'Tracked Live',
+    description:
+      'Updated daily at market close; 3M, 6M, and 1Y returns fill in as portfolios age.',
+  },
+] as const;
 
 function itdPillClass(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value === 0) {
@@ -42,6 +69,7 @@ export function DashboardClient({
   const [sortField, setSortField] = useState<SortField>('itd');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [pendingNavSlug, setPendingNavSlug] = useState<string | null>(null);
+  const [methodologyOpen, setMethodologyOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -174,22 +202,126 @@ export function DashboardClient({
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
-      <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 sm:px-6 sm:pt-7 sm:pb-10">
-        {/* Compact Page Header */}
-        <header className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <h1 className="sr-only">AI Portfolio Benchmark</h1>
-          <p className="text-sm text-zinc-600 sm:text-[15px] dark:text-zinc-400">
-            Live performance tracking for AI-generated NSE portfolios.
+      <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 sm:px-6 sm:pt-8 sm:pb-10">
+        {/* Hero Header & Benchmark Explainer */}
+        <header>
+          <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-950 sm:text-2xl dark:text-zinc-50">
+              Which AI models build the best stock portfolios?
+            </h1>
+
+            <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+              />
+              <span className="font-mono tabular-nums">
+                EOD {formatDisplayDate(data.latest_eod_date)}
+              </span>
+            </div>
+          </div>
+
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+            A live test of real-world AI capability. Frontier models (ChatGPT,
+            Claude, Gemini) build NSE stock portfolios from identical prompts,
+            lock them at launch-day closing prices, and are tracked forward—zero
+            backtesting, zero post-launch edits. Click any portfolio to inspect
+            its prompt and holdings.
           </p>
 
-          <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-            />
-            <span className="font-mono tabular-nums">
-              EOD {formatDisplayDate(data.latest_eod_date)}
-            </span>
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {BENCHMARK_STEPS.map((item) => (
+              <div
+                key={item.step}
+                className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-900/50"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                    {item.step}
+                  </span>
+                  <span className="text-xs font-semibold text-zinc-950 dark:text-zinc-100">
+                    {item.title}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-snug text-zinc-600 dark:text-zinc-400">
+                  {item.description}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-3">
+            <button
+              type="button"
+              aria-expanded={methodologyOpen}
+              aria-controls="benchmark-methodology-panel"
+              onClick={() => setMethodologyOpen((prev) => !prev)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+            >
+              <span>How this benchmark works</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  methodologyOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {methodologyOpen ? (
+              <div
+                id="benchmark-methodology-panel"
+                className="mt-2 rounded-lg border border-zinc-200/80 bg-white px-4 py-3 text-xs leading-relaxed text-zinc-600 dark:border-zinc-800/80 dark:bg-zinc-900/70 dark:text-zinc-400"
+              >
+                <ul className="list-disc space-y-1.5 pl-4">
+                  <li>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                      Why live markets:
+                    </span>{' '}
+                    Unlike static AI benchmarks that can leak into training
+                    data, forward market returns test real-world reasoning under
+                    uncertainty.
+                  </li>
+                  <li>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                      Validation &amp; lock:
+                    </span>{' '}
+                    Raw AI outputs are verified against active NSE end-of-day
+                    data before locking; any invalid or delisted tickers are
+                    dropped and remaining weights normalized to 100%.
+                  </li>
+                  <li>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                      Why{' '}
+                      <code className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                        3M
+                      </code>{' '}
+                      /{' '}
+                      <code className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                        6M
+                      </code>{' '}
+                      /{' '}
+                      <code className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                        1Y
+                      </code>{' '}
+                      show{' '}
+                      <code className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
+                        —
+                      </code>
+                      :
+                    </span>{' '}
+                    Horizon returns remain blank until a portfolio has been live
+                    for that full period.
+                  </li>
+                  <li>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                      Disclaimer:
+                    </span>{' '}
+                    Published strictly for empirical AI benchmarking and
+                    research; not financial or investment advice.
+                  </li>
+                </ul>
+              </div>
+            ) : null}
           </div>
         </header>
 
@@ -200,7 +332,7 @@ export function DashboardClient({
         ) : null}
 
         {/* Single Elevated 5-Column Comparison Ledger */}
-        <section className="mt-4 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:mt-5 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+        <section className="mt-5 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           {/* Toolbar */}
           <div className="flex flex-col gap-2.5 border-b border-zinc-100 px-4 py-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-5 dark:border-zinc-800/80">
             <div
