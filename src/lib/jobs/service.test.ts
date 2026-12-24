@@ -208,24 +208,35 @@ describe('Admin Async Generation Jobs API & Stale Heartbeat Handling', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('auto-marks non-terminal jobs with heartbeat_at older than 90s as failed (never leaking secrets)', async () => {
+  it('auto-marks stale running jobs and unclaimed queued jobs older than 90s as failed (never leaking secrets)', async () => {
     const staleAt = new Date(Date.now() - 120_000);
-    await pgliteState.db.insert(generationJobs).values({
-      prompt_text: 'Stale worker heartbeat test prompt.',
-      model_id: 'gemini-2.5-pro',
-      provider: 'google',
-      api_model: 'gemini-2.5-pro',
-      status: 'running_llm',
-      started_at: staleAt,
-      heartbeat_at: staleAt,
-    });
+    await pgliteState.db.insert(generationJobs).values([
+      {
+        prompt_text: 'Stale worker heartbeat test prompt.',
+        model_id: 'gemini-2.5-pro',
+        provider: 'google',
+        api_model: 'gemini-2.5-pro',
+        status: 'running_llm',
+        started_at: staleAt,
+        heartbeat_at: staleAt,
+      },
+      {
+        prompt_text: 'Unclaimed queued worker test prompt.',
+        model_id: 'gemini-2.5-pro',
+        provider: 'google',
+        api_model: 'gemini-2.5-pro',
+        status: 'queued',
+        created_at: staleAt,
+      },
+    ]);
 
     const out = await listAdminGenerationJobs(pgliteState.db, 20);
-    expect(out.jobs).toHaveLength(1);
-    expect(out.jobs[0].status).toBe('failed');
-    expect(out.jobs[0].error_message).toBe(
-      'Worker interrupted — retry from saved stage'
-    );
+    expect(out.jobs).toHaveLength(2);
+    expect(out.jobs.every((j) => j.status === 'failed')).toBe(true);
+    expect(out.jobs.map((j) => j.error_code).sort()).toEqual([
+      'WORKER_INTERRUPTED',
+      'WORKER_UNCLAIMED',
+    ]);
     expect(out.active_count).toBe(0);
     expect(JSON.stringify(out)).not.toContain('super-secret-worker-token');
   });

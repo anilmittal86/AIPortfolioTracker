@@ -286,6 +286,27 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(formatProviderErrorMessage(google429)).toBe(
       '429 Quota exceeded for key [redacted]'
     );
+    const doubleWrappedGoogle429 = new Error(
+      JSON.stringify({
+        error: {
+          code: 429,
+          message: JSON.stringify(
+            {
+              error: {
+                code: 429,
+                message: 'You exceeded your current quota.\nPlease check billing.',
+                status: 'RESOURCE_EXHAUSTED',
+              },
+            },
+            null,
+            2
+          ),
+        },
+      })
+    );
+    expect(formatProviderErrorMessage(doubleWrappedGoogle429)).toBe(
+      '429 You exceeded your current quota. Please check billing.'
+    );
     expect(formatProviderErrorMessage(new LlmTruncatedError())).toContain(
       'finishReason: MAX_TOKENS'
     );

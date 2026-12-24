@@ -24,9 +24,10 @@ export function getSqlClient(): postgres.Sql {
     const url = getDatabaseUrl();
     globalForDb.__pgClient = postgres(url, {
       prepare: false,
-      max: 5,
-      idle_timeout: 20,
-      connect_timeout: 10,
+      max: 2,
+      idle_timeout: 5,
+      max_lifetime: 60,
+      connect_timeout: 20,
     });
   }
   return globalForDb.__pgClient;

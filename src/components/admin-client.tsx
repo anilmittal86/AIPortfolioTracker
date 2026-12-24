@@ -247,24 +247,47 @@ export function AdminClient({
   useEffect(() => {
     if (!hasActiveJobs) return;
     let cancelled = false;
+    let consecutiveFailures = 0;
 
     const poll = async () => {
       try {
         const res = await fetch('/api/admin/jobs', { cache: 'no-store' });
         if (cancelled) return;
         if (handleUnauthorizedResponse(res)) return;
-        if (!res.ok) return;
+        if (!res.ok) {
+          consecutiveFailures++;
+          if (consecutiveFailures >= 2) {
+            setJobsError(
+              `Unable to refresh job status (HTTP ${res.status}). Click Refresh or check server logs.`
+            );
+          }
+          return;
+        }
         const body = (await res.json().catch(() => ({}))) as {
           jobs?: GenerationJobItem[];
         };
         if (!cancelled && Array.isArray(body.jobs)) {
+          consecutiveFailures = 0;
+          setJobsError(null);
           setJobs(body.jobs);
+          if (!body.jobs.some((j) => j.status === 'queued')) {
+            setJobNotice(null);
+          }
         }
       } catch {
-        // Transient network hiccup; retry on next poll tick
+        if (cancelled) return;
+        consecutiveFailures++;
+        if (consecutiveFailures >= 2) {
+          setJobsError(
+            'Unable to refresh job status (network error). Click Refresh to retry.'
+          );
+        }
       }
     };
 
+    const initialTimer = window.setTimeout(() => {
+      void poll();
+    }, 1000);
     const pollInterval = window.setInterval(() => {
       void poll();
     }, 3000);
@@ -274,6 +297,7 @@ export function AdminClient({
 
     return () => {
       cancelled = true;
+      window.clearTimeout(initialTimer);
       window.clearInterval(pollInterval);
       window.clearInterval(tickInterval);
     };
@@ -1504,7 +1528,7 @@ export function AdminClient({
                     </div>
 
                     {job.error_message ? (
-                      <p className="text-xs text-rose-700 dark:text-rose-400">
+                      <p className="break-words text-xs leading-relaxed text-rose-700 dark:text-rose-400">
                         {job.error_code ? `${job.error_code}: ` : ''}
                         {job.error_message}
                       </p>

@@ -160,5 +160,12 @@
 - [x] Updated `src/app/admin/page.tsx` and `src/components/admin-client.tsx` to enqueue jobs immediately via `POST /api/admin/jobs` and display a live **Active & Recent Jobs** tray (3s polling strictly while active, elapsed/thought/output/search counters, **Cancel**, **Retry Stage**, and **Load Preview** surviving page reloads)
 - [x] Added Vitest tests in `src/lib/jobs/service.test.ts` and telemetry/Responses/trailing-comma tests in `src/lib/llm/router.test.ts` (`18` test files, `73` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed with zero warnings)
 
+## Vercel `CONNECT_TIMEOUT`, Poll Visibility & Nested Error Fix [COMPLETE]
+- [x] Diagnosed live `generation_jobs` row (`e292851c-209d-4775-9cd7-73a927314046`): Neon Function claimed and completed in `0.44s`, failing on Google `429 RESOURCE_EXHAUSTED` Free Tier `limit: 0` for `gemini-4-neon`
+- [x] Co-located Vercel serverless functions with Neon `aws-ap-southeast-1` via `"regions": ["sin1"]` in `vercel.json`, tuned `postgres-js` pool in `src/db/index.ts` (`max: 2`, `idle_timeout: 5`, `max_lifetime: 60`, `connect_timeout: 20`), and disabled eager `prefetch={true}` on both mobile and desktop rows in `src/components/dashboard-client.tsx` (preserving hover/focus `router.prefetch`)
+- [x] Updated `markStaleGenerationJobsFailed()` in `src/lib/jobs/service.ts` to also auto-fail unclaimed `queued` rows older than 90s (`WORKER_UNCLAIMED`), updated `src/components/admin-client.tsx` polling to trigger after 1s, clear `jobNotice` when no longer queued, and surface poll errors after 2 consecutive failures
+- [x] Updated `formatProviderErrorMessage()` in `src/lib/llm/router.ts` to unwrap double-nested JSON errors (e.g., `@google/genai` `429`) and collapse multiline JSON whitespace into a crisp single-line message
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build` cleanly
+
 ### Next Concrete Step
-- Add your LLM API keys to `.env.local`, run `neon deploy --env .env.local`, set `NEON_GENERATE_JOB_URL` and `WORKER_SHARED_SECRET` in Vercel environment variables, and push `main` to `origin/main`.
+- Verify `GEMINI_API_KEY` tier/quota for `gemini-4-neon` (or update the Neon Function secret with a billed key via `neon functions deploy generatejob --env GEMINI_API_KEY=<key>` or test `gemini-4-carbon` / `gemini-4-hydrogen`).

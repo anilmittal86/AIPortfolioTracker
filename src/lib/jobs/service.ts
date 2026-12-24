@@ -64,31 +64,49 @@ export async function markStaleGenerationJobsFailed(
 ): Promise<number> {
   const cutoff = new Date(Date.now() - staleMs);
   const now = new Date();
-  const updated = await db
-    .update(generationJobs)
-    .set({
-      status: 'failed',
-      progress_stage: 'Worker interrupted',
-      completed_at: now,
-      error_code: 'WORKER_INTERRUPTED',
-      error_message: 'Worker interrupted — retry from saved stage',
-    })
-    .where(
-      and(
-        inArray(generationJobs.status, [
-          'running_llm',
-          'repairing_json',
-          'validating_market',
-        ]),
-        lt(
-          sql`COALESCE(${generationJobs.heartbeat_at}, ${generationJobs.started_at}, ${generationJobs.created_at})`,
-          cutoff
+  const [interrupted, unclaimed] = await Promise.all([
+    db
+      .update(generationJobs)
+      .set({
+        status: 'failed',
+        progress_stage: 'Worker interrupted',
+        completed_at: now,
+        error_code: 'WORKER_INTERRUPTED',
+        error_message: 'Worker interrupted — retry from saved stage',
+      })
+      .where(
+        and(
+          inArray(generationJobs.status, [
+            'running_llm',
+            'repairing_json',
+            'validating_market',
+          ]),
+          lt(
+            sql`COALESCE(${generationJobs.heartbeat_at}, ${generationJobs.started_at}, ${generationJobs.created_at})`,
+            cutoff
+          )
         )
       )
-    )
-    .returning({ id: generationJobs.id });
+      .returning({ id: generationJobs.id }),
+    db
+      .update(generationJobs)
+      .set({
+        status: 'failed',
+        progress_stage: 'Worker unclaimed',
+        completed_at: now,
+        error_code: 'WORKER_UNCLAIMED',
+        error_message: 'Worker never claimed job — click Retry to dispatch again.',
+      })
+      .where(
+        and(
+          eq(generationJobs.status, 'queued'),
+          lt(generationJobs.created_at, cutoff)
+        )
+      )
+      .returning({ id: generationJobs.id }),
+  ]);
 
-  return updated.length;
+  return interrupted.length + unclaimed.length;
 }
 
 export async function listAdminGenerationJobs(

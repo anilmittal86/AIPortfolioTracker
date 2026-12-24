@@ -475,7 +475,7 @@ export function DashboardClient({
                     <Link
                       key={p.id}
                       href={`/portfolio/${p.slug}`}
-                      prefetch={true}
+                      prefetch={false}
                       onClick={() => beginNavigation(p.slug)}
                       className={`block min-h-[44px] px-4 py-4 transition-colors active:bg-zinc-50 dark:active:bg-zinc-900 ${
                         pendingNavSlug === p.slug ? 'opacity-60' : ''
@@ -656,7 +656,7 @@ export function DashboardClient({
                           <div className="flex min-w-0 items-center gap-2">
                             <Link
                               href={`/portfolio/${p.slug}`}
-                              prefetch={true}
+                              prefetch={false}
                               title={p.prompt_text}
                               onClick={(e) => {
                                 e.stopPropagation();

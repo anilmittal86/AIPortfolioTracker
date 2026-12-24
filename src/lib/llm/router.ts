@@ -1458,14 +1458,14 @@ export function formatProviderErrorMessage(
   const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
   let extracted = raw.trim();
 
-  // Handle "<status> {json...}" format used by some SDKs (e.g. Anthropic)
-  const prefixedJson = extracted.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
-  if (prefixedJson) {
-    status = status ?? Number(prefixedJson[1]);
-    extracted = prefixedJson[2];
-  }
-
-  if (extracted.startsWith('{')) {
+  // Handle single or double-wrapped "<status> {json...}" errors (e.g. @google/genai, Anthropic)
+  for (let depth = 0; depth < 3; depth++) {
+    const prefixedJson = extracted.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
+    if (prefixedJson) {
+      status = status ?? Number(prefixedJson[1]);
+      extracted = prefixedJson[2].trim();
+    }
+    if (!extracted.startsWith('{')) break;
     try {
       const parsed = JSON.parse(extracted) as {
         error?: { code?: number; message?: string; status?: string };
@@ -1477,13 +1477,17 @@ export function formatProviderErrorMessage(
       const nested = parsed.error?.message ?? parsed.message;
       if (typeof nested === 'string' && nested.trim()) {
         extracted = nested.trim();
+        continue;
       }
     } catch {
-      // Fall through with raw text
+      break;
     }
+    break;
   }
 
-  const sanitized = sanitizeSecretText(extracted, extraSecrets);
+  const sanitized = sanitizeSecretText(extracted, extraSecrets)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (status && !sanitized.startsWith(String(status))) {
     return `${status} ${sanitized}`;
   }
