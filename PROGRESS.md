@@ -117,5 +117,9 @@
 - [x] Created matching monochrome obsidian brand icon assets (`src/app/icon.svg`, `src/app/favicon.ico`, `src/app/apple-icon.png`, `src/app/manifest.ts`) and shared `BrandLogo` component (`src/components/brand-logo.tsx`) used in `AppNav` and `/login`, plus updated `metadata` in `src/app/layout.tsx` and exempted icon/manifest paths in `src/lib/auth.ts` + `src/middleware.ts`
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings
 
+## Plain-English Dashboard Copy & Metadata Update [COMPLETE]
+- [x] Replaced `"Forward-tracked NSE equity baskets locked at inception."` in `src/components/dashboard-client.tsx` and the old metadata/manifest descriptions in `src/app/layout.tsx` and `src/app/manifest.ts` with `"Live performance tracking for AI-generated NSE portfolios."`
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings
+
 ### Next Concrete Step
-- Ensure `ADMIN_PASSWORD` is configured in Vercel **Production** (and **Preview** if using preview links) and verify the newly deployed browser tab logo and `/admin` unlock flow on Vercel.
+- Tighten dashboard header spacing by replacing the redundant visible `Portfolios` H1 heading with an `sr-only` heading.

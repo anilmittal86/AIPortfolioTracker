@@ -193,7 +193,7 @@ export function DashboardClient({
               Portfolios
             </h1>
             <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-              Forward-tracked NSE equity baskets locked at inception.
+              Live performance tracking for AI-generated NSE portfolios.
             </p>
           </div>
 
