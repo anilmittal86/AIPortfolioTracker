@@ -11,5 +11,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const forceRefresh = request.nextUrl.searchParams.get('refresh') === '1';
   const result = await discoverAvailableModels({ forceRefresh });
-  return NextResponse.json(result);
+  return NextResponse.json(result, {
+    headers: { 'Cache-Control': 'private, no-store' },
+  });
 }

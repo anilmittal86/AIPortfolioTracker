@@ -32,9 +32,9 @@ export const llmReplacementHoldingsSchema = z.object({
 export type LlmHoldingOutput = z.infer<typeof llmHoldingSchema>;
 export type LlmPortfolioOutput = z.infer<typeof llmPortfolioSchema>;
 
-export const LLM_REQUEST_TIMEOUT_MS = 240_000;
+export const LLM_REQUEST_TIMEOUT_MS = 210_000;
 export const LLM_REPLACEMENT_TIMEOUT_MS = 120_000;
-export const LLM_REPAIR_TIMEOUT_MS = 60_000;
+export const LLM_REPAIR_TIMEOUT_MS = 35_000;
 export const LLM_OUTPUT_MAX_TOKENS = 16384;
 export const LLM_GOOGLE_MAX_OUTPUT_TOKENS = 32768;
 
@@ -42,7 +42,7 @@ export const LLM_GATEWAY_TIMEOUT_MESSAGE =
   'Google API returned 504 Gateway Timeout while running High Thinking + Web Search. Retry once, disable Web Search (keeps High Thinking), or try Gemini 4 Neon.';
 
 export const LLM_LOCAL_TIMEOUT_MESSAGE =
-  'Request timed out after 240s waiting for provider response.';
+  'Request timed out after 210s waiting for provider response.';
 
 export const LLM_TIMEOUT_ERROR_MESSAGE = LLM_LOCAL_TIMEOUT_MESSAGE;
 
@@ -86,6 +86,8 @@ export interface LlmGenerationRequest {
   apiModel?: string;
   webSearchEnabled?: boolean;
   maxRetries?: number;
+  signal?: AbortSignal;
+  onStage?: (stage: 'llm_generating' | 'llm_repair', message: string) => void;
 }
 
 export interface LlmGenerationResult {
@@ -128,7 +130,9 @@ export interface ProviderCallInput {
   systemPrompt: string;
   userPrompt: string;
   webSearchEnabled: boolean;
+  disableThinking?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
   onNotice?: (message: string) => void;
   onMetadata?: (meta: ProviderMetadata) => void;
 }
@@ -144,14 +148,21 @@ export type ProviderCaller = (
 ) => Promise<string | ProviderCallOutput>;
 
 export function detectRequestedStockCount(promptText: string): number | null {
-  const match = promptText.match(
-    /\b(\d{1,3})\s+(?:indian\s+)?(?:smallcap|midcap|largecap|nifty\s*\d*|nse|bse)?\s*(?:companies|stocks|equities|tickers|holdings|names|picks)\b/i
+  const primary = promptText.match(
+    /(?<!nifty\s)(?<!bse\s)(?<!sensex\s)\b(\d{1,3})(?!\s*%)(?!\s*-?\s*(?:year|yr|month|mo|day|week|wk)s?\b)(?:\s+[\w&.,/%<>=-]+){0,6}?\s+(?:companies|stocks|equities|tickers|holdings|names|picks)\b/i
   );
-  if (match) {
-    return Number(match[1]);
+  if (primary) {
+    const n = Number(primary[1]);
+    if (Number.isInteger(n) && n >= 1 && n <= 250) return n;
   }
-  const fallback = promptText.match(/\bfind\s+(\d{1,3})\b/i);
-  return fallback ? Number(fallback[1]) : null;
+  const fallback = promptText.match(
+    /\b(?:find|select|pick|choose|give|list|build(?:\s+a)?(?:\s+portfolio\s+of)?)\s+(?:the\s+)?(?:top\s+|at\s+least\s+|up\s+to\s+|around\s+|about\s+)?(\d{1,3})(?!\s*%)\b/i
+  );
+  if (fallback) {
+    const n = Number(fallback[1]);
+    if (Number.isInteger(n) && n >= 1 && n <= 250) return n;
+  }
+  return null;
 }
 
 export function getMaxRationaleWords(
@@ -178,11 +189,11 @@ export function resolveModelAndProvider(
   const preset = MODEL_PRESETS.find((m) => m.id === modelId);
   if (preset) {
     let apiModel = preset.apiModel;
-    if (preset.id === 'gemini-4-neon' && process.env.GEMINI_MODEL_ID?.trim()) {
+    if (preset.id === 'gemini-2.5-pro' && process.env.GEMINI_MODEL_ID?.trim()) {
       apiModel = process.env.GEMINI_MODEL_ID.trim();
     }
     if (
-      preset.id === 'claude-fable-5-2' &&
+      preset.id === 'claude-sonnet-4-5-20250929' &&
       process.env.ANTHROPIC_MODEL_ID?.trim()
     ) {
       apiModel = process.env.ANTHROPIC_MODEL_ID.trim();
@@ -341,6 +352,16 @@ export function isGemini25Model(apiModel: string): boolean {
   return /^gemini-2\.5/i.test(apiModel.trim());
 }
 
+function composeAbortSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return externalSignal
+    ? AbortSignal.any([timeoutSignal, externalSignal])
+    : timeoutSignal;
+}
+
 export function buildGoogleGenerateConfig(
   input: ProviderCallInput,
   includeThinkingConfig = true
@@ -350,15 +371,15 @@ export function buildGoogleGenerateConfig(
   const isV25 = isGemini25Model(input.apiModel);
 
   let thinkingConfig: GenerateContentConfig['thinkingConfig'];
-  if (includeThinkingConfig) {
+  if (includeThinkingConfig && !input.disableThinking) {
     if (isV34) {
       thinkingConfig = {
         thinkingLevel: ThinkingLevel.HIGH,
-        includeThoughts: true,
+        includeThoughts: false,
       };
     } else if (isV25) {
       thinkingConfig = {
-        includeThoughts: true,
+        includeThoughts: false,
       };
     }
   }
@@ -367,7 +388,7 @@ export function buildGoogleGenerateConfig(
     systemInstruction: input.systemPrompt,
     ...(isV34 ? {} : { temperature: 0.1 }),
     maxOutputTokens: LLM_GOOGLE_MAX_OUTPUT_TOKENS,
-    abortSignal: AbortSignal.timeout(timeoutMs),
+    abortSignal: composeAbortSignal(timeoutMs, input.signal),
     ...(thinkingConfig ? { thinkingConfig } : {}),
     ...(input.webSearchEnabled
       ? { tools: [{ googleSearch: {} }] }
@@ -505,7 +526,8 @@ export async function defaultProviderCaller(
     };
 
     const initialThinking =
-      isGemini3Or4Model(input.apiModel) || isGemini25Model(input.apiModel);
+      !input.disableThinking &&
+      (isGemini3Or4Model(input.apiModel) || isGemini25Model(input.apiModel));
 
     let assembled;
     try {
@@ -571,7 +593,7 @@ export async function defaultProviderCaller(
       },
       {
         timeout: timeoutMs,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: composeAbortSignal(timeoutMs, input.signal),
       }
     );
 
@@ -626,7 +648,7 @@ export async function defaultProviderCaller(
         },
         {
           timeout: timeoutMs,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: composeAbortSignal(timeoutMs, input.signal),
         }
       );
       return collectOpenAiStreamText(stream);
@@ -673,6 +695,11 @@ export async function defaultProviderCaller(
   if (!openaiKey) {
     throw new Error('OPENAI_API_KEY is not configured.');
   }
+  if (input.webSearchEnabled) {
+    input.onNotice?.(
+      'Web search is not supported on this OpenAI endpoint; generated without web search.'
+    );
+  }
   const baseUrl = process.env.OPENAI_BASE_URL?.trim() || undefined;
   const openaiClient = new OpenAI({
     apiKey: openaiKey,
@@ -697,7 +724,7 @@ export async function defaultProviderCaller(
     },
     {
       timeout: timeoutMs,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: composeAbortSignal(timeoutMs, input.signal),
     }
   );
   const assembled = await collectOpenAiStreamText(stream);
@@ -907,6 +934,8 @@ async function executeLlmWithRepair<T>(params: {
   primaryUserPrompt: string;
   repairSystemPrompt: string;
   repairSchemaHint: string;
+  signal?: AbortSignal;
+  onStage?: (stage: 'llm_generating' | 'llm_repair', message: string) => void;
   parseOutput: (rawText: string) => T;
   callProvider: ProviderCaller;
 }): Promise<{
@@ -924,6 +953,7 @@ async function executeLlmWithRepair<T>(params: {
   );
 
   let onlineFallbackUsed = false;
+  let webSearchUnsupported = provider === 'openai' && params.webSearchEnabled;
   let callNotice: string | undefined;
   let lastRawText = '';
   let lastError: Error | null = null;
@@ -934,14 +964,24 @@ async function executeLlmWithRepair<T>(params: {
     lastFinishReason = undefined;
     lastTruncated = false;
 
+    if (params.signal?.aborted) {
+      const cancelErr = new Error('Generation cancelled.');
+      cancelErr.name = 'AbortError';
+      throw cancelErr;
+    }
+
     let rawResult: string | ProviderCallOutput;
     try {
       rawResult = await params.callProvider({
         ...callInput,
+        signal: params.signal,
         onNotice: (msg) => {
           callNotice = msg;
           if (msg.includes(':online')) {
             onlineFallbackUsed = true;
+          }
+          if (/web search is not supported/i.test(msg)) {
+            webSearchUnsupported = true;
           }
         },
         onMetadata: (meta) => {
@@ -954,6 +994,11 @@ async function executeLlmWithRepair<T>(params: {
         },
       });
     } catch (err) {
+      if (params.signal?.aborted) {
+        const cancelErr = new Error('Generation cancelled.');
+        cancelErr.name = 'AbortError';
+        throw cancelErr;
+      }
       if (isUpstreamGatewayTimeoutError(err)) {
         throw new LlmGatewayTimeoutError(LLM_GATEWAY_TIMEOUT_MESSAGE);
       }
@@ -979,6 +1024,13 @@ async function executeLlmWithRepair<T>(params: {
 
   for (let attempt = 1; attempt <= params.maxRetries + 1; attempt++) {
     const isRepairPass = attempt > 1;
+    params.onStage?.(
+      isRepairPass ? 'llm_repair' : 'llm_generating',
+      isRepairPass
+        ? 'Repairing JSON formatting...'
+        : 'Thinking & generating picks...'
+    );
+
     const raw = await invokeOnce({
       provider,
       apiModel,
@@ -996,6 +1048,7 @@ async function executeLlmWithRepair<T>(params: {
           ].join('\n\n')
         : params.primaryUserPrompt,
       webSearchEnabled: isRepairPass ? false : params.webSearchEnabled,
+      ...(isRepairPass ? { disableThinking: true } : {}),
       timeoutMs: isRepairPass ? LLM_REPAIR_TIMEOUT_MS : params.primaryTimeoutMs,
     });
     lastRawText = raw;
@@ -1014,7 +1067,10 @@ async function executeLlmWithRepair<T>(params: {
         parsed,
         provider,
         apiModelUsed: effectiveModel,
-        webSearchEnabled: onlineFallbackUsed ? false : params.webSearchEnabled,
+        webSearchEnabled:
+          onlineFallbackUsed || webSearchUnsupported
+            ? false
+            : params.webSearchEnabled,
         attempts: attempt,
         note: callNotice,
       };
@@ -1060,6 +1116,8 @@ export async function generatePortfolioWithLlm(
     repairSystemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
     repairSchemaHint:
       'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
+    signal: req.signal,
+    onStage: req.onStage,
     parseOutput: (raw) => parseAndValidateLlmJson(raw, maxRationaleWords),
     callProvider,
   });

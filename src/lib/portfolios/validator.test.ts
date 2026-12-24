@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
-import { nseSymbols, syncLogs } from '@/db/schema';
+import { dailyPrices, nseSymbols, syncLogs } from '@/db/schema';
 import type { YahooChartClient } from '@/lib/market-data/yahoo';
 import { applyManualTickerSubstitution } from './preview-helpers';
 import {
@@ -225,7 +225,8 @@ describe('Portfolio Validator & Lifecycle Service', () => {
     expect(preview.benchmark_entry_price).toBe(24000);
     await cachePreviewMarketData(db, preview);
 
-    // Ensure lock step makes ZERO Yahoo Finance calls when preview cache exists
+    // Ensure lock step makes ZERO Yahoo Finance calls when preview cache is fresh,
+    // and ALWAYS uses authoritative DB adj_close instead of client-supplied prices.
     const failingYahooChart = vi.fn(async () => {
       throw new Error('Should not call Yahoo Finance when preview is cached');
     });
@@ -240,24 +241,69 @@ describe('Portfolio Validator & Lifecycle Service', () => {
         generation_mode: preview.generation_mode,
         t0_price_date: preview.t0_price_date,
         benchmark_symbol: preview.benchmark_symbol,
-        benchmark_entry_price: preview.benchmark_entry_price,
+        benchmark_entry_price: 99999,
         rejected_symbols: preview.rejected_symbols,
         holdings: preview.valid_holdings.map((h) => ({
           symbol: h.symbol,
           yf_ticker: h.yf_ticker,
           company_name: h.company_name,
           weight_pct: h.weight_pct,
-          entry_price: h.entry_price,
-          units: h.units,
+          entry_price: 1,
+          units: 999999,
           rationale: h.rationale,
         })),
       },
-      { yahooClient: { chart: failingYahooChart } }
+      { yahooClient: { chart: failingYahooChart }, todayIso: '2026-12-11' }
     );
 
     expect(failingYahooChart).not.toHaveBeenCalled();
     expect(lockPreview.can_lock).toBe(true);
     expect(lockPreview.valid_holdings).toHaveLength(2);
+    expect(lockPreview.benchmark_entry_price).toBe(24000);
+    const tcsLocked = lockPreview.valid_holdings.find((h) => h.symbol === 'TCS');
+    expect(tcsLocked?.entry_price).toBe(4100);
+    expect(tcsLocked?.units).toBeCloseTo(500_000 / 4100, 4);
+
+    // Stale snapshot (>5 calendar days older than todayIso) falls back to live Yahoo validation.
+    const liveFallbackChart = vi.fn(async (symbol: string) => {
+      if (symbol === 'TCS.NS') {
+        return makeBars(symbol, [['2026-12-21', 4200]], 'Tata Consultancy Services');
+      }
+      if (symbol === 'INFY.NS') {
+        return makeBars(symbol, [['2026-12-21', 2000]], 'Infosys Limited');
+      }
+      if (symbol === '^CRSLDX') {
+        return makeBars(symbol, [['2026-12-21', 24500]], 'Nifty 500');
+      }
+      throw new Error(`Unexpected symbol ${symbol}`);
+    });
+    const staleFallbackPreview = await prepareLockPreviewFromSnapshot(
+      db,
+      {
+        title: preview.title,
+        prompt_text: preview.prompt_text,
+        model_id: preview.model_id,
+        model_provider: preview.model_provider,
+        web_search_enabled: preview.web_search_enabled,
+        generation_mode: preview.generation_mode,
+        t0_price_date: preview.t0_price_date,
+        benchmark_symbol: preview.benchmark_symbol,
+        benchmark_entry_price: 24000,
+        holdings: preview.valid_holdings.map((h) => ({
+          symbol: h.symbol,
+          weight_pct: h.weight_pct,
+          entry_price: h.entry_price,
+          rationale: h.rationale,
+        })),
+      },
+      { yahooClient: { chart: liveFallbackChart }, todayIso: '2026-12-21' }
+    );
+    expect(liveFallbackChart).toHaveBeenCalled();
+    expect(staleFallbackPreview.t0_price_date).toBe('2026-12-21');
+    expect(
+      staleFallbackPreview.valid_holdings.find((h) => h.symbol === 'TCS')
+        ?.entry_price
+    ).toBe(4200);
 
     const locked = await lockValidatedPortfolio(db, lockPreview);
     expect(locked.holdings_count).toBe(2);
@@ -459,6 +505,78 @@ describe('Portfolio Validator & Lifecycle Service', () => {
       model: 'gemini-4-neon-high',
     });
     expect(filtered.portfolios).toHaveLength(2);
+
+    await client.close();
+  });
+
+  it('reuses fresh DB daily_prices rows during preview validation and skips Yahoo calls for cached tickers', async () => {
+    const client = new PGlite();
+    for (const ddl of SCHEMA_DDL_STATEMENTS) {
+      await client.exec(ddl);
+    }
+    const db = drizzle(client, { schema });
+
+    await db.insert(nseSymbols).values({
+      symbol: 'TCS',
+      yf_ticker: 'TCS.NS',
+      company_name: 'Tata Consultancy Services Limited',
+      is_active: true,
+    });
+    await db.insert(dailyPrices).values([
+      { yf_ticker: '^CRSLDX', trade_date: '2026-12-15', adj_close: '24500.0000' },
+      { yf_ticker: 'TCS.NS', trade_date: '2026-12-15', adj_close: '4120.0000' },
+    ]);
+
+    const queriedSymbols: string[] = [];
+    const mockYahoo: YahooChartClient = {
+      chart: async (symbol) => {
+        queriedSymbols.push(symbol);
+        if (symbol === 'INFY.NS') {
+          return makeBars(symbol, [['2026-12-15', 1915]], 'Infosys Limited');
+        }
+        throw new Error(`Unexpected Yahoo lookup for ${symbol}`);
+      },
+    };
+
+    const progressEvents: Array<{ total: number; cachedCount: number }> = [];
+    const preview = await validatePortfolioCandidate(
+      db,
+      {
+        title: 'Mixed Cache IT Pair',
+        prompt_text: 'Pick 2 IT leaders.',
+        model_id: 'gemini-2.5-pro',
+        model_provider: 'google',
+        web_search_enabled: false,
+        generation_mode: 'api_web_search',
+        holdings: [
+          { symbol: 'TCS', weight_pct: 50, rationale: 'Cached' },
+          { symbol: 'INFY', weight_pct: 50, rationale: 'Uncached' },
+        ],
+      },
+      {
+        yahooClient: mockYahoo,
+        todayIso: '2026-12-15',
+        now: new Date('2026-12-15T11:00:00Z'), // 16:30 IST post-close
+        batchDelayMs: 0,
+        retryDelayMs: 0,
+        onProgress: ({ total, cachedCount }) => {
+          progressEvents.push({ total, cachedCount });
+        },
+      }
+    );
+
+    expect(queriedSymbols).toEqual(['INFY.NS']);
+    expect(progressEvents).toEqual([{ total: 2, cachedCount: 1 }]);
+    expect(preview.can_lock).toBe(true);
+    expect(preview.t0_price_date).toBe('2026-12-15');
+    expect(preview.valid_holdings.find((h) => h.symbol === 'TCS')?.entry_price).toBe(
+      4120
+    );
+    expect(
+      preview.valid_holdings.find((h) => h.symbol === 'INFY')?.entry_price
+    ).toBe(1915);
+    // Only the newly fetched INFY bars should be staged for upsert
+    expect(preview.fetched_bars.every((b) => b.yfTicker === 'INFY.NS')).toBe(true);
 
     await client.close();
   });

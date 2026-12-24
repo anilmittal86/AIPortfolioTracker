@@ -34,6 +34,19 @@ vi.mock('@/lib/portfolios/validator', () => ({
 
 vi.mock('@/lib/portfolios/cached', () => ({
   getCachedPortfolioDetail: vi.fn().mockResolvedValue(null),
+  getCachedPortfolioDetailWithFallback: vi.fn().mockResolvedValue(null),
+  getCachedPortfoliosSummaryWithFallback: vi.fn().mockResolvedValue({
+    portfolios: [],
+    available_models: [],
+    nifty500_baseline: {
+      return_1m: null,
+      return_3m: null,
+      return_6m: null,
+      return_1y: null,
+      as_of_date: null,
+    },
+    latest_eod_date: null,
+  }),
   revalidatePortfoliosCache: vi.fn(),
 }));
 

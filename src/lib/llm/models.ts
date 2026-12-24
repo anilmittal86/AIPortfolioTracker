@@ -37,14 +37,14 @@ export function formatProviderLabel(provider: LlmProvider): string {
 
 export const MODEL_PRESETS: readonly ModelPreset[] = [
   {
-    id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro',
     provider: 'google',
     apiModel: 'gemini-2.5-pro',
   },
   {
-    id: 'claude-fable-5-2',
-    label: 'Claude Fable 5.2',
+    id: 'claude-sonnet-4-5-20250929',
+    label: 'Claude Sonnet 4.5',
     provider: 'anthropic',
     apiModel: 'claude-sonnet-4-5-20250929',
   },

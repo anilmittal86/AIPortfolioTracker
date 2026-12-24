@@ -2,10 +2,12 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
-import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
+import {
+  getCachedPortfolioDetailWithFallback,
+  revalidatePortfoliosCache,
+} from '@/lib/portfolios/cached';
 import {
   deletePortfolioBySlug,
-  getPortfolioDetail,
   renamePortfolioBySlug,
 } from '@/lib/portfolios/service';
 
@@ -23,7 +25,7 @@ export async function GET(
   const t0 = performance.now();
   try {
     const { slug } = await context.params;
-    const detail = await getPortfolioDetail(getDb(), slug);
+    const detail = await getCachedPortfolioDetailWithFallback(slug);
     if (!detail) {
       return NextResponse.json(
         { error: `Portfolio "${slug}" not found` },

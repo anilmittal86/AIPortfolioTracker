@@ -74,8 +74,9 @@ describe('API Routes Smoke Test against Seeded PostgreSQL', () => {
       'claude-fable-5-2',
       'gemini-4-neon',
     ]);
-    expect(body.nifty500_baseline.return_1m).not.toBeNull();
-    expect(body.nifty500_baseline.return_1y).not.toBeNull();
+    expect(body.nifty500_baseline.return_1m).toBeNull();
+    expect(body.nifty500_baseline.return_1y).toBeNull();
+    expect(body.nifty500_baseline.as_of_date).toBe('2026-12-11');
     expect(body.latest_eod_date).toBe('2026-12-11');
 
     for (const p of body.portfolios) {

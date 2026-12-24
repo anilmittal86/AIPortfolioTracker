@@ -41,6 +41,35 @@ export function getCachedPortfolioDetail(
   )();
 }
 
+function isMissingIncrementalCacheError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /incrementalCache|unstable_cache/i.test(msg);
+}
+
+export async function getCachedPortfoliosSummaryWithFallback(): Promise<ListPortfoliosResult> {
+  try {
+    return await getCachedPortfoliosSummary();
+  } catch (err) {
+    if (isMissingIncrementalCacheError(err)) {
+      return listPortfoliosSummary(getDb());
+    }
+    throw err;
+  }
+}
+
+export async function getCachedPortfolioDetailWithFallback(
+  slug: string
+): Promise<PortfolioDetailResponse | null> {
+  try {
+    return await getCachedPortfolioDetail(slug);
+  } catch (err) {
+    if (isMissingIncrementalCacheError(err)) {
+      return getPortfolioDetail(getDb(), slug);
+    }
+    throw err;
+  }
+}
+
 export function revalidatePortfoliosCache(slug?: string): void {
   try {
     revalidateTag(PORTFOLIOS_CACHE_TAG);

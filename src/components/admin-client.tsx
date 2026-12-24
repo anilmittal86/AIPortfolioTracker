@@ -4,7 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
-import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
+import type {
+  PreviewItemResponse,
+  PreviewStreamEvent,
+} from '@/app/api/portfolios/preview/route';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
 import {
@@ -60,6 +63,17 @@ export function AdminClient({
 }: AdminClientProps) {
   const router = useRouter();
   const generatorCardRef = useRef<HTMLElement | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+
+  const mintLockKey = useCallback((): string => {
+    if (
+      typeof crypto !== 'undefined' &&
+      typeof crypto.randomUUID === 'function'
+    ) {
+      return crypto.randomUUID();
+    }
+    return '';
+  }, []);
 
   const emptyModelsResult: AvailableModelsResult = {
     models: [],
@@ -94,8 +108,10 @@ export function AdminClient({
   // Card 2: Validation Preview
   const [loadingMode, setLoadingMode] = useState<'api' | 'manual' | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [previewStage, setPreviewStage] = useState<string | null>(null);
   const [previews, setPreviews] = useState<PreviewItemResponse[]>([]);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
+  const [lockIdempotencyKey, setLockIdempotencyKey] = useState('');
   const [lockingModelId, setLockingModelId] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
@@ -226,6 +242,16 @@ export function AdminClient({
     return () => window.clearInterval(interval);
   }, [loadingMode]);
 
+  useEffect(() => {
+    return () => {
+      previewAbortRef.current?.abort();
+    };
+  }, []);
+
+  function handleCancelGeneration() {
+    previewAbortRef.current?.abort();
+  }
+
   function selectModel(modelId: string) {
     if (loadingMode !== null) return;
     setSelectedModels([modelId]);
@@ -260,6 +286,10 @@ export function AdminClient({
     if (loadingMode !== null) return;
     setApiError(null);
     setLockError(null);
+    setFillError(null);
+    setSwapInputs({});
+    setSwapErrors({});
+    setAcknowledgedStaleWarning(false);
 
     const targetModels = overrideModels ?? selectedModels;
     if (availableModels.models.length === 0) {
@@ -277,6 +307,15 @@ export function AdminClient({
       return;
     }
 
+    const isSingleModelRetryInMulti =
+      Boolean(overrideModels) &&
+      overrideModels!.length === 1 &&
+      previews.length > 1;
+    if (!isSingleModelRetryInMulti) {
+      setPreviews([]);
+      setActivePreviewIdx(0);
+    }
+
     const providers: Record<string, LlmProvider> = {};
     const apiModels: Record<string, string> = {};
     for (const modelId of targetModels) {
@@ -287,12 +326,42 @@ export function AdminClient({
       }
     }
 
+    const applyIncomingPreviews = (incoming: PreviewItemResponse[]) => {
+      if (isSingleModelRetryInMulti) {
+        const replacement = incoming[0];
+        if (replacement) {
+          setPreviews((prev) =>
+            prev.map((item) =>
+              item.model_id === overrideModels![0] ? replacement : item
+            )
+          );
+        }
+      } else {
+        setPreviews(incoming);
+        setActivePreviewIdx(0);
+      }
+      setLockIdempotencyKey(mintLockKey());
+      setSwapInputs({});
+      setSwapErrors({});
+      setFillError(null);
+      setAcknowledgedStaleWarning(false);
+    };
+
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+
     setLoadingMode('api');
+    setPreviewStage('Thinking & generating picks...');
     setLastPreviewWithWebSearch(useWebSearch);
     try {
       const res = await fetch('/api/portfolios/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
+        signal: controller.signal,
         body: JSON.stringify({
           mode: 'api',
           prompt_text: promptText.trim(),
@@ -303,6 +372,57 @@ export function AdminClient({
         }),
       });
       if (handleUnauthorizedResponse(res)) return;
+
+      const contentType = res.headers.get('content-type') ?? '';
+      if (res.ok && contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedFinalResult = false;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx !== -1) {
+            const rawFrame = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            sepIdx = buffer.indexOf('\n\n');
+
+            const dataLine = rawFrame
+              .split(/\r?\n/)
+              .find((line) => line.startsWith('data:'));
+            if (!dataLine) continue;
+
+            const jsonStr = dataLine.slice(5).trim();
+            if (!jsonStr) continue;
+            let event: PreviewStreamEvent;
+            try {
+              event = JSON.parse(jsonStr) as PreviewStreamEvent;
+            } catch {
+              continue;
+            }
+
+            if (event.type === 'stage') {
+              setPreviewStage(event.message);
+            } else if (event.type === 'result') {
+              receivedFinalResult = true;
+              applyIncomingPreviews(event.previews);
+            } else if (event.type === 'error') {
+              receivedFinalResult = true;
+              setApiError(event.error);
+            }
+          }
+        }
+
+        if (!receivedFinalResult && !controller.signal.aborted) {
+          setApiError('Connection closed before preview completed. Please retry.');
+        }
+        return;
+      }
+
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         previews?: PreviewItemResponse[];
@@ -310,28 +430,22 @@ export function AdminClient({
       if (!res.ok) {
         setApiError(body.error ?? 'Failed to generate portfolio preview.');
       } else {
-        const incoming = body.previews ?? [];
-        if (overrideModels && overrideModels.length === 1 && previews.length > 1) {
-          const replacement = incoming[0];
-          if (replacement) {
-            setPreviews((prev) =>
-              prev.map((item) =>
-                item.model_id === overrideModels[0] ? replacement : item
-              )
-            );
-          }
-        } else {
-          setPreviews(incoming);
-          setActivePreviewIdx(0);
-        }
-        setSwapInputs({});
-        setSwapErrors({});
-        setFillError(null);
-        setAcknowledgedStaleWarning(false);
+        applyIncomingPreviews(body.previews ?? []);
       }
-    } catch {
-      setApiError('Network error while generating portfolio.');
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        setApiError('Generation cancelled.');
+      } else {
+        setApiError('Network error while generating portfolio.');
+      }
     } finally {
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
+      setPreviewStage(null);
       setLoadingMode(null);
     }
   }
@@ -404,6 +518,7 @@ export function AdminClient({
       } else {
         setPreviews(body.previews ?? []);
         setActivePreviewIdx(0);
+        setLockIdempotencyKey(mintLockKey());
         setSwapInputs({});
         setSwapErrors({});
         setFillError(null);
@@ -424,6 +539,7 @@ export function AdminClient({
           : item
       )
     );
+    setLockIdempotencyKey(mintLockKey());
   }
 
   async function handleSubstituteTicker(omittedSymbol: string) {
@@ -614,6 +730,7 @@ export function AdminClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(lockIdempotencyKey ? { idempotency_key: lockIdempotencyKey } : {}),
           title: p.title,
           prompt_text: p.prompt_text,
           model_id: p.model_id,
@@ -787,12 +904,17 @@ export function AdminClient({
     }
   }
 
-  async function handleFilterSubmissions(nextFilter: 'pending' | 'all') {
+  function handleFilterSubmissions(nextFilter: 'pending' | 'all') {
     setSubmissionFilter(nextFilter);
+    setSubmissionError(null);
+  }
+
+  async function handleRefreshSubmissions() {
+    if (loadingSubmissions) return;
     setSubmissionError(null);
     setLoadingSubmissions(true);
     try {
-      const res = await fetch(`/api/admin/submissions?status=${nextFilter}`, {
+      const res = await fetch('/api/admin/submissions?status=all', {
         cache: 'no-store',
       });
       if (handleUnauthorizedResponse(res)) return;
@@ -1138,20 +1260,52 @@ export function AdminClient({
                 </p>
               ) : null}
 
-              <div className="pt-1">
-                <button
-                  type="submit"
-                  disabled={
-                    loadingMode !== null ||
-                    loadingModels ||
-                    availableModels.models.length === 0
-                  }
-                  className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
-                >
-                  {loadingMode === 'api'
-                    ? `Generating & verifying... ${elapsedSeconds}s`
-                    : 'Generate Portfolio'}
-                </button>
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                  <button
+                    type="submit"
+                    disabled={
+                      loadingMode !== null ||
+                      loadingModels ||
+                      availableModels.models.length === 0
+                    }
+                    className="min-h-[44px] w-full rounded-lg bg-zinc-950 px-4 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-40 sm:h-9 sm:min-h-0 sm:w-auto dark:bg-zinc-100 dark:text-zinc-950"
+                  >
+                    {loadingMode === 'api'
+                      ? `Generating... ${elapsedSeconds}s`
+                      : 'Generate Portfolio'}
+                  </button>
+
+                  {loadingMode === 'api' ? (
+                    <button
+                      type="button"
+                      onClick={handleCancelGeneration}
+                      className="min-h-[44px] w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-700 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 sm:h-9 sm:min-h-0 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none dark:hover:border-zinc-600 dark:hover:text-zinc-50"
+                    >
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+
+                {loadingMode === 'api' ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/60"
+                  >
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span className="truncate text-zinc-700 dark:text-zinc-300">
+                        {previewStage ?? 'Thinking & generating picks...'}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                        {elapsedSeconds}s
+                      </span>
+                    </div>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800">
+                      <div className="h-full w-2/5 animate-pulse rounded-full bg-zinc-900 dark:bg-zinc-100" />
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </form>
           ) : (
@@ -1613,32 +1767,42 @@ export function AdminClient({
               </span>
             </div>
 
-            <div
-              role="group"
-              aria-label="Filter prompt submissions"
-              className="inline-flex w-full items-center rounded-lg bg-zinc-100 p-0.5 sm:w-auto dark:bg-zinc-800/80"
-            >
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div
+                role="group"
+                aria-label="Filter prompt submissions"
+                className="inline-flex flex-1 items-center rounded-lg bg-zinc-100 p-0.5 sm:flex-initial dark:bg-zinc-800/80"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleFilterSubmissions('pending')}
+                  className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
+                    submissionFilter === 'pending'
+                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  Pending
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleFilterSubmissions('all')}
+                  className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
+                    submissionFilter === 'all'
+                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  All
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => handleFilterSubmissions('pending')}
-                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
-                  submissionFilter === 'pending'
-                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
+                disabled={loadingSubmissions}
+                onClick={handleRefreshSubmissions}
+                className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg px-2 text-xs text-zinc-500 underline underline-offset-4 transition-colors hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
               >
-                Pending
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFilterSubmissions('all')}
-                className={`min-h-[40px] flex-1 rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 sm:flex-initial ${
-                  submissionFilter === 'all'
-                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
-              >
-                All
+                {loadingSubmissions ? 'Refreshing...' : 'Refresh'}
               </button>
             </div>
           </div>

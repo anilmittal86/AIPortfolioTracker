@@ -124,11 +124,14 @@ describe('POST /api/portfolios/preview', () => {
       expect.anything(),
       expect.objectContaining({
         web_search_enabled: false,
+      }),
+      expect.objectContaining({
+        onProgress: expect.any(Function),
       })
     );
   });
 
-  it('surfaces actionable timeout error message when router times out at 180s', async () => {
+  it('surfaces actionable timeout error message when router times out at 210s', async () => {
     generatePortfolioWithLlmMock.mockRejectedValueOnce(new LlmTimeoutError());
 
     const req = new NextRequest('http://localhost:3000/api/portfolios/preview', {

@@ -14,7 +14,6 @@ import {
 import {
   INITIAL_CAPITAL,
   allocateUnitsAtT0,
-  computeBenchmarkWindowReturns,
   computeDailyNavSeries,
   computeHoldingsAnalytics,
   computeHorizonMetrics,
@@ -28,7 +27,10 @@ import {
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
+  EOD_STALE_GAP_DAYS,
   addCalendarDays,
+  calendarDaysBetween,
+  formatIstDate,
   hasBenchmarkJumpContamination,
   rebackfillBenchmarkPrices,
   syncIncrementalPrices,
@@ -221,31 +223,6 @@ async function loadLatestPricesMap(
   return map;
 }
 
-async function loadRecentBenchmarkSeries(
-  db: DbExecutor,
-  yfTicker: string
-): Promise<Map<string, number>> {
-  const rows = await db
-    .select({
-      trade_date: dailyPrices.trade_date,
-      adj_close: dailyPrices.adj_close,
-    })
-    .from(dailyPrices)
-    .where(
-      and(
-        eq(dailyPrices.yf_ticker, yfTicker),
-        sql`${dailyPrices.trade_date} >= CURRENT_DATE - INTERVAL '400 days'`
-      )
-    )
-    .orderBy(asc(dailyPrices.trade_date));
-
-  const map = new Map<string, number>();
-  for (const r of rows) {
-    map.set(String(r.trade_date).slice(0, 10), Number(r.adj_close));
-  }
-  return map;
-}
-
 async function upsertMarketData(
   executor: DbExecutor,
   preview: PortfolioValidationPreview
@@ -324,17 +301,13 @@ export interface LockSnapshotInput {
 export async function prepareLockPreviewFromSnapshot(
   db: AnyPgDb,
   input: LockSnapshotInput,
-  options?: { yahooClient?: YahooChartClient; todayIso?: string }
+  options?: { yahooClient?: YahooChartClient; todayIso?: string; now?: Date }
 ): Promise<PortfolioValidationPreview> {
   const benchmarkTicker = input.benchmark_symbol || NIFTY_500_BENCHMARK.yfTicker;
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
 
-  const canTryCachedFastPath =
-    Boolean(input.t0_price_date) &&
-    input.holdings.every(
-      (h) => typeof h.entry_price === 'number' && h.entry_price > 0
-    );
-
-  if (canTryCachedFastPath && input.t0_price_date) {
+  if (input.t0_price_date) {
     const t0Date = input.t0_price_date.slice(0, 10);
     const normalizedHoldings = input.holdings.map((h) => {
       const symbol = toNseSymbol(h.symbol);
@@ -343,7 +316,6 @@ export async function prepareLockPreviewFromSnapshot(
         yf_ticker: h.yf_ticker?.trim().toUpperCase() || toYfTicker(symbol),
         company_name: h.company_name?.trim() || '',
         weight_pct: roundTo(h.weight_pct, 4),
-        entry_price: h.entry_price as number,
         rationale: h.rationale.trim() || 'Model selection',
       };
     });
@@ -387,39 +359,63 @@ export async function prepareLockPreviewFromSnapshot(
       { tradeDate: string; adjClose: number }
     >();
     for (const row of cachedPrices) {
+      const adjClose = Number(row.adj_close);
+      if (!Number.isFinite(adjClose) || adjClose <= 0) continue;
       if (!latestCachedByTicker.has(row.yf_ticker)) {
         latestCachedByTicker.set(row.yf_ticker, {
           tradeDate: String(row.trade_date).slice(0, 10),
-          adjClose: Number(row.adj_close),
+          adjClose,
         });
       }
     }
     const nameMap = new Map(cachedNames.map((n) => [n.symbol, n.company_name]));
 
     const benchmarkCached = latestCachedByTicker.get(benchmarkTicker);
-    const allHoldingsCached = normalizedHoldings.every((h) =>
-      latestCachedByTicker.has(h.yf_ticker)
-    );
+    const benchmarkIsFresh =
+      Boolean(benchmarkCached) &&
+      calendarDaysBetween(benchmarkCached!.tradeDate, todayIso) <=
+        EOD_STALE_GAP_DAYS;
+    const allHoldingsFresh =
+      benchmarkIsFresh &&
+      normalizedHoldings.every((h) => {
+        const cachedBar = latestCachedByTicker.get(h.yf_ticker);
+        return (
+          Boolean(cachedBar) &&
+          cachedBar!.adjClose > 0 &&
+          calendarDaysBetween(
+            cachedBar!.tradeDate,
+            benchmarkCached!.tradeDate
+          ) <= EOD_STALE_GAP_DAYS
+        );
+      });
 
-    if (benchmarkCached && allHoldingsCached) {
-      const allocated = allocateUnitsAtT0(normalizedHoldings, INITIAL_CAPITAL);
-      const unitsMap = new Map(allocated.map((a) => [a.symbol, a.units]));
-      const validHoldings: ValidatedHoldingPreview[] = normalizedHoldings.map(
-        (h) => {
-          const cachedBar = latestCachedByTicker.get(h.yf_ticker)!;
-          return {
-            symbol: h.symbol,
-            yf_ticker: h.yf_ticker,
-            company_name: h.company_name || nameMap.get(h.symbol) || h.symbol,
-            weight_pct: h.weight_pct,
-            original_weight_pct: h.weight_pct,
-            entry_price: h.entry_price,
-            price_date: cachedBar.tradeDate,
-            units: unitsMap.get(h.symbol) ?? 0,
-            rationale: h.rationale,
-          };
-        }
+    if (benchmarkCached && allHoldingsFresh) {
+      // Always lock against authoritative DB adj_close values rather than trusting client-supplied prices.
+      const holdingsWithAuthoritativePrices = normalizedHoldings.map((h) => {
+        const cachedBar = latestCachedByTicker.get(h.yf_ticker)!;
+        return {
+          ...h,
+          entry_price: cachedBar.adjClose,
+          price_date: cachedBar.tradeDate,
+        };
+      });
+      const allocated = allocateUnitsAtT0(
+        holdingsWithAuthoritativePrices,
+        INITIAL_CAPITAL
       );
+      const unitsMap = new Map(allocated.map((a) => [a.symbol, a.units]));
+      const validHoldings: ValidatedHoldingPreview[] =
+        holdingsWithAuthoritativePrices.map((h) => ({
+          symbol: h.symbol,
+          yf_ticker: h.yf_ticker,
+          company_name: h.company_name || nameMap.get(h.symbol) || h.symbol,
+          weight_pct: h.weight_pct,
+          original_weight_pct: h.weight_pct,
+          entry_price: h.entry_price,
+          price_date: h.price_date,
+          units: unitsMap.get(h.symbol) ?? 0,
+          rationale: h.rationale,
+        }));
 
       return {
         title: input.title.trim(),
@@ -429,9 +425,8 @@ export async function prepareLockPreviewFromSnapshot(
         web_search_enabled: input.web_search_enabled,
         generation_mode: input.generation_mode,
         benchmark_symbol: benchmarkTicker,
-        benchmark_entry_price:
-          input.benchmark_entry_price ?? benchmarkCached.adjClose,
-        t0_price_date: t0Date,
+        benchmark_entry_price: benchmarkCached.adjClose,
+        t0_price_date: benchmarkCached.tradeDate,
         initial_capital: INITIAL_CAPITAL,
         requested_count:
           detectRequestedStockCount(input.prompt_text) ??
@@ -465,8 +460,62 @@ export async function prepareLockPreviewFromSnapshot(
         rationale: h.rationale,
       })),
     },
-    options
+    { yahooClient: options?.yahooClient, todayIso, now }
   );
+}
+
+export interface LockedPortfolioSummary {
+  id: string;
+  slug: string;
+  title: string;
+  t0_price_date: string;
+  holdings_count: number;
+}
+
+export async function findRecentDuplicatePortfolio(
+  db: AnyPgDb,
+  preview: Pick<
+    PortfolioValidationPreview,
+    'title' | 'prompt_text' | 'model_id' | 't0_price_date'
+  >,
+  windowMs = 120_000
+): Promise<LockedPortfolioSummary | null> {
+  if (!preview.t0_price_date) return null;
+  const cutoff = new Date(Date.now() - windowMs);
+  const [existing] = await db
+    .select({
+      id: portfolios.id,
+      slug: portfolios.slug,
+      title: portfolios.title,
+      t0_price_date: portfolios.t0_price_date,
+    })
+    .from(portfolios)
+    .where(
+      and(
+        eq(portfolios.title, preview.title),
+        eq(portfolios.model_id, preview.model_id),
+        eq(portfolios.t0_price_date, preview.t0_price_date),
+        eq(portfolios.prompt_text, preview.prompt_text),
+        gte(portfolios.created_at, cutoff)
+      )
+    )
+    .orderBy(desc(portfolios.created_at))
+    .limit(1);
+
+  if (!existing) return null;
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(portfolioHoldings)
+    .where(eq(portfolioHoldings.portfolio_id, existing.id));
+
+  return {
+    id: existing.id,
+    slug: existing.slug,
+    title: existing.title,
+    t0_price_date: String(existing.t0_price_date).slice(0, 10),
+    holdings_count: Number(countRow?.count ?? 0),
+  };
 }
 
 export async function lockValidatedPortfolio(
@@ -821,10 +870,9 @@ export async function listPortfoliosSummary(
     dir?: 'asc' | 'desc';
   }
 ): Promise<ListPortfoliosResult> {
-  const [allPortfolios, latestLogs, niftySeries] = await Promise.all([
+  const [allPortfolios, latestLogs] = await Promise.all([
     db.select().from(portfolios).orderBy(desc(portfolios.created_at)),
     db.select().from(syncLogs).orderBy(desc(syncLogs.id)).limit(1),
-    loadRecentBenchmarkSeries(db, NIFTY_500_BENCHMARK.yfTicker),
   ]);
 
   const allModels = Array.from(
@@ -842,15 +890,20 @@ export async function listPortfoliosSummary(
       ? lastLog.started_at.toISOString()
       : null;
 
-  // Load bounded Nifty 500 (^CRSLDX) price series for the pinned baseline row
-  const nifty500Baseline = computeBenchmarkWindowReturns(niftySeries);
+  const emptyBaseline = (asOfDate: string | null): BenchmarkWindowReturns => ({
+    return_1m: null,
+    return_3m: null,
+    return_6m: null,
+    return_1y: null,
+    as_of_date: asOfDate,
+  });
 
   if (allPortfolios.length === 0) {
     return {
       portfolios: [],
-      nifty500_baseline: nifty500Baseline,
+      nifty500_baseline: emptyBaseline(null),
       last_sync_at: lastSyncAt,
-      latest_eod_date: nifty500Baseline.as_of_date,
+      latest_eod_date: null,
       available_models: [],
     };
   }
@@ -883,7 +936,7 @@ export async function listPortfoliosSummary(
   }
 
   const navByPortfolio = new Map<string, NavHistoryPoint[]>();
-  let latestNavDate: string | null = nifty500Baseline.as_of_date;
+  let latestNavDate: string | null = null;
   for (const n of allNavRows) {
     const td = String(n.trade_date).slice(0, 10);
     if (!latestNavDate || td > latestNavDate) {
@@ -1000,7 +1053,7 @@ export async function listPortfoliosSummary(
 
   return {
     portfolios: summaries.map((s) => s.item),
-    nifty500_baseline: nifty500Baseline,
+    nifty500_baseline: emptyBaseline(latestNavDate),
     last_sync_at: lastSyncAt,
     latest_eod_date: latestNavDate,
     available_models: allModels,

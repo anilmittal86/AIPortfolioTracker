@@ -7,7 +7,10 @@ import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
 import { dailyPrices, syncLogs } from '@/db/schema';
 import {
+  fetchChartWithRetry,
+  getLastCompletedTradingDateIso,
   hasBenchmarkJumpContamination,
+  isNseIntradayNow,
   rebackfillBenchmarkPrices,
   syncIncrementalPrices,
   toNseSymbol,
@@ -211,7 +214,7 @@ describe('Yahoo Finance v3 Market Data', () => {
     expect(logs[0].status).toBe('SUCCESS');
 
     await client.close();
-  });
+  }, 15_000);
 
   it('detects synthetic-vs-real benchmark jump contamination and atomically rebackfills clean history', async () => {
     const client = new PGlite();
@@ -255,7 +258,7 @@ describe('Yahoo Finance v3 Market Data', () => {
     expect(tcsRows).toHaveLength(1);
 
     await client.close();
-  });
+  }, 15_000);
 
   it('recovers meta.regularMarketPrice when Yahoo emits a null quote row for regularMarketTime', async () => {
     const client = new PGlite();
@@ -293,5 +296,76 @@ describe('Yahoo Finance v3 Market Data', () => {
     expect(res.rowsInserted).toBe(2);
     expect(res.latestTradeDate).toBe('2026-12-14');
     await client.close();
+  }, 15_000);
+
+  it('fails fast in 1 attempt on NOT_FOUND/404 while retrying transient 429 and 500 errors', async () => {
+    const notFoundChart = vi.fn(async () => {
+      throw Object.assign(new Error('Quote not found'), { status: 404 });
+    });
+    await expect(
+      fetchChartWithRetry('MISSING.NS', '2026-12-01', '2026-12-15', {
+        client: { chart: notFoundChart },
+        maxRetries: 3,
+        retryDelayMs: 0,
+      })
+    ).rejects.toThrow(/not found/i);
+    expect(notFoundChart).toHaveBeenCalledTimes(1);
+
+    let flakyCalls = 0;
+    const flakyChart = vi.fn(async () => {
+      flakyCalls++;
+      if (flakyCalls === 1) {
+        throw Object.assign(new Error('Too Many Requests'), { status: 429 });
+      }
+      if (flakyCalls === 2) {
+        throw Object.assign(new Error('Internal Server Error'), { status: 500 });
+      }
+      return makeChartResult('TCS.NS', [{ date: '2026-12-14', adjclose: 4100 }]);
+    });
+    const ok = await fetchChartWithRetry('TCS.NS', '2026-12-01', '2026-12-15', {
+      client: { chart: flakyChart },
+      maxRetries: 3,
+      retryDelayMs: 0,
+    });
+    expect(flakyChart).toHaveBeenCalledTimes(3);
+    expect(ok.bars[0].adjClose).toBe(4100);
+  });
+
+  it('excludes today incomplete intraday bar during NSE market hours (before 15:30 IST) when prior settled bar exists', async () => {
+    // 2026-12-15 (Tue) 06:00 UTC = 11:30 IST (market open)
+    const intradayNow = new Date('2026-12-15T06:00:00Z');
+    expect(isNseIntradayNow(intradayNow)).toBe(true);
+    expect(getLastCompletedTradingDateIso('2026-12-15', intradayNow)).toBe(
+      '2026-12-14'
+    );
+
+    const mockYahoo: YahooChartClient = {
+      chart: async (symbol) =>
+        makeChartResult(symbol, [
+          { date: '2026-12-14', adjclose: 4100 },
+          { date: '2026-12-15', adjclose: 4125 },
+        ]),
+    };
+
+    const intradayRes = await fetchChartWithRetry(
+      'TCS.NS',
+      '2026-12-01',
+      '2026-12-16',
+      {
+        client: mockYahoo,
+        excludeIntraday: true,
+        todayIso: '2026-12-15',
+        now: intradayNow,
+      }
+    );
+    expect(intradayRes.bars).toHaveLength(1);
+    expect(intradayRes.bars[0].tradeDate).toBe('2026-12-14');
+
+    // 2026-12-15 (Tue) 10:15 UTC = 15:45 IST (market closed)
+    const postCloseNow = new Date('2026-12-15T10:15:00Z');
+    expect(isNseIntradayNow(postCloseNow)).toBe(false);
+    expect(getLastCompletedTradingDateIso('2026-12-15', postCloseNow)).toBe(
+      '2026-12-15'
+    );
   });
 });

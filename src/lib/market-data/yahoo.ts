@@ -108,6 +108,79 @@ export function formatIstDate(d: Date): string {
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
+export function isNseIntradayNow(now: Date = new Date()): boolean {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+
+  const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+  if (weekday === 'Sat' || weekday === 'Sun') return false;
+
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return hour * 60 + minute < 15 * 60 + 30;
+}
+
+export function getLastCompletedTradingDateIso(
+  todayIso: string,
+  now: Date = new Date()
+): string {
+  let cursor = todayIso.slice(0, 10);
+  if (cursor === formatIstDate(now) && isNseIntradayNow(now)) {
+    cursor = addCalendarDays(cursor, -1);
+  }
+  for (let i = 0; i < 7; i++) {
+    const [y, m, d] = cursor.split('-').map(Number);
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (dow !== 0 && dow !== 6) {
+      return cursor;
+    }
+    cursor = addCalendarDays(cursor, -1);
+  }
+  return cursor;
+}
+
+function shouldExcludeIntradayBar(
+  todayIso: string,
+  excludeIntraday: boolean,
+  now: Date
+): boolean {
+  return excludeIntraday && todayIso === formatIstDate(now) && isNseIntradayNow(now);
+}
+
+function filterIntradayBars(
+  bars: PriceBar[],
+  todayIso: string,
+  excludeIntraday: boolean,
+  now: Date
+): PriceBar[] {
+  if (!shouldExcludeIntradayBar(todayIso, excludeIntraday, now)) {
+    return bars;
+  }
+  if (bars.length <= 1) return bars;
+  const settled = bars.filter((b) => b.tradeDate !== todayIso);
+  return settled.length > 0 ? settled : bars;
+}
+
+function composeAbortSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!externalSignal) return timeoutSignal;
+  return AbortSignal.any([timeoutSignal, externalSignal]);
+}
+
+function isAbortSignalError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'AbortError';
+}
+
 export function addCalendarDays(isoDate: string, days: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
@@ -199,20 +272,42 @@ export async function fetchChartWithRetry(
     maxRetries?: number;
     retryDelayMs?: number;
     timeoutMs?: number;
+    excludeIntraday?: boolean;
+    todayIso?: string;
+    signal?: AbortSignal;
+    now?: Date;
   }
 ): Promise<{ bars: PriceBar[]; companyName: string }> {
   const client = options?.client ?? getYahooClient();
   const maxRetries = options?.maxRetries ?? YAHOO_MAX_RETRIES;
   const retryDelayMs = options?.retryDelayMs ?? 500;
   const timeoutMs = options?.timeoutMs ?? YAHOO_REQUEST_TIMEOUT_MS;
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const excludeIntraday = options?.excludeIntraday ?? false;
+  const skipTodayIntraday = shouldExcludeIntradayBar(
+    todayIso,
+    excludeIntraday,
+    now
+  );
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (options?.signal?.aborted) {
+      const abortErr = new Error('Yahoo Finance lookup aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     try {
       const result = await client.chart(
         yfTicker,
         { period1, period2, interval: '1d' },
-        { fetchOptions: { signal: AbortSignal.timeout(timeoutMs) } }
+        {
+          fetchOptions: {
+            signal: composeAbortSignal(timeoutMs, options?.signal),
+          },
+        }
       );
 
       const deduped = new Map<string, PriceBar>();
@@ -250,7 +345,13 @@ export async function fetchChartWithRetry(
             : new Date(metaTime as unknown as string);
         if (!Number.isNaN(metaDt.getTime())) {
           const metaDate = formatIstDate(metaDt);
-          if (!deduped.has(metaDate) && nullQuoteDates.has(metaDate)) {
+          const skipMetaForIntraday =
+            skipTodayIntraday && metaDate === todayIso && deduped.size > 0;
+          if (
+            !skipMetaForIntraday &&
+            !deduped.has(metaDate) &&
+            nullQuoteDates.has(metaDate)
+          ) {
             deduped.set(metaDate, {
               yfTicker,
               tradeDate: metaDate,
@@ -265,14 +366,24 @@ export async function fetchChartWithRetry(
         result.meta?.shortName?.trim() ||
         toNseSymbol(yfTicker);
 
+      const sortedBars = Array.from(deduped.values()).sort((a, b) =>
+        a.tradeDate.localeCompare(b.tradeDate)
+      );
+
       return {
-        bars: Array.from(deduped.values()).sort((a, b) =>
-          a.tradeDate.localeCompare(b.tradeDate)
-        ),
+        bars: filterIntradayBars(sortedBars, todayIso, excludeIntraday, now),
         companyName: rawName,
       };
     } catch (err) {
       lastError = err;
+      if (options?.signal?.aborted || isAbortSignalError(err)) {
+        throw err;
+      }
+      // Fail fast on non-retryable lookup errors (NOT_FOUND / STALE_OR_DELISTED).
+      const classified = classifyYahooLookupError(err);
+      if (classified.reasonCode !== 'FETCH_ERROR') {
+        throw err;
+      }
       if (attempt < maxRetries) {
         await sleep(retryDelayMs * attempt);
       }
@@ -293,6 +404,10 @@ export async function fetchChartBarsWithRetry(
     maxRetries?: number;
     retryDelayMs?: number;
     timeoutMs?: number;
+    excludeIntraday?: boolean;
+    todayIso?: string;
+    signal?: AbortSignal;
+    now?: Date;
   }
 ): Promise<PriceBar[]> {
   const { bars } = await fetchChartWithRetry(yfTicker, period1, period2, options);
@@ -307,6 +422,11 @@ export async function verifyAndFetchLatestEod(
     batchSize?: number;
     batchDelayMs?: number;
     retryDelayMs?: number;
+    maxRetries?: number;
+    timeoutMs?: number;
+    excludeIntraday?: boolean;
+    signal?: AbortSignal;
+    now?: Date;
     benchmarkTicker?: string;
     benchmarkTradeDate?: string;
     maxStaleDays?: number;
@@ -319,11 +439,15 @@ export async function verifyAndFetchLatestEod(
   const uniqueTickers = Array.from(
     new Set(tickersOrSymbols.map((t) => toYfTicker(t)))
   );
-  const todayIso = options?.todayIso ?? formatIstDate(new Date());
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
   const period1 = addCalendarDays(todayIso, -EOD_FRESHNESS_LOOKBACK_DAYS);
   const period2 = addCalendarDays(todayIso, 1);
   const batchSize = options?.batchSize ?? YAHOO_BATCH_SIZE;
   const batchDelayMs = options?.batchDelayMs ?? 150;
+  const maxRetries = options?.maxRetries ?? 2;
+  const timeoutMs = options?.timeoutMs ?? 6_000;
+  const excludeIntraday = options?.excludeIntraday ?? true;
   const benchmarkTicker = options?.benchmarkTicker ?? '^CRSLDX';
   const maxStaleDays = options?.maxStaleDays ?? EOD_STALE_GAP_DAYS;
 
@@ -332,6 +456,12 @@ export async function verifyAndFetchLatestEod(
   const failures = new Map<string, TickerVerificationFailure>();
 
   for (let i = 0; i < uniqueTickers.length; i += batchSize) {
+    if (options?.signal?.aborted) {
+      const abortErr = new Error('Ticker verification aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     const batch = uniqueTickers.slice(i, i + batchSize);
     const settled = await Promise.allSettled(
       batch.map(async (yfTicker) => {
@@ -342,6 +472,12 @@ export async function verifyAndFetchLatestEod(
           {
             client: options?.client,
             retryDelayMs: options?.retryDelayMs,
+            maxRetries,
+            timeoutMs,
+            excludeIntraday,
+            todayIso,
+            signal: options?.signal,
+            now,
           }
         );
         if (bars.length === 0) {
@@ -358,6 +494,12 @@ export async function verifyAndFetchLatestEod(
         };
       })
     );
+
+    if (options?.signal?.aborted) {
+      const abortErr = new Error('Ticker verification aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
 
     settled.forEach((res, idx) => {
       const ticker = batch[idx];
@@ -487,12 +629,16 @@ export async function syncIncrementalPrices(
     batchSize?: number;
     batchDelayMs?: number;
     retryDelayMs?: number;
+    excludeIntraday?: boolean;
+    now?: Date;
   }
 ): Promise<SyncPricesResult> {
   const uniqueTickers = Array.from(
     new Set(tickersOrSymbols.map((t) => toYfTicker(t)))
   );
-  const todayIso = options?.todayIso ?? formatIstDate(new Date());
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const excludeIntraday = options?.excludeIntraday ?? true;
   const lookbackDays = options?.lookbackDays ?? DEFAULT_HISTORY_LOOKBACK_DAYS;
   const batchSize = options?.batchSize ?? YAHOO_BATCH_SIZE;
   const batchDelayMs = options?.batchDelayMs ?? 200;
@@ -541,6 +687,11 @@ export async function syncIncrementalPrices(
         const bars = await fetchChartBarsWithRetry(yfTicker, period1, period2, {
           client: options?.client,
           retryDelayMs: options?.retryDelayMs,
+          maxRetries: YAHOO_MAX_RETRIES,
+          timeoutMs: YAHOO_REQUEST_TIMEOUT_MS,
+          excludeIntraday,
+          todayIso,
+          now,
         });
 
         return lastCached ? bars.filter((b) => b.tradeDate >= lastCached) : bars;
@@ -554,6 +705,24 @@ export async function syncIncrementalPrices(
         allBars.push(...res.value);
       } else {
         tickersFailed.push(ticker);
+        const failure = classifyYahooLookupError(res.reason);
+        const rawMsg =
+          res.reason instanceof Error
+            ? res.reason.message
+            : String(res.reason ?? '');
+        const sanitizedMsg = rawMsg
+          .replace(/(?:AIza[0-9A-Za-z\-_]+|sk-[0-9A-Za-z\-_]+)/g, '[redacted]')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 200);
+        console.warn(
+          JSON.stringify({
+            event: 'yahoo_sync_ticker_failed',
+            ticker,
+            reasonCode: failure.reasonCode,
+            message: sanitizedMsg,
+          })
+        );
       }
     });
 

@@ -7,6 +7,7 @@ import {
   isAdminRequestAuthenticated,
 } from '@/lib/auth/admin';
 import {
+  discoverAvailableModels,
   getCachedAvailableModels,
   getConfiguredProviders,
 } from '@/lib/llm/discovery';
@@ -29,15 +30,20 @@ export default async function AdminPage() {
 
   const passwordGateEnabled = isPasswordGateEnabled();
   const configuredProviders = getConfiguredProviders();
-  const initialAvailableModels = getCachedAvailableModels();
+  const cachedModels = getCachedAvailableModels();
   const hasDb = Boolean(process.env.DATABASE_URL?.trim());
 
-  const [summaryResult, submissionsResult] = hasDb
-    ? await Promise.all([
-        getCachedAdminPortfolios().catch(() => null),
-        listAdminPromptSubmissions(getDb(), 'all').catch(() => null),
-      ])
-    : [null, null];
+  const [summaryResult, submissionsResult, discoveredModels] = await Promise.all([
+    hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
+    hasDb
+      ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
+      : Promise.resolve(null),
+    !cachedModels && configuredProviders.length > 0
+      ? discoverAvailableModels().catch(() => null)
+      : Promise.resolve(cachedModels),
+  ]);
+
+  const initialAvailableModels = discoveredModels;
 
   const portfolios: AdminPortfolioListItem[] = summaryResult?.portfolios ?? [];
   const lastSyncAt: string | null = summaryResult?.last_sync_at ?? null;

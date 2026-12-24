@@ -4,6 +4,7 @@ import {
   LLM_GATEWAY_TIMEOUT_MESSAGE,
   LLM_GOOGLE_MAX_OUTPUT_TOKENS,
   LLM_LOCAL_TIMEOUT_MESSAGE,
+  LLM_REPAIR_TIMEOUT_MS,
   LLM_REQUEST_TIMEOUT_MS,
   LLM_TIMEOUT_ERROR_MESSAGE,
   LlmGatewayTimeoutError,
@@ -23,13 +24,26 @@ import {
 } from './router';
 
 describe('LLM Router, Streaming & Fast JSON Repair', () => {
-  it('uses a 240s request timeout ceiling and tight rationale caps (<=12 words for >=15 stocks, <=18 otherwise)', async () => {
-    expect(LLM_REQUEST_TIMEOUT_MS).toBe(240_000);
+  it('uses a 210s request timeout ceiling, 35s repair timeout, natural stock-count regex, and tight rationale caps', async () => {
+    expect(LLM_REQUEST_TIMEOUT_MS).toBe(210_000);
+    expect(LLM_REPAIR_TIMEOUT_MS).toBe(35_000);
     expect(
       detectRequestedStockCount(
         'Find 100 companies out of Nifty 500 which have the highest FII buying.'
       )
     ).toBe(100);
+    expect(
+      detectRequestedStockCount(
+        'Select top 50 high momentum companies from Nifty 500.'
+      )
+    ).toBe(50);
+    expect(detectRequestedStockCount('at least 100 companies')).toBe(100);
+    expect(
+      detectRequestedStockCount('pick 30 quality smallcap stocks')
+    ).toBe(30);
+    expect(
+      detectRequestedStockCount('Nifty 500 compounders with 15% return over 3 years')
+    ).toBeNull();
 
     const calls: ProviderCallInput[] = [];
     const mockCaller = vi.fn(async (input: ProviderCallInput) => {
@@ -96,12 +110,16 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
 \`\`\``;
     });
 
+    const stages: string[] = [];
     const result = await generatePortfolioWithLlm(
       {
         promptText:
           'Find 100 companies out of Nifty 500 which have the highest FII buying.',
         modelId: 'anthropic/claude-sonnet-4',
         webSearchEnabled: true,
+        onStage: (stage) => {
+          stages.push(stage);
+        },
       },
       mockCaller
     );
@@ -112,9 +130,13 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(result.generationMode).toBe('api_web_search');
     expect(result.apiModelUsed).toBe('anthropic/claude-sonnet-4:online');
     expect(calls[0].webSearchEnabled).toBe(true);
+    expect(calls[0].disableThinking).toBeUndefined();
     expect(calls[0].systemPrompt).toContain('<= 12 words maximum');
     expect(calls[1].webSearchEnabled).toBe(false);
+    expect(calls[1].disableThinking).toBe(true);
+    expect(calls[1].timeoutMs).toBe(LLM_REPAIR_TIMEOUT_MS);
     expect(calls[1].userPrompt).toContain(malformedOutput);
+    expect(stages).toContain('llm_repair');
     expect(result.holdings[0].symbol).toBe('TCS');
     expect(
       result.holdings[0].rationale.split(/\s+/).length
@@ -230,7 +252,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(mockCaller).toHaveBeenCalledTimes(1);
   });
 
-  it('distinguishes upstream 504 gateway timeouts from local 240s aborts and never auto-retries either', async () => {
+  it('distinguishes upstream 504 gateway timeouts from local 210s aborts and never auto-retries either', async () => {
     const gatewayErr = Object.assign(new Error('504 GatewayTimeout'), {
       status: 504,
     });
@@ -282,7 +304,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(mock504Caller).toHaveBeenCalledTimes(1);
   });
 
-  it('enforces High thinking + includeThoughts on Gemini 3/4 (no thinkingBudget, no temperature=0.1) and dynamic thinking on Gemini 2.5', () => {
+  it('enforces High thinking + includeThoughts:false on Gemini 3/4 (no thinkingBudget, no temperature=0.1), dynamic thinking on Gemini 2.5, and omits thinkingConfig on repair', () => {
     const gem4Config = buildGoogleGenerateConfig({
       provider: 'google',
       apiModel: 'gemini-4-carbon',
@@ -295,7 +317,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(gem4Config.temperature).toBeUndefined();
     expect(gem4Config.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.HIGH,
-      includeThoughts: true,
+      includeThoughts: false,
     });
     expect(gem4Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
     expect(gem4Config.tools).toEqual([{ googleSearch: {} }]);
@@ -309,9 +331,20 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     });
     expect(gem4NoSearch.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.HIGH,
-      includeThoughts: true,
+      includeThoughts: false,
     });
     expect(gem4NoSearch.responseMimeType).toBe('application/json');
+
+    const gem4Repair = buildGoogleGenerateConfig({
+      provider: 'google',
+      apiModel: 'gemini-4-hydrogen',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      webSearchEnabled: false,
+      disableThinking: true,
+    });
+    expect(gem4Repair.thinkingConfig).toBeUndefined();
+    expect(gem4Repair.responseMimeType).toBe('application/json');
 
     const gem25Config = buildGoogleGenerateConfig({
       provider: 'google',
@@ -321,7 +354,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
       webSearchEnabled: true,
     });
     expect(gem25Config.maxOutputTokens).toBe(32768);
-    expect(gem25Config.thinkingConfig).toEqual({ includeThoughts: true });
+    expect(gem25Config.thinkingConfig).toEqual({ includeThoughts: false });
     expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingLevel');
     expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
 
@@ -336,6 +369,33 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
       false
     );
     expect(fallbackConfig.thinkingConfig).toBeUndefined();
+  });
+
+  it('reports webSearchEnabled:false truthfully for OpenAI endpoints where web search is unsupported', async () => {
+    const res = await generatePortfolioWithLlm(
+      {
+        promptText: 'Find 2 quality Indian IT leaders.',
+        modelId: 'gpt-4.1',
+        provider: 'openai',
+        apiModel: 'gpt-4.1',
+        webSearchEnabled: true,
+      },
+      async (input) => {
+        input.onNotice?.(
+          'Web search is not supported on this OpenAI endpoint; generated without web search.'
+        );
+        return JSON.stringify({
+          title: 'OpenAI IT Duo',
+          holdings: [
+            { symbol: 'TCS', weight_pct: 50, rationale: 'Global IT services leader.' },
+            { symbol: 'INFY', weight_pct: 50, rationale: 'Strong digital margins.' },
+          ],
+        });
+      }
+    );
+
+    expect(res.webSearchEnabled).toBe(false);
+    expect(res.note).toMatch(/OpenAI/i);
   });
 
   it('filters thought:true parts strictly when mixed with JSON parts in the same streamed chunk', async () => {

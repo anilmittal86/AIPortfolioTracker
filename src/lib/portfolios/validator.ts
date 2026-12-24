@@ -1,4 +1,4 @@
-import { inArray, sql } from 'drizzle-orm';
+import { and, desc, gte, inArray, lte, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
@@ -18,13 +18,20 @@ import {
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
+  EOD_FRESHNESS_LOOKBACK_DAYS,
   EOD_STALE_GAP_DAYS,
   REJECTION_REASONS,
+  addCalendarDays,
   calendarDaysBetween,
+  formatIstDate,
+  getLastCompletedTradingDateIso,
+  isNseIntradayNow,
   toNseSymbol,
   toYfTicker,
   verifyAndFetchLatestEod,
   type PriceBar,
+  type TickerVerificationFailure,
+  type VerifiedTickerEod,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
 import {
@@ -339,6 +346,13 @@ export async function validatePortfolioCandidate(
     batchDelayMs?: number;
     retryDelayMs?: number;
     skipDbCache?: boolean;
+    signal?: AbortSignal;
+    now?: Date;
+    onProgress?: (info: {
+      total: number;
+      cachedCount: number;
+      message: string;
+    }) => void;
   }
 ): Promise<PortfolioValidationPreview> {
   const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
@@ -384,36 +398,149 @@ export async function validatePortfolioCandidate(
     });
   }
 
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const expectedTradingDate = getLastCompletedTradingDateIso(todayIso, now);
+  const skipTodayIntraday =
+    todayIso === formatIstDate(now) && isNseIntradayNow(now);
+
   // Optional cache lookup in nse_symbols for clean company names (never blocks valid .NS tickers)
   const candidateSymbols = dedupedCandidates.map((c) => c.symbol);
-  const cachedRows =
+  const allTickers = [
+    ...dedupedCandidates.map((c) => c.yf_ticker),
+    benchmarkTicker,
+  ];
+  const windowStart = addCalendarDays(todayIso, -EOD_FRESHNESS_LOOKBACK_DAYS);
+
+  const [cachedRows, cachedPriceRows] = await Promise.all([
     candidateSymbols.length > 0
-      ? await db
+      ? db
           .select()
           .from(nseSymbols)
           .where(inArray(nseSymbols.symbol, candidateSymbols))
-      : [];
+      : Promise.resolve([]),
+    options?.skipDbCache
+      ? Promise.resolve([])
+      : db
+          .select({
+            yf_ticker: dailyPrices.yf_ticker,
+            trade_date: dailyPrices.trade_date,
+            adj_close: dailyPrices.adj_close,
+          })
+          .from(dailyPrices)
+          .where(
+            and(
+              inArray(dailyPrices.yf_ticker, allTickers),
+              gte(dailyPrices.trade_date, windowStart),
+              lte(dailyPrices.trade_date, todayIso)
+            )
+          )
+          .orderBy(desc(dailyPrices.trade_date)),
+  ]);
+
   const cachedNameMap = new Map(
     cachedRows.map((r) => [r.symbol, r.company_name])
   );
 
-  // Verify live Yahoo Finance EOD availability for all .NS equities + ^CRSLDX
-  const tickersToVerify = [
-    ...dedupedCandidates.map((c) => c.yf_ticker),
-    benchmarkTicker,
-  ];
+  // Build latest settled cached bar per ticker (ignoring today's incomplete intraday bar when NSE is open).
+  const latestCachedByTicker = new Map<
+    string,
+    { tradeDate: string; adjClose: number }
+  >();
+  for (const row of cachedPriceRows) {
+    const tradeDate = String(row.trade_date).slice(0, 10);
+    const adjClose = Number(row.adj_close);
+    if (!Number.isFinite(adjClose) || adjClose <= 0) continue;
+    if (skipTodayIntraday && tradeDate === todayIso) continue;
+    if (!latestCachedByTicker.has(row.yf_ticker)) {
+      latestCachedByTicker.set(row.yf_ticker, { tradeDate, adjClose });
+    }
+  }
 
-  const { verified, failures } = await verifyAndFetchLatestEod(tickersToVerify, {
-    client: options?.yahooClient,
-    todayIso: options?.todayIso,
-    batchDelayMs: options?.batchDelayMs ?? 100,
-    retryDelayMs: options?.retryDelayMs,
-    benchmarkTicker,
+  const verified = new Map<string, VerifiedTickerEod>();
+  const failures = new Map<string, TickerVerificationFailure>();
+
+  const cachedBenchmark = latestCachedByTicker.get(benchmarkTicker);
+  const benchmarkCacheFresh =
+    Boolean(cachedBenchmark) &&
+    cachedBenchmark!.tradeDate >= expectedTradingDate &&
+    calendarDaysBetween(cachedBenchmark!.tradeDate, todayIso) <=
+      EOD_STALE_GAP_DAYS;
+
+  const tickersToFetch: string[] = [];
+  let cachedHoldingCount = 0;
+
+  if (benchmarkCacheFresh && cachedBenchmark) {
+    verified.set(benchmarkTicker, {
+      yfTicker: benchmarkTicker,
+      symbol: toNseSymbol(benchmarkTicker),
+      companyName: NIFTY_500_BENCHMARK.name,
+      tradeDate: cachedBenchmark.tradeDate,
+      adjClose: cachedBenchmark.adjClose,
+      bars: [],
+    });
+
+    for (const c of dedupedCandidates) {
+      const cachedBar = latestCachedByTicker.get(c.yf_ticker);
+      if (
+        cachedBar &&
+        cachedBar.tradeDate === cachedBenchmark.tradeDate &&
+        cachedBar.adjClose > 0
+      ) {
+        verified.set(c.yf_ticker, {
+          yfTicker: c.yf_ticker,
+          symbol: c.symbol,
+          companyName: cachedNameMap.get(c.symbol) ?? c.symbol,
+          tradeDate: cachedBar.tradeDate,
+          adjClose: cachedBar.adjClose,
+          bars: [],
+        });
+        cachedHoldingCount++;
+      } else {
+        tickersToFetch.push(c.yf_ticker);
+      }
+    }
+  } else {
+    tickersToFetch.push(...allTickers);
+  }
+
+  const totalCandidates = dedupedCandidates.length;
+  options?.onProgress?.({
+    total: totalCandidates,
+    cachedCount: cachedHoldingCount,
+    message:
+      cachedHoldingCount === totalCandidates && tickersToFetch.length === 0
+        ? `Verified ${cachedHoldingCount}/${totalCandidates} tickers from EOD cache...`
+        : cachedHoldingCount > 0
+          ? `Verifying ${cachedHoldingCount}/${totalCandidates} cached, fetching ${tickersToFetch.length} live...`
+          : `Verifying 0/${totalCandidates} tickers...`,
   });
+
+  // Verify live Yahoo Finance EOD availability only for uncached or stale tickers.
+  if (tickersToFetch.length > 0) {
+    const live = await verifyAndFetchLatestEod(tickersToFetch, {
+      client: options?.yahooClient,
+      todayIso,
+      batchDelayMs: options?.batchDelayMs ?? 100,
+      retryDelayMs: options?.retryDelayMs,
+      signal: options?.signal,
+      now,
+      benchmarkTicker,
+      benchmarkTradeDate: benchmarkCacheFresh
+        ? cachedBenchmark?.tradeDate
+        : undefined,
+    });
+    for (const [k, v] of live.verified.entries()) {
+      verified.set(k, v);
+    }
+    for (const [k, v] of live.failures.entries()) {
+      failures.set(k, v);
+    }
+  }
 
   const benchmarkEod = verified.get(benchmarkTicker);
   const fetchedBars: PriceBar[] = [];
-  if (benchmarkEod) {
+  if (benchmarkEod && benchmarkEod.bars.length > 0) {
     fetchedBars.push(...benchmarkEod.bars);
   }
 
