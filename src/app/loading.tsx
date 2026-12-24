@@ -14,13 +14,6 @@ export default function HomeLoading() {
             <div className="h-8 w-full animate-pulse rounded-lg bg-zinc-100 md:w-56 dark:bg-zinc-800" />
           </div>
 
-          <div className="border-b border-zinc-200/90 bg-zinc-50/90 px-4 py-3.5 md:px-5 dark:border-zinc-800 dark:bg-zinc-800/45">
-            <div className="flex items-center justify-between gap-4">
-              <div className="h-4 w-36 animate-pulse rounded bg-zinc-200/70 sm:w-48 dark:bg-zinc-800" />
-              <div className="h-4 w-32 animate-pulse rounded bg-zinc-200/50 sm:w-72 dark:bg-zinc-800/60" />
-            </div>
-          </div>
-
           <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
             {Array.from({ length: 4 }).map((_, idx) => (
               <div

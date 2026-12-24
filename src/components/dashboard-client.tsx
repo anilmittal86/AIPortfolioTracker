@@ -170,17 +170,6 @@ export function DashboardClient({
     );
   };
 
-  const { nifty500_baseline: nifty } = data;
-
-  const sharedBenchmarkSinceInception = useMemo(() => {
-    if (visiblePortfolios.length === 0) return null;
-    const firstT0 = visiblePortfolios[0].t0_price_date;
-    const allSameT0 = visiblePortfolios.every(
-      (p) => p.t0_price_date === firstT0
-    );
-    return allSameT0 ? visiblePortfolios[0].metrics.benchmark_itd : null;
-  }, [visiblePortfolios]);
-
   return (
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
@@ -323,76 +312,6 @@ export function DashboardClient({
 
           {/* Mobile Vertically-Aligned Comparison List */}
           <div className="md:hidden">
-            {/* Pinned Nifty 500 Baseline Card */}
-            <div className="border-b border-zinc-200/90 bg-zinc-50/90 px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
-                  Nifty 500
-                </span>
-                <span className="rounded bg-zinc-200/60 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                  ^CRSLDX
-                </span>
-                <span className="text-[11.5px] text-zinc-400 dark:text-zinc-500">
-                  Market baseline
-                </span>
-              </div>
-
-              <div className="mt-2.5 grid grid-cols-4 gap-2">
-                <div className="min-w-0">
-                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-                    Inception
-                  </span>
-                  <span
-                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${
-                      sharedBenchmarkSinceInception === null
-                        ? 'text-zinc-400 dark:text-zinc-500'
-                        : returnColorClass(sharedBenchmarkSinceInception)
-                    }`}
-                  >
-                    {sharedBenchmarkSinceInception === null
-                      ? '—'
-                      : formatReturnText(sharedBenchmarkSinceInception)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-                    3M
-                  </span>
-                  <span
-                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
-                      nifty.return_3m
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_3m)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-                    6M
-                  </span>
-                  <span
-                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
-                      nifty.return_6m
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_6m)}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <span className="block text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-                    1Y
-                  </span>
-                  <span
-                    className={`mt-0.5 block font-mono text-xs font-medium tabular-nums ${returnColorClass(
-                      nifty.return_1y
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_1y)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
             {visiblePortfolios.length === 0 ? (
               <div className="px-4 py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
                 No portfolios match the current filters.{' '}
@@ -551,60 +470,6 @@ export function DashboardClient({
               </thead>
 
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-                {/* Pinned Nifty 500 Reference Row (Aligned Directly Above Portfolios) */}
-                <tr className="border-b border-zinc-200/90 bg-zinc-50/90 dark:border-zinc-800 dark:bg-zinc-800/45">
-                  <td className="min-w-0 py-3.5 pr-4 pl-5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
-                        Nifty 500
-                      </span>
-                      <span className="shrink-0 rounded bg-zinc-200/60 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                        ^CRSLDX
-                      </span>
-                      <span className="truncate text-[11.5px] text-zinc-400 dark:text-zinc-500">
-                        Market baseline
-                      </span>
-                    </div>
-                  </td>
-                  <td
-                    title={
-                      sharedBenchmarkSinceInception === null
-                        ? 'Inception dates vary across portfolios'
-                        : undefined
-                    }
-                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${
-                      sharedBenchmarkSinceInception === null
-                        ? 'text-zinc-400 dark:text-zinc-500'
-                        : returnColorClass(sharedBenchmarkSinceInception)
-                    }`}
-                  >
-                    {sharedBenchmarkSinceInception === null
-                      ? '—'
-                      : formatReturnText(sharedBenchmarkSinceInception)}
-                  </td>
-                  <td
-                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
-                      nifty.return_3m
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_3m)}
-                  </td>
-                  <td
-                    className={`px-3 py-3.5 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
-                      nifty.return_6m
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_6m)}
-                  </td>
-                  <td
-                    className={`py-3.5 pr-10 pl-3 text-right font-mono text-[13px] font-medium tabular-nums ${returnColorClass(
-                      nifty.return_1y
-                    )}`}
-                  >
-                    {formatReturnText(nifty.return_1y)}
-                  </td>
-                </tr>
-
                 {visiblePortfolios.length === 0 ? (
                   <tr>
                     <td

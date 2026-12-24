@@ -125,5 +125,10 @@
 - [x] Replaced the visible `<h1>Portfolios</h1>` heading in `src/components/dashboard-client.tsx` with `<h1 className="sr-only">AI Portfolio Benchmark</h1>`, rendered `"Live performance tracking for AI-generated NSE portfolios."` (`text-sm sm:text-[15px] text-zinc-600 dark:text-zinc-400`) beside the `EOD <date>` pill in a single compact row, tightened top container/section spacing, and matched the skeleton in `src/app/loading.tsx`
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly, plus Playwright rendered layout & visual checks at `360px`, `430px`, and `1280px` in light and dark modes (zero overflow, compact above-the-fold header)
 
+## Remove Global Nifty 500 Row From Front Page [COMPLETE]
+- [x] Removed the pinned Nifty 500 (`^CRSLDX`) baseline row from the desktop `<table>` and the pinned Nifty 500 baseline card from the mobile (`md:hidden`) list in `src/components/dashboard-client.tsx` along with unused `sharedBenchmarkSinceInception` logic, and removed the matching baseline row placeholder from `src/app/loading.tsx`
+- [x] Kept `^CRSLDX` syncing, cron updates, `listPortfoliosSummary` API payload backward compatibility (`nifty500_baseline` + `latest_eod_date`), `/portfolio/[slug]` per-portfolio Nifty 500 comparison cards, and Excel export benchmark comparison intact
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly, plus Playwright layout & screenshot verification at `360px`, `430px`, and `1280px` in light and dark modes
+
 ### Next Concrete Step
-- Push the two local commits (`copy:` and `ui:`) to `origin/main` when ready to deploy to Vercel.
+- Push commit to `origin/main` when ready to deploy to Vercel.
