@@ -185,19 +185,15 @@ export function DashboardClient({
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="portfolios" />
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
-        {/* Page Header */}
-        <header className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50">
-              Portfolios
-            </h1>
-            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-              Live performance tracking for AI-generated NSE portfolios.
-            </p>
-          </div>
+      <main className="mx-auto max-w-6xl px-4 pt-5 pb-8 sm:px-6 sm:pt-7 sm:pb-10">
+        {/* Compact Page Header */}
+        <header className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <h1 className="sr-only">AI Portfolio Benchmark</h1>
+          <p className="text-sm text-zinc-600 sm:text-[15px] dark:text-zinc-400">
+            Live performance tracking for AI-generated NSE portfolios.
+          </p>
 
-          <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
+          <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-xs text-zinc-600 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-none">
             <span
               aria-hidden="true"
               className="h-1.5 w-1.5 rounded-full bg-emerald-500"
@@ -209,13 +205,13 @@ export function DashboardClient({
         </header>
 
         {errorMsg ? (
-          <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
             {errorMsg}
           </div>
         ) : null}
 
         {/* Single Elevated 5-Column Comparison Ledger */}
-        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+        <section className="mt-4 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:mt-5 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
           {/* Toolbar */}
           <div className="flex flex-col gap-2.5 border-b border-zinc-100 px-4 py-3.5 md:flex-row md:items-center md:justify-between md:gap-3 md:px-5 dark:border-zinc-800/80">
             <div

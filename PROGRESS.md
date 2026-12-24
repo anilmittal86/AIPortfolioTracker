@@ -121,5 +121,9 @@
 - [x] Replaced `"Forward-tracked NSE equity baskets locked at inception."` in `src/components/dashboard-client.tsx` and the old metadata/manifest descriptions in `src/app/layout.tsx` and `src/app/manifest.ts` with `"Live performance tracking for AI-generated NSE portfolios."`
 - [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly with zero warnings
 
+## Compact Dashboard Header (No Redundant H1) [COMPLETE]
+- [x] Replaced the visible `<h1>Portfolios</h1>` heading in `src/components/dashboard-client.tsx` with `<h1 className="sr-only">AI Portfolio Benchmark</h1>`, rendered `"Live performance tracking for AI-generated NSE portfolios."` (`text-sm sm:text-[15px] text-zinc-600 dark:text-zinc-400`) beside the `EOD <date>` pill in a single compact row, tightened top container/section spacing, and matched the skeleton in `src/app/loading.tsx`
+- [x] Verified `npm run typecheck`, `npm run lint`, `npm test` (`15` test files, `58` tests passed), and `npm run build` cleanly, plus Playwright rendered layout & visual checks at `360px`, `430px`, and `1280px` in light and dark modes (zero overflow, compact above-the-fold header)
+
 ### Next Concrete Step
-- Tighten dashboard header spacing by replacing the redundant visible `Portfolios` H1 heading with an `sr-only` heading.
+- Push the two local commits (`copy:` and `ui:`) to `origin/main` when ready to deploy to Vercel.
