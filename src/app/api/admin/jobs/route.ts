@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
@@ -155,6 +155,36 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           err instanceof Error
             ? err.message
             : 'Failed to enqueue generation job',
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest): Promise<NextResponse> {
+  const authError = await requireAdminApiAuth(request);
+  if (authError) return authError;
+
+  try {
+    const db = getDb();
+    const deleted = await db
+      .delete(generationJobs)
+      .where(
+        inArray(generationJobs.status, ['completed', 'failed', 'cancelled'])
+      )
+      .returning({ id: generationJobs.id });
+
+    return NextResponse.json(
+      { deleted_count: deleted.length },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to clear finished jobs',
       },
       { status: 500 }
     );

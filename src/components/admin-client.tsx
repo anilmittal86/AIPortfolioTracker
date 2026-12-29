@@ -117,6 +117,10 @@ export function AdminClient({
   const [jobsError, setJobsError] = useState<string | null>(initialJobsError);
   const [refreshingJobs, setRefreshingJobs] = useState(false);
   const [jobActionId, setJobActionId] = useState<string | null>(null);
+  const [showAllJobs, setShowAllJobs] = useState(false);
+  const [confirmClearFinished, setConfirmClearFinished] = useState(false);
+  const [clearingFinishedJobs, setClearingFinishedJobs] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
   // Card 2: Validation Preview
@@ -514,6 +518,7 @@ export function AdminClient({
       },
     ]);
     setActivePreviewIdx(0);
+    setActiveJobId(job.id);
     setLockIdempotencyKey(mintLockKey());
     setSwapInputs({});
     setSwapErrors({});
@@ -529,6 +534,54 @@ export function AdminClient({
         block: 'start',
       });
     }, 50);
+  }
+
+  async function handleDeleteJob(jobId: string) {
+    if (jobActionId !== null || clearingFinishedJobs) return;
+    setJobActionId(jobId);
+    setJobsError(null);
+    try {
+      const res = await fetch(`/api/admin/jobs/${jobId}`, {
+        method: 'DELETE',
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setJobsError(body.error ?? 'Failed to delete job.');
+        return;
+      }
+      setJobs((prev) => prev.filter((j) => j.id !== jobId));
+      if (activeJobId === jobId) {
+        setActiveJobId(null);
+      }
+    } catch {
+      setJobsError('Network error while deleting job.');
+    } finally {
+      setJobActionId(null);
+    }
+  }
+
+  async function handleClearFinishedJobs() {
+    if (clearingFinishedJobs || jobActionId !== null) return;
+    setClearingFinishedJobs(true);
+    setJobsError(null);
+    try {
+      const res = await fetch('/api/admin/jobs', { method: 'DELETE' });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setJobsError(body.error ?? 'Failed to clear finished jobs.');
+        return;
+      }
+      setJobs((prev) => prev.filter((j) => isActiveJobStatus(j.status)));
+      setConfirmClearFinished(false);
+      setShowAllJobs(false);
+      setActiveJobId(null);
+    } catch {
+      setJobsError('Network error while clearing finished jobs.');
+    } finally {
+      setClearingFinishedJobs(false);
+    }
   }
 
   async function handleGenerateSubmit(e: FormEvent<HTMLFormElement>) {
@@ -857,6 +910,12 @@ export function AdminClient({
         }).catch(() => undefined);
       }
 
+      if (activeJobId) {
+        await fetch(`/api/admin/jobs/${activeJobId}`, {
+          method: 'DELETE',
+        }).catch(() => undefined);
+      }
+
       router.push(`/portfolio/${body.portfolio.slug}`);
       router.refresh();
     } catch {
@@ -1125,6 +1184,20 @@ export function AdminClient({
       ).sort(),
     [portfolios]
   );
+
+  const { visibleJobs, finishedJobsCount, hiddenFinishedJobsCount } =
+    useMemo(() => {
+      const active = jobs.filter((j) => isActiveJobStatus(j.status));
+      const finished = jobs.filter((j) => !isActiveJobStatus(j.status));
+      const recentFinished = showAllJobs ? finished : finished.slice(0, 3);
+      return {
+        visibleJobs: [...active, ...recentFinished],
+        finishedJobsCount: finished.length,
+        hiddenFinishedJobsCount: showAllJobs
+          ? 0
+          : Math.max(0, finished.length - 3),
+      };
+    }, [jobs, showAllJobs]);
 
   const activePreview = previews[activePreviewIdx];
 
@@ -1452,14 +1525,48 @@ export function AdminClient({
               ) : null}
             </div>
 
-            <button
-              type="button"
-              disabled={refreshingJobs}
-              onClick={handleRefreshJobs}
-              className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
-            >
-              {refreshingJobs ? 'Refreshing...' : 'Refresh'}
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              {finishedJobsCount > 0 ? (
+                confirmClearFinished ? (
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      disabled={clearingFinishedJobs}
+                      onClick={handleClearFinishedJobs}
+                      className="inline-flex min-h-[36px] items-center font-medium text-rose-700 hover:underline disabled:opacity-50 sm:min-h-0 dark:text-rose-400"
+                    >
+                      {clearingFinishedJobs ? 'Clearing...' : 'Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingFinishedJobs}
+                      onClick={() => setConfirmClearFinished(false)}
+                      className="inline-flex min-h-[36px] items-center text-zinc-500 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={clearingFinishedJobs || jobActionId !== null}
+                    onClick={() => setConfirmClearFinished(true)}
+                    className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 hover:text-rose-700 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-rose-400"
+                  >
+                    Clear finished
+                  </button>
+                )
+              ) : null}
+
+              <button
+                type="button"
+                disabled={refreshingJobs}
+                onClick={handleRefreshJobs}
+                className="inline-flex min-h-[36px] shrink-0 items-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                {refreshingJobs ? 'Refreshing...' : 'Refresh'}
+              </button>
+            </div>
           </div>
 
           {jobsError ? (
@@ -1469,12 +1576,12 @@ export function AdminClient({
           ) : null}
 
           <div className="mt-4 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
-            {jobs.length === 0 ? (
-              <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
+            {visibleJobs.length === 0 ? (
+              <p className="py-5 text-xs text-zinc-500 dark:text-zinc-400">
                 No generation jobs yet.
               </p>
             ) : (
-              jobs.map((job) => {
+              visibleJobs.map((job) => {
                 const active = isActiveJobStatus(job.status);
                 const liveElapsedMs = active
                   ? Math.max(
@@ -1494,7 +1601,7 @@ export function AdminClient({
                         : 'bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/20';
 
                 return (
-                  <div key={job.id} className="space-y-2 py-3.5">
+                  <div key={job.id} className="space-y-1.5 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-medium text-zinc-950 dark:text-zinc-50">
@@ -1515,7 +1622,7 @@ export function AdminClient({
                       </span>
                     </div>
 
-                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                    <p className="truncate text-xs text-zinc-600 dark:text-zinc-400" title={job.prompt_text}>
                       {job.prompt_text}
                     </p>
 
@@ -1599,12 +1706,39 @@ export function AdminClient({
                               : 'Retry'}
                         </button>
                       ) : null}
+
+                      {!active ? (
+                        <button
+                          type="button"
+                          disabled={
+                            jobActionId !== null || clearingFinishedJobs
+                          }
+                          onClick={() => handleDeleteJob(job.id)}
+                          className="inline-flex min-h-[40px] items-center rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:text-rose-700 disabled:opacity-50 sm:h-7 sm:min-h-0 dark:text-zinc-400 dark:hover:text-rose-400"
+                        >
+                          {jobActionId === job.id ? 'Removing...' : 'Delete'}
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 );
               })
             )}
           </div>
+
+          {hiddenFinishedJobsCount > 0 || (showAllJobs && finishedJobsCount > 3) ? (
+            <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setShowAllJobs((v) => !v)}
+                className="text-xs text-zinc-500 underline underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                {showAllJobs
+                  ? 'Show fewer'
+                  : `Show ${hiddenFinishedJobsCount} older`}
+              </button>
+            </div>
+          ) : null}
         </section>
 
         {/* Card 2: Validation Preview */}

@@ -183,5 +183,10 @@
 - [x] Upgraded OpenRouter streaming in `src/lib/llm/router.ts` to send `reasoning: { effort: 'high' }` and `max_tokens: 32768` on primary pass (skipping `reasoning` on `amazon/ergo-1.0` and falling back gracefully on HTTP 400), and count `delta.reasoning` / `delta.reasoning_content` as thought chunks for live telemetry and idle-watchdog resets
 - [x] Verified live against `.env.local` `OPENROUTER_API_KEY` (`11/11` models matched), updated `src/lib/llm/discovery.test.ts`, and passed `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build`
 
+## Compact Active & Recent Jobs Tray Cleanup [COMPLETE]
+- [x] Added admin-protected `DELETE /api/admin/jobs` (`Clear finished` — deletes only `completed | failed | cancelled`) and `DELETE /api/admin/jobs/[id]` (returns `409` on active jobs, `404` if missing)
+- [x] Updated `src/components/admin-client.tsx` to show all active jobs + at most 3 recent finished jobs by default with a **`Show N older`** / **`Show fewer`** toggle, compact single-line truncated prompts, quiet **`Delete`** per finished job, inline-confirmed **`Clear finished`**, and auto-delete of `activeJobId` when locking a portfolio loaded from a job preview
+- [x] Added Vitest coverage in `src/lib/jobs/service.test.ts` (`18` test files, `74` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed cleanly)
+
 ### Next Concrete Step
-- Ensure `OPENROUTER_API_KEY` is added in Vercel Project Settings → Environment Variables (Production) and redeploy/refresh `/admin` → click **Recheck keys** to see all 11 frontier models in rank order.
+- Refresh `/admin` once Vercel deploys to clean up older finished jobs with **Clear finished** or **Delete**.

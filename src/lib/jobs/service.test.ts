@@ -25,7 +25,12 @@ vi.mock('@/db', async (importOriginal) => {
   };
 });
 
-import { GET as getJobs, POST as createJobs } from '@/app/api/admin/jobs/route';
+import {
+  DELETE as clearFinishedJobs,
+  GET as getJobs,
+  POST as createJobs,
+} from '@/app/api/admin/jobs/route';
+import { DELETE as deleteJob } from '@/app/api/admin/jobs/[id]/route';
 import { POST as cancelJob } from '@/app/api/admin/jobs/[id]/cancel/route';
 import { POST as retryJob } from '@/app/api/admin/jobs/[id]/retry/route';
 
@@ -239,5 +244,86 @@ describe('Admin Async Generation Jobs API & Stale Heartbeat Handling', () => {
     ]);
     expect(out.active_count).toBe(0);
     expect(JSON.stringify(out)).not.toContain('super-secret-worker-token');
+  });
+
+  it('deletes individual finished jobs, refuses deleting active jobs (409), and clears only finished jobs via DELETE /api/admin/jobs', async () => {
+    const [activeRow] = await pgliteState.db
+      .insert(generationJobs)
+      .values({
+        prompt_text: 'Still running job.',
+        model_id: 'gemini-4-neon',
+        provider: 'google',
+        api_model: 'gemini-4-neon',
+        status: 'running_llm',
+        heartbeat_at: new Date(),
+      })
+      .returning({ id: generationJobs.id });
+    const [done1, done2] = await pgliteState.db
+      .insert(generationJobs)
+      .values([
+        {
+          prompt_text: 'Completed job 1.',
+          model_id: 'gemini-4-neon',
+          provider: 'google',
+          api_model: 'gemini-4-neon',
+          status: 'completed',
+        },
+        {
+          prompt_text: 'Failed job 2.',
+          model_id: 'anthropic/claude-opus-5.6',
+          provider: 'openrouter',
+          api_model: 'anthropic/claude-opus-5.6',
+          status: 'failed',
+        },
+      ])
+      .returning({ id: generationJobs.id });
+
+    // Unauthenticated DELETE returns 401
+    expect(
+      (
+        await clearFinishedJobs(
+          new NextRequest('http://localhost:3000/api/admin/jobs', {
+            method: 'DELETE',
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // Deleting an active job returns 409
+    expect(
+      (
+        await deleteJob(
+          new NextRequest(
+            `http://localhost:3000/api/admin/jobs/${activeRow.id}`,
+            { method: 'DELETE', headers: { cookie: adminCookie } }
+          ),
+          { params: Promise.resolve({ id: activeRow.id }) }
+        )
+      ).status
+    ).toBe(409);
+
+    // Deleting one finished job succeeds
+    const singleDel = await deleteJob(
+      new NextRequest(`http://localhost:3000/api/admin/jobs/${done1.id}`, {
+        method: 'DELETE',
+        headers: { cookie: adminCookie },
+      }),
+      { params: Promise.resolve({ id: done1.id }) }
+    );
+    expect(singleDel.status).toBe(200);
+
+    // Clearing all finished removes done2 while keeping activeRow intact
+    const clearRes = await clearFinishedJobs(
+      new NextRequest('http://localhost:3000/api/admin/jobs', {
+        method: 'DELETE',
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(clearRes.status).toBe(200);
+    expect(await clearRes.json()).toEqual({ deleted_count: 1 });
+
+    const remaining = await pgliteState.db.select().from(generationJobs);
+    expect(remaining.map((r) => r.id)).toEqual([activeRow.id]);
+    expect(done2.id).not.toBe(activeRow.id);
   });
 });
