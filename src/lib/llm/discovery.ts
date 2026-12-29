@@ -659,14 +659,10 @@ export async function discoverAvailableModels(options?: {
     )
   );
 
-  const hasDirectGeminiNeon = perProvider.some(
-    (p) =>
-      p.status.provider === 'google' &&
-      p.models.some((m) => m.id.toLowerCase() === 'gemini-4-neon')
-  );
+  const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
   const rawModels = perProvider.flatMap((p) =>
-    p.status.provider === 'openrouter' && hasDirectGeminiNeon
-      ? p.models.filter((m) => m.id.toLowerCase() !== 'google/gemini-4-neon')
+    p.status.provider === 'openrouter' && hasGeminiKey
+      ? p.models.filter((m) => !m.id.toLowerCase().startsWith('google/'))
       : p.models
   );
   const models = dedupePresets(rawModels).sort((a, b) => {

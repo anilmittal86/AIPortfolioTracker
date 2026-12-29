@@ -188,5 +188,10 @@
 - [x] Updated `src/components/admin-client.tsx` to show all active jobs + at most 3 recent finished jobs by default with a **`Show N older`** / **`Show fewer`** toggle, compact single-line truncated prompts, quiet **`Delete`** per finished job, inline-confirmed **`Clear finished`**, and auto-delete of `activeJobId` when locking a portfolio loaded from a job preview
 - [x] Added Vitest coverage in `src/lib/jobs/service.test.ts` (`18` test files, `74` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed cleanly)
 
+## Always Prefer Direct Gemini API Over OpenRouter [COMPLETE]
+- [x] Updated `discoverAvailableModels()` (`src/lib/llm/discovery.ts`) to drop all OpenRouter `google/*` models whenever `GEMINI_API_KEY` is configured — even if Google's `models.list()` hits a transient timeout
+- [x] Placed `gemini-4-neon` first in `PROVIDER_FALLBACK_MODELS.google` (`src/lib/llm/models.ts`) and updated `resolveModelAndProvider()` (`src/lib/llm/router.ts`) to map unexplicit `google/gemini-*` slugs directly to Google when `GEMINI_API_KEY` is set
+- [x] Added timeout-fallback test in `src/lib/llm/discovery.test.ts` and bumped PGlite cold-start timeout in `src/lib/portfolios/validator.test.ts` (`18` test files, `75` tests passed; `npm run typecheck`, `npm run lint`, and `npm run build` passed cleanly)
+
 ### Next Concrete Step
-- Refresh `/admin` once Vercel deploys to clean up older finished jobs with **Clear finished** or **Delete**.
+- Refresh `/admin` once Vercel deploys to verify `Gemini 4 Neon` routes via `Google · gemini-4-neon` and OpenRouter serves the other 10 flagship models.

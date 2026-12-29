@@ -181,7 +181,7 @@ describe('Portfolio Validator & Lifecycle Service', () => {
     expect(await getPortfolioDetail(db, locked.slug)).toBeNull();
 
     await client.close();
-  });
+  }, 15_000);
 
   it('caches preview bars, locks transactionally without re-fetching Yahoo, and lists admin portfolios cleanly', async () => {
     const client = new PGlite();

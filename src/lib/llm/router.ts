@@ -234,6 +234,16 @@ export function resolveModelAndProvider(
   if (explicitProvider) {
     return { provider: explicitProvider, apiModel: modelId };
   }
+  if (
+    !explicitProvider &&
+    modelId.toLowerCase().startsWith('google/gemini-') &&
+    process.env.GEMINI_API_KEY?.trim()
+  ) {
+    return {
+      provider: 'google',
+      apiModel: modelId.slice('google/'.length),
+    };
+  }
   if (modelId.includes('/')) {
     return { provider: 'openrouter', apiModel: modelId };
   }

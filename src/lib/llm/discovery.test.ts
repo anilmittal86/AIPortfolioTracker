@@ -422,4 +422,39 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     expect(listSpy).not.toThrow();
     expect(typeof fetchGoogleModels).toBe('function');
   });
+
+  it('never falls back to OpenRouter google/* models when GEMINI_API_KEY is set, even if Google discovery times out', async () => {
+    const res = await discoverAvailableModels({
+      env: {
+        GEMINI_API_KEY: 'test-gemini-key',
+        OPENROUTER_API_KEY: 'test-or-key',
+      },
+      fetchers: {
+        google: async () => {
+          throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+        },
+        openrouter: async () => [
+          {
+            id: 'anthropic/claude-opus-5.6',
+            label: 'Claude Opus 5.6',
+            provider: 'openrouter',
+            apiModel: 'anthropic/claude-opus-5.6',
+          },
+          {
+            id: 'google/gemini-4-neon',
+            label: 'Gemini 4 Neon',
+            provider: 'openrouter',
+            apiModel: 'google/gemini-4-neon',
+          },
+        ],
+      },
+    });
+
+    expect(res.models.filter((m) => m.provider === 'openrouter').map((m) => m.id)).toEqual([
+      'anthropic/claude-opus-5.6',
+    ]);
+    expect(res.models.find((m) => m.id === 'gemini-4-neon')?.provider).toBe(
+      'google'
+    );
+  });
 });

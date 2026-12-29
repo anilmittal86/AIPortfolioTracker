@@ -74,16 +74,16 @@ export const PROVIDER_FALLBACK_MODELS: Record<
 > = {
   google: [
     {
+      id: 'gemini-4-neon',
+      label: 'Gemini 4 Neon',
+      provider: 'google',
+      apiModel: 'gemini-4-neon',
+    },
+    {
       id: 'gemini-2.5-pro',
       label: 'Gemini 2.5 Pro',
       provider: 'google',
       apiModel: 'gemini-2.5-pro',
-    },
-    {
-      id: 'gemini-2.5-flash',
-      label: 'Gemini 2.5 Flash',
-      provider: 'google',
-      apiModel: 'gemini-2.5-flash',
     },
   ],
   anthropic: [
