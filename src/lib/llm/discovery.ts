@@ -17,23 +17,46 @@ import {
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 4500;
 const MAX_MODELS_PER_PROVIDER = 6;
-const MAX_OPENROUTER_MODELS = 6;
+const MAX_OPENROUTER_MODELS = 11;
 const MIN_OUTPUT_TOKENS = 8192;
 
 const NON_TEXT_OR_LOW_TIER_REGEX =
   /(embedding|imagen|veo|sora|tts|speech|native-audio|audio|whisper|transcribe|realtime|live|aqa|bisociate|robotics|computer-use|learnlm|customtools|nano-banana|-image\b|\bimage\b|video|flash-lite|-lite\b|-nano\b|-mini\b|haiku|gemma|moderation|rerank|guard|shield)/i;
 
-const PREFERRED_OPENROUTER_SLUGS: readonly string[] = [
-  'google/gemini-2.5-pro',
-  'google/gemini-2.5-flash',
-  'anthropic/claude-sonnet-4',
-  'anthropic/claude-opus-4',
-  'openai/gpt-4.1',
-  'openai/o3',
-  'openai/gpt-4o',
-  'deepseek/deepseek-r1',
-  'x-ai/grok-4',
+// Curated Artificial Analysis Intelligence Index top publicly-available API models (highest score first).
+export const FRONTIER_OPENROUTER_MODELS: ReadonlyArray<{
+  id: string;
+  label: string;
+}> = [
+  { id: 'anthropic/claude-opus-5.6', label: 'Claude Opus 5.6' },
+  { id: 'anthropic/claude-fable-5.2', label: 'Claude Fable 5.2' },
+  { id: 'openai/gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+  { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon' },
+  { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+  { id: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash' },
+  { id: 'qwen/qwen4-max', label: 'Qwen4 Max' },
+  { id: 'mistralai/mistral-5-flash', label: 'Mistral 5 Flash' },
+  { id: 'amazon/ergo-1.0', label: 'Amazon Ergo' },
+  { id: 'x-ai/grok-4.7', label: 'Grok 4.7' },
 ];
+
+const FRONTIER_GOOGLE_MODEL_IDS: readonly string[] = ['gemini-4-neon'];
+
+const INTELLIGENCE_RANK_BY_ID = new Map<string, number>([
+  ['anthropic/claude-opus-5.6', 0],
+  ['anthropic/claude-fable-5.2', 1],
+  ['openai/gpt-6.3-astra', 2],
+  ['gemini-4-neon', 3],
+  ['google/gemini-4-neon', 3],
+  ['openai/gpt-6.2-sol', 4],
+  ['moonshotai/kimi-k3.1-pro', 5],
+  ['deepseek/deepseek-v4.1-flash-1214', 6],
+  ['qwen/qwen4-max', 7],
+  ['mistralai/mistral-5-flash', 8],
+  ['amazon/ergo-1.0', 9],
+  ['x-ai/grok-4.7', 10],
+]);
 
 export type EnvRecord = Record<string, string | undefined>;
 
@@ -213,7 +236,17 @@ export function selectGoogleModels(
         scoreGoogleModel(a.id, preferredId) || a.id.localeCompare(b.id)
   );
 
-  return sorted.slice(0, limit);
+  // When our curated frontier Google model is available, show only it (plus any explicit GEMINI_MODEL_ID pin).
+  const curated = sorted.filter(
+    (m) =>
+      FRONTIER_GOOGLE_MODEL_IDS.includes(m.id.toLowerCase()) ||
+      (preferredId && m.id === preferredId)
+  );
+  if (curated.length > 0) {
+    return curated.slice(0, limit);
+  }
+
+  return sorted.slice(0, Math.min(2, limit));
 }
 
 export async function fetchGoogleModels(
@@ -410,28 +443,15 @@ export async function fetchOpenRouterModels(
   }
 
   const selected: ModelPreset[] = [];
-  const toOpenRouterPreset = (id: string, name?: string): ModelPreset => {
-    const cleanName = (name ?? id).replace(/\s*\(OpenRouter\)$/i, '').trim();
-    return {
-      id,
-      label: `${cleanName} (OpenRouter)`,
-      provider: 'openrouter',
-      apiModel: id,
-    };
-  };
-
-  for (const slug of PREFERRED_OPENROUTER_SLUGS) {
-    const hit = byId.get(slug);
-    if (hit) {
-      selected.push(toOpenRouterPreset(hit.id, hit.name));
+  for (const curated of FRONTIER_OPENROUTER_MODELS) {
+    if (byId.has(curated.id)) {
+      selected.push({
+        id: curated.id,
+        label: curated.label,
+        provider: 'openrouter',
+        apiModel: curated.id,
+      });
     }
-  }
-
-  const flagshipRegex =
-    /^(?:google\/gemini-(?:2\.5|3|4)|anthropic\/claude-(?:sonnet|opus|fable|mythos)-4|openai\/(?:gpt-5|gpt-4\.1|gpt-4o|o3|o4)|deepseek\/deepseek-r1|x-ai\/grok-[34])/i;
-  for (const row of textModels) {
-    if (!row.id || !flagshipRegex.test(row.id)) continue;
-    selected.push(toOpenRouterPreset(row.id, row.name));
   }
 
   return dedupePresets(selected).slice(0, MAX_OPENROUTER_MODELS);
@@ -639,7 +659,21 @@ export async function discoverAvailableModels(options?: {
     )
   );
 
-  const models = dedupePresets(perProvider.flatMap((p) => p.models));
+  const hasDirectGeminiNeon = perProvider.some(
+    (p) =>
+      p.status.provider === 'google' &&
+      p.models.some((m) => m.id.toLowerCase() === 'gemini-4-neon')
+  );
+  const rawModels = perProvider.flatMap((p) =>
+    p.status.provider === 'openrouter' && hasDirectGeminiNeon
+      ? p.models.filter((m) => m.id.toLowerCase() !== 'google/gemini-4-neon')
+      : p.models
+  );
+  const models = dedupePresets(rawModels).sort((a, b) => {
+    const ra = INTELLIGENCE_RANK_BY_ID.get(a.id.toLowerCase()) ?? 999;
+    const rb = INTELLIGENCE_RANK_BY_ID.get(b.id.toLowerCase()) ?? 999;
+    return ra - rb || a.label.localeCompare(b.label);
+  });
   const providerStatus = perProvider.map((p) => p.status);
   const warnings = perProvider
     .map((p) => p.warning)

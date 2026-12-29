@@ -177,5 +177,11 @@
 - [x] Updated `buildActiveListingGuardrail()`, `buildSystemPrompt()`, `generatePortfolioWithLlm()` (`src/lib/llm/router.ts`), and `functions/generatejob.ts` to require 2–4 broad live web searches and emit 2–3 summary bullets before the fenced ```` ```json ```` block when `webSearchEnabled` is true (keeping pure JSON mode when web search is off and during JSON repair), updated `collectGoogleStreamText()` to also recognize `groundingChunks` / `searchEntryPoint`, and added a collapsible **"View N search queries"** list in `src/components/admin-client.tsx`
 - [x] Updated prompt assertions in `src/lib/llm/router.test.ts` and `src/lib/portfolios/export-excel.test.ts`; verified `typecheck`, `lint`, `test`, and `build`
 
+## Curated Frontier Intelligence Index Models & OpenRouter High Reasoning [COMPLETE]
+- [x] Curated `FRONTIER_OPENROUTER_MODELS` (`src/lib/llm/discovery.ts`) and `PROVIDER_FALLBACK_MODELS.openrouter` (`src/lib/llm/models.ts`) strictly to the 11 publicly-available Artificial Analysis Intelligence Index models verified live on OpenRouter (`Claude Opus 5.6`, `Claude Fable 5.2`, `GPT-6.3 Astra`, `Gemini 4 Neon`, `GPT-6.2 Sol`, `Kimi K3.1 Pro`, `DeepSeek V4.1 Flash`, `Qwen4 Max`, `Mistral 5 Flash`, `Amazon Ergo`, `Grok 4.7`; Meta `Muse Wonder Full` skipped — no public API)
+- [x] Restricted direct Google discovery (`selectGoogleModels`) to `gemini-4-neon` (plus `GEMINI_MODEL_ID` pin if set), automatically deduped `google/gemini-4-neon` from OpenRouter when direct Google is active, and sorted combined models in exact Intelligence Index rank order
+- [x] Upgraded OpenRouter streaming in `src/lib/llm/router.ts` to send `reasoning: { effort: 'high' }` and `max_tokens: 32768` on primary pass (skipping `reasoning` on `amazon/ergo-1.0` and falling back gracefully on HTTP 400), and count `delta.reasoning` / `delta.reasoning_content` as thought chunks for live telemetry and idle-watchdog resets
+- [x] Verified live against `.env.local` `OPENROUTER_API_KEY` (`11/11` models matched), updated `src/lib/llm/discovery.test.ts`, and passed `npm run typecheck`, `npm run lint`, `npm test` (`18` test files, `73` tests passed), and `npm run build`
+
 ### Next Concrete Step
-- Run a new job on `/admin` with **Web search** enabled to verify live `search_queries_count > 0` and expandable search queries in **Active & Recent Jobs**.
+- Ensure `OPENROUTER_API_KEY` is added in Vercel Project Settings → Environment Variables (Production) and redeploy/refresh `/admin` → click **Recheck keys** to see all 11 frontier models in rank order.

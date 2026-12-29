@@ -30,7 +30,7 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     expect(googleFetcher).not.toHaveBeenCalled();
   });
 
-  it('queries only providers whose API keys exist and returns their live models', async () => {
+  it('queries only providers whose API keys exist, ranks by Intelligence Index, and dedupes Gemini 4 Neon when direct Google is active', async () => {
     const env = {
       GEMINI_API_KEY: 'test-gemini-key',
       OPENROUTER_API_KEY: 'test-or-key',
@@ -38,19 +38,31 @@ describe('LLM Model Discovery by Configured API Keys', () => {
 
     const googleFetcher = vi.fn(async () => [
       {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro',
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
         provider: 'google' as const,
-        apiModel: 'gemini-2.5-pro',
+        apiModel: 'gemini-4-neon',
       },
     ]);
     const anthropicFetcher = vi.fn(async () => []);
     const openrouterFetcher = vi.fn(async () => [
       {
-        id: 'anthropic/claude-sonnet-4',
-        label: 'Claude Sonnet 4 (OpenRouter)',
+        id: 'anthropic/claude-opus-5.6',
+        label: 'Claude Opus 5.6',
         provider: 'openrouter' as const,
-        apiModel: 'anthropic/claude-sonnet-4',
+        apiModel: 'anthropic/claude-opus-5.6',
+      },
+      {
+        id: 'google/gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        provider: 'openrouter' as const,
+        apiModel: 'google/gemini-4-neon',
+      },
+      {
+        id: 'openai/gpt-6.3-astra',
+        label: 'GPT-6.3 Astra',
+        provider: 'openrouter' as const,
+        apiModel: 'openai/gpt-6.3-astra',
       },
     ]);
     const openaiFetcher = vi.fn(async () => []);
@@ -76,15 +88,16 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     expect(res.providerStatus[1]).toMatchObject({
       provider: 'openrouter',
       ok: true,
-      modelCount: 1,
+      modelCount: 3,
     });
     expect(googleFetcher).toHaveBeenCalledTimes(1);
     expect(openrouterFetcher).toHaveBeenCalledTimes(1);
     expect(anthropicFetcher).not.toHaveBeenCalled();
     expect(openaiFetcher).not.toHaveBeenCalled();
     expect(res.models.map((m) => m.id)).toEqual([
-      'gemini-2.5-pro',
-      'anthropic/claude-sonnet-4',
+      'anthropic/claude-opus-5.6',
+      'openai/gpt-6.3-astra',
+      'gemini-4-neon',
     ]);
     expect(res.warnings).toEqual([]);
   });
@@ -153,7 +166,7 @@ describe('LLM Model Discovery by Configured API Keys', () => {
     expect(res.warnings).toHaveLength(3);
   });
 
-  it('filters and curates OpenRouter text models from live catalog without variant bloat', async () => {
+  it('filters OpenRouter strictly to the curated Intelligence Index frontier allowlist in rank order', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({
@@ -162,25 +175,36 @@ describe('LLM Model Discovery by Configured API Keys', () => {
         json: async () => ({
           data: [
             {
-              id: 'openai/gpt-4.1:free',
-              name: 'GPT-4.1 Free',
+              id: 'anthropic/claude-opus-5.6:batch',
+              name: 'Claude Opus 5.6 (batch)',
               architecture: { modality: 'text->text' },
             },
             {
-              id: 'openai/gpt-4.1',
-              name: 'OpenAI: GPT-4.1',
+              id: 'openai/gpt-6.3-astra',
+              name: 'OpenAI: GPT-6.3 Astra',
               architecture: {
                 modality: 'text+image->text',
                 output_modalities: ['text'],
               },
               supported_parameters: ['tools', 'structured_outputs'],
-              top_provider: { max_completion_tokens: 32768 },
+              top_provider: { max_completion_tokens: 128000 },
             },
             {
-              id: 'openai/gpt-4.1-nano',
-              name: 'OpenAI: GPT-4.1 Nano',
-              architecture: { modality: 'text->text' },
+              id: 'anthropic/claude-opus-5.6',
+              name: 'Anthropic: Claude Opus 5.6',
+              architecture: {
+                modality: 'text+image->text',
+                output_modalities: ['text'],
+              },
               supported_parameters: ['tools', 'structured_outputs'],
+              top_provider: { max_completion_tokens: 128000 },
+            },
+            {
+              id: 'amazon/ergo-1.0',
+              name: 'Amazon Ergo',
+              architecture: { modality: 'text->text', output_modalities: ['text'] },
+              supported_parameters: ['tools', 'structured_outputs'],
+              top_provider: { max_completion_tokens: 131072 },
             },
             {
               id: 'google/gemini-2.5-pro',
@@ -193,15 +217,11 @@ describe('LLM Model Discovery by Configured API Keys', () => {
               top_provider: { max_completion_tokens: 65536 },
             },
             {
-              id: 'google/gemini-2.5-flash-lite',
-              name: 'Google: Gemini 2.5 Flash Lite',
+              id: 'openai/gpt-4.1',
+              name: 'OpenAI: GPT-4.1',
               architecture: { modality: 'text->text' },
-              supported_parameters: ['response_format'],
-            },
-            {
-              id: 'meta-llama/llama-3.2-3b-instruct',
-              name: 'Llama 3.2 3B',
-              architecture: { modality: 'text->text' },
+              supported_parameters: ['tools', 'structured_outputs'],
+              top_provider: { max_completion_tokens: 32768 },
             },
             {
               id: 'black-forest-labs/flux-pro',
@@ -220,9 +240,10 @@ describe('LLM Model Discovery by Configured API Keys', () => {
       OPENROUTER_API_KEY: 'test-openrouter-key',
     });
 
-    expect(models.map((m) => m.id)).toEqual([
-      'google/gemini-2.5-pro',
-      'openai/gpt-4.1',
+    expect(models.map((m) => ({ id: m.id, label: m.label }))).toEqual([
+      { id: 'anthropic/claude-opus-5.6', label: 'Claude Opus 5.6' },
+      { id: 'openai/gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+      { id: 'amazon/ergo-1.0', label: 'Amazon Ergo' },
     ]);
     expect(models[0].provider).toBe('openrouter');
   });
@@ -279,10 +300,7 @@ describe('LLM Model Discovery by Configured API Keys', () => {
       },
     ]);
 
-    expect(selected.map((m) => m.id)).toEqual([
-      'gemini-4-neon',
-      'gemini-2.5-pro',
-    ]);
+    expect(selected.map((m) => m.id)).toEqual(['gemini-4-neon']);
   });
 
   it('filters Anthropic models by structured_outputs, web_search, active lifecycle, and tier', () => {

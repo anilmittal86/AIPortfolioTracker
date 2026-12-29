@@ -639,7 +639,11 @@ export async function collectGoogleStreamText(
 
 export interface OpenAiStreamChunkLike {
   choices?: Array<{
-    delta?: { content?: string | null };
+    delta?: {
+      content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+    };
     finish_reason?: string | null;
   }>;
 }
@@ -654,12 +658,16 @@ export async function collectOpenAiStreamText(
   for await (const chunk of stream) {
     onChunkActivity?.();
     const choice = chunk.choices?.[0];
-    if (choice?.delta?.content) {
-      text += choice.delta.content;
+    const delta = choice?.delta;
+    if (delta?.reasoning || delta?.reasoning_content) {
+      onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+    }
+    if (delta?.content) {
+      text += delta.content;
       onTelemetry?.({
         type: 'chunk',
         isThought: false,
-        textChars: choice.delta.content.length,
+        textChars: delta.content.length,
       });
     }
     if (choice?.finish_reason) {
@@ -1136,38 +1144,64 @@ export async function defaultProviderCaller(
           ? `${input.apiModel}:online`
           : input.apiModel;
 
-      const runChatStream = async (modelName: string) => {
+      const shouldSendOpenRouterReasoning =
+        !input.disableThinking && !/^amazon\/ergo/i.test(input.apiModel);
+
+      const runChatStream = async (
+        modelName: string,
+        useReasoning: boolean
+      ) => {
+        const body: Record<string, unknown> = {
+          model: modelName,
+          stream: true,
+          max_tokens: input.disableThinking ? LLM_OUTPUT_MAX_TOKENS : 32768,
+          ...(useReasoning
+            ? { reasoning: { effort: 'high' } }
+            : { temperature: 0.1 }),
+          messages: [
+            { role: 'system', content: input.systemPrompt },
+            { role: 'user', content: input.userPrompt },
+          ],
+        };
         const stream = await client.chat.completions.create(
-          {
-            model: modelName,
-            stream: true,
-            temperature: 0.1,
-            max_tokens: LLM_OUTPUT_MAX_TOKENS,
-            messages: [
-              { role: 'system', content: input.systemPrompt },
-              { role: 'user', content: input.userPrompt },
-            ],
-          },
+          body as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
           {
             timeout: timeoutMs,
             signal: composeAbortSignal(timeoutMs, combinedSignal),
           }
         );
         return collectOpenAiStreamText(
-          stream,
+          stream as AsyncIterable<OpenAiStreamChunkLike>,
           input.onTelemetry,
           watchdog.reset
         );
       };
 
+      const isReasoningRejectedError = (err: unknown): boolean => {
+        const status = getErrorHttpStatus(err);
+        if (status !== 400) return false;
+        return /reasoning|effort/i.test(formatProviderErrorMessage(err));
+      };
+
       let usedFallbackWithoutOnline = false;
       let assembled;
       try {
-        assembled = await runChatStream(effectiveModel);
+        assembled = await runChatStream(
+          effectiveModel,
+          shouldSendOpenRouterReasoning
+        );
       } catch (err) {
-        if (effectiveModel !== input.apiModel && isOnlineUnsupportedError(err)) {
+        if (shouldSendOpenRouterReasoning && isReasoningRejectedError(err)) {
+          assembled = await runChatStream(effectiveModel, false);
+        } else if (
+          effectiveModel !== input.apiModel &&
+          isOnlineUnsupportedError(err)
+        ) {
           try {
-            assembled = await runChatStream(input.apiModel);
+            assembled = await runChatStream(
+              input.apiModel,
+              shouldSendOpenRouterReasoning
+            );
             usedFallbackWithoutOnline = true;
             input.onNotice?.(
               `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`

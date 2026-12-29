@@ -96,22 +96,22 @@ export const PROVIDER_FALLBACK_MODELS: Record<
   ],
   openrouter: [
     {
-      id: 'google/gemini-2.5-flash',
-      label: 'Gemini 2.5 Flash (OpenRouter)',
+      id: 'anthropic/claude-opus-5.6',
+      label: 'Claude Opus 5.6',
       provider: 'openrouter',
-      apiModel: 'google/gemini-2.5-flash',
+      apiModel: 'anthropic/claude-opus-5.6',
     },
     {
-      id: 'anthropic/claude-sonnet-4',
-      label: 'Claude Sonnet 4 (OpenRouter)',
+      id: 'anthropic/claude-fable-5.2',
+      label: 'Claude Fable 5.2',
       provider: 'openrouter',
-      apiModel: 'anthropic/claude-sonnet-4',
+      apiModel: 'anthropic/claude-fable-5.2',
     },
     {
-      id: 'openai/gpt-4.1',
-      label: 'GPT-4.1 (OpenRouter)',
+      id: 'openai/gpt-6.3-astra',
+      label: 'GPT-6.3 Astra',
       provider: 'openrouter',
-      apiModel: 'openai/gpt-4.1',
+      apiModel: 'openai/gpt-6.3-astra',
     },
   ],
   openai: [
