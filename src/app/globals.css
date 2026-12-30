@@ -10,11 +10,26 @@
 :root {
   --background: #f9f9fb;
   --foreground: #09090b;
+  color-scheme: light;
 }
 
 html.dark {
   --background: #09090b;
   --foreground: #fafafa;
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #ffffff;
+  color: #09090b;
+}
+
+html.dark select,
+html.dark select option,
+html.dark select optgroup {
+  background-color: #18181b;
+  color: #f4f4f5;
 }
 
 body {

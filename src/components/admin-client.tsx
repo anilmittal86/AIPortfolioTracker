@@ -1347,6 +1347,8 @@ export function AdminClient({
         setGroupManageError(body.error ?? 'Failed to reassign portfolio group.');
         return;
       }
+      const prevPortfolio = portfolios.find((p) => p.id === portfolioId);
+      const prevGroupId = prevPortfolio?.prompt_group_id ?? null;
       const nextTitle = resolvedId
         ? (promptGroups.find((g) => g.id === resolvedId)?.display_title ?? null)
         : null;
@@ -1361,6 +1363,19 @@ export function AdminClient({
             : p
         )
       );
+      if (prevGroupId !== resolvedId) {
+        setPromptGroups((prev) =>
+          prev.map((g) => {
+            if (g.id === prevGroupId) {
+              return { ...g, portfolio_count: Math.max(0, g.portfolio_count - 1) };
+            }
+            if (g.id === resolvedId) {
+              return { ...g, portfolio_count: g.portfolio_count + 1 };
+            }
+            return g;
+          })
+        );
+      }
       router.refresh();
     } catch {
       setGroupManageError('Network error while reassigning portfolio group.');
@@ -2247,7 +2262,7 @@ export function AdminClient({
                       id="lock-prompt-group-select"
                       value={lockGroupSelection}
                       onChange={(e) => setLockGroupSelection(e.target.value)}
-                      className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:w-80 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                      className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:w-80 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                     >
                       <option value="NEW">+ Create new prompt group</option>
                       {promptGroups.map((g) => (
@@ -2274,7 +2289,7 @@ export function AdminClient({
                           setLockNewGroupUniverse(e.target.value)
                         }
                         aria-label="New group universe"
-                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:col-span-2 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:col-span-2 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                       >
                         <option value="">No universe label</option>
                         {CANONICAL_UNIVERSE_LABELS.map((u) => (
@@ -2291,7 +2306,7 @@ export function AdminClient({
                           )
                         }
                         aria-label="New group polarity"
-                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                       >
                         <option value="long">Long</option>
                         <option value="bearish_watchlist">
@@ -2607,7 +2622,7 @@ export function AdminClient({
                               setGroupEditUniverse(e.target.value)
                             }
                             aria-label="Prompt group universe"
-                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                           >
                             <option value="">No universe label</option>
                             {CANONICAL_UNIVERSE_LABELS.map((u) => (
@@ -2624,7 +2639,7 @@ export function AdminClient({
                               )
                             }
                             aria-label="Prompt group polarity"
-                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                           >
                             <option value="long">Long</option>
                             <option value="bearish_watchlist">
@@ -2784,7 +2799,7 @@ export function AdminClient({
                               e.target.value
                             )
                           }
-                          className="h-8 max-w-full rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2 text-xs text-zinc-700 focus:border-zinc-900 focus:outline-none disabled:opacity-50 sm:h-7 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300"
+                          className="h-10 max-w-full rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2 text-base text-zinc-700 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none disabled:opacity-50 sm:h-7 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                         >
                           <option value="">Ungrouped</option>
                           {promptGroups.map((g) => (

@@ -94,7 +94,8 @@ export function isLockedRecently(
   const createdMs = new Date(createdAtIso).getTime();
   if (Number.isNaN(createdMs)) return false;
   const ageMs = nowMs - createdMs;
-  return ageMs >= 0 && ageMs <= hours * 3_600_000;
+  // Allow modest client-vs-server clock skew (up to 10 minutes behind)
+  return ageMs >= -600_000 && ageMs <= hours * 3_600_000;
 }
 
 /** Strips redundant vendor suffixes, date tags, and personal age tags from legacy portfolio titles. */

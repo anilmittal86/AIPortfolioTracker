@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Search,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
@@ -232,6 +233,8 @@ export function DashboardClient({
       rows: PortfolioSummaryItem[];
       bestMetric: number | null;
       hasMixedVisibleDates: boolean;
+      visibleMaxStartDate: string;
+      visibleLatestCreatedAt: string;
     }> = [];
 
     for (const group of data.prompt_groups ?? []) {
@@ -297,12 +300,19 @@ export function DashboardClient({
       const dateStats = computeGroupDateStats(
         sortedRows.map((r) => r.t0_price_date)
       );
+      const visibleLatestCreatedAt =
+        sortedRows
+          .map((r) => r.created_at)
+          .sort()
+          .at(-1) ?? '';
 
       out.push({
         group,
         rows: sortedRows,
         bestMetric,
         hasMixedVisibleDates: dateStats.hasMixedStartDates,
+        visibleMaxStartDate: dateStats.maxStartDate ?? '',
+        visibleLatestCreatedAt,
       });
     }
 
@@ -311,9 +321,7 @@ export function DashboardClient({
         const av = a.bestMetric;
         const bv = b.bestMetric;
         if (av === null && bv === null) {
-          return (b.group.max_start_date ?? '').localeCompare(
-            a.group.max_start_date ?? ''
-          );
+          return b.visibleMaxStartDate.localeCompare(a.visibleMaxStartDate);
         }
         if (av === null) return 1;
         if (bv === null) return -1;
@@ -322,26 +330,22 @@ export function DashboardClient({
       }
 
       if (groupSort === 'newest') {
-        const dateCmp = (b.group.max_start_date ?? '').localeCompare(
-          a.group.max_start_date ?? ''
+        const dateCmp = b.visibleMaxStartDate.localeCompare(
+          a.visibleMaxStartDate
         );
         if (dateCmp !== 0) return dateCmp;
-        return (b.group.latest_created_at ?? '').localeCompare(
-          a.group.latest_created_at ?? ''
-        );
+        return b.visibleLatestCreatedAt.localeCompare(a.visibleLatestCreatedAt);
       }
 
       // Default: multi-model comparison groups first, then recent activity / model count
       const multiCmp = Number(b.rows.length > 1) - Number(a.rows.length > 1);
       if (multiCmp !== 0) return multiCmp;
-      const dateCmp = (b.group.max_start_date ?? '').localeCompare(
-        a.group.max_start_date ?? ''
+      const dateCmp = b.visibleMaxStartDate.localeCompare(
+        a.visibleMaxStartDate
       );
       if (dateCmp !== 0) return dateCmp;
       if (b.rows.length !== a.rows.length) return b.rows.length - a.rows.length;
-      return (b.group.latest_created_at ?? '').localeCompare(
-        a.group.latest_created_at ?? ''
-      );
+      return b.visibleLatestCreatedAt.localeCompare(a.visibleLatestCreatedAt);
     });
 
     return out;
@@ -393,6 +397,23 @@ export function DashboardClient({
     (sum, g) => sum + g.rows.length,
     0
   );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    selectedModel !== 'ALL' ||
+    selectedUniverse !== 'ALL';
+
+  const activeModelLabel =
+    selectedModel === 'ALL'
+      ? null
+      : (modelOptions.find((m) => m.id === selectedModel)?.label ??
+        formatDisplayModelName(selectedModel));
+
+  function clearAllFilters() {
+    setSearchQuery('');
+    setSelectedModel('ALL');
+    setSelectedUniverse('ALL');
+  }
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
@@ -537,201 +558,326 @@ export function DashboardClient({
           </div>
         ) : null}
 
-        {/* Compact Filter & Control Bar */}
-        <section
-          aria-label="Leaderboard filters"
-          className="mt-5 rounded-xl border border-zinc-200/80 bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-3.5 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
-        >
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <div className="relative flex-1 sm:flex-initial">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+        {/* Two-Tier Quiet Filter & View Control Bar */}
+        <section aria-label="Leaderboard filters" className="mt-5">
+          {/* Tier 1 — Primary Data Filters (uniform h-9 desktop / h-11 mobile) */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1 sm:min-w-[260px]">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    if (searchQuery) {
                       setSearchQuery('');
+                    } else {
                       e.currentTarget.blur();
                     }
+                  }
+                }}
+                placeholder="Search prompts, models, or tickers..."
+                aria-label="Search prompts, models, or tickers"
+                className="h-11 w-full rounded-lg border border-zinc-200 bg-white pr-9 pl-9 text-base text-zinc-950 placeholder:text-zinc-400 transition-colors focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:text-[13px] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
                   }}
-                  placeholder="Search prompts, models, or tickers..."
-                  aria-label="Search prompts, models, or tickers"
-                  className="h-11 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 pr-3 pl-8 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:w-64 sm:pr-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:bg-zinc-950 dark:focus:ring-zinc-400/15"
-                />
-                {!searchQuery ? (
-                  <kbd
-                    aria-hidden="true"
-                    className="pointer-events-none hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 sm:absolute sm:top-1.5 sm:right-2 sm:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-500"
-                  >
-                    /
-                  </kbd>
-                ) : null}
-              </div>
-
-              <select
-                aria-label="Filter by model"
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
-                className="h-11 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-base text-zinc-900 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-400"
-              >
-                <option value="ALL">
-                  All Models ({data.portfolios.length})
-                </option>
-                {modelOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label} ({opt.count})
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="Filter by universe"
-                value={selectedUniverse}
-                onChange={(e) => setSelectedUniverse(e.target.value)}
-                className="h-11 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-base text-zinc-900 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-400"
-              >
-                <option value="ALL">All Universes</option>
-                {universeOptions.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-              </select>
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 sm:h-6 sm:w-6 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                >
+                  <X aria-hidden="true" className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none hidden rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 sm:absolute sm:top-1/2 sm:right-2.5 sm:inline-flex sm:-translate-y-1/2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-500"
+                >
+                  /
+                </kbd>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-              {/* Return Mode Toggle */}
-              <div
-                role="group"
-                aria-label="Return display mode"
-                className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
-              >
-                <button
-                  type="button"
-                  aria-pressed={returnMode === 'absolute'}
-                  onClick={() => setReturnMode('absolute')}
-                  className={`min-h-[40px] whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 ${
-                    returnMode === 'absolute'
-                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+            <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
+              <div className="relative min-w-0">
+                <select
+                  aria-label="Filter by model"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className={`h-11 w-full appearance-none truncate rounded-lg border pr-8 pl-3 text-base transition-colors focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:w-auto sm:max-w-[240px] sm:text-xs dark:focus:ring-zinc-400/15 ${
+                    selectedModel !== 'ALL'
+                      ? 'border-zinc-400 bg-zinc-50 font-medium text-zinc-950 focus:border-zinc-900 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:bg-zinc-800'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900'
                   }`}
                 >
-                  Absolute
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={returnMode === 'alpha'}
-                  onClick={() => setReturnMode('alpha')}
-                  className={`min-h-[40px] whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 ${
-                    returnMode === 'alpha'
-                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  vs. Nifty 500
-                </button>
+                  <option value="ALL">Model: All</option>
+                  {modelOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label} ({opt.count})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
               </div>
 
-              <select
-                aria-label="Sort prompt groups"
-                value={groupSort}
-                onChange={(e) =>
-                  setGroupSort(e.target.value as GroupSortOption)
-                }
-                className="h-10 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-base text-zinc-900 focus:border-zinc-900 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-100 dark:focus:border-zinc-400"
-              >
-                <option value="most_models">Most Models</option>
-                <option value="best_return">Best Return</option>
-                <option value="newest">Newest</option>
-              </select>
+              <div className="relative min-w-0">
+                <select
+                  aria-label="Filter by universe"
+                  value={selectedUniverse}
+                  onChange={(e) => setSelectedUniverse(e.target.value)}
+                  className={`h-11 w-full appearance-none truncate rounded-lg border pr-8 pl-3 text-base transition-colors focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:w-auto sm:max-w-[210px] sm:text-xs dark:focus:ring-zinc-400/15 ${
+                    selectedUniverse !== 'ALL'
+                      ? 'border-zinc-400 bg-zinc-50 font-medium text-zinc-950 focus:border-zinc-900 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:bg-zinc-800'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900'
+                  }`}
+                >
+                  <option value="ALL">Universe: All</option>
+                  {universeOptions.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
+              </div>
+            </div>
+          </div>
 
-              {visibleGroups.length > 0 ? (
+          {/* Tier 2 — Status & View-Mode Sub-Bar (secondary controls + hairline divider) */}
+          <div className="mt-2.5 flex flex-col gap-2.5 border-b border-zinc-200/80 pb-3 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800/80">
+            {/* Left: Result count + active filter chips + Reset */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+              <p className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                {visibleGroups.length} prompt group
+                {visibleGroups.length === 1 ? '' : 's'} ·{' '}
+                {totalVisiblePortfolios} portfolio
+                {totalVisiblePortfolios === 1 ? '' : 's'}
+              </p>
+
+              {activeModelLabel ? (
                 <button
                   type="button"
-                  onClick={toggleAllGroups}
-                  className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:text-zinc-950 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  onClick={() => setSelectedModel('ALL')}
+                  aria-label={`Remove model filter ${activeModelLabel}`}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
                 >
-                  {allExpanded ? 'Collapse all' : 'Expand all'}
+                  <span className="max-w-[140px] truncate">
+                    {activeModelLabel}
+                  </span>
+                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
+                </button>
+              ) : null}
+
+              {selectedUniverse !== 'ALL' ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedUniverse('ALL')}
+                  aria-label={`Remove universe filter ${selectedUniverse}`}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
+                >
+                  <span>{selectedUniverse}</span>
+                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
+                </button>
+              ) : null}
+
+              {searchQuery.trim().length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Remove search filter"
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
+                >
+                  <span className="max-w-[120px] truncate">
+                    &ldquo;{searchQuery.trim()}&rdquo;
+                  </span>
+                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
+                </button>
+              ) : null}
+
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="inline-flex h-6 items-center px-1 text-xs font-medium text-zinc-500 underline underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+                >
+                  Reset
                 </button>
               ) : null}
             </div>
-          </div>
 
-          {/* Mobile Window Switcher */}
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-100 pt-2.5 sm:hidden dark:border-zinc-800/80">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-              Window
-            </span>
-            <div
-              role="group"
-              aria-label="Return window"
-              className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
-            >
-              {(
-                [
-                  { key: 'itd', label: 'Inception' },
-                  { key: '3m', label: '3M' },
-                  { key: '6m', label: '6M' },
-                  { key: '1y', label: '1Y' },
-                ] as const
-              ).map((w) => (
-                <button
-                  key={w.key}
-                  type="button"
-                  aria-pressed={mobileWindow === w.key}
-                  onClick={() => setMobileWindow(w.key)}
-                  className={`min-h-[38px] rounded-md px-2.5 py-1 text-xs transition-all ${
-                    mobileWindow === w.key
-                      ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
-                  }`}
+            {/* Right: Pure view-mode controls (stable right edge — no horizontal shift) */}
+            <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+              {/* Row A on mobile: Return Mode + Mobile Window switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                <div
+                  role="group"
+                  aria-label="Return display mode"
+                  className="inline-flex h-9 items-center rounded-lg bg-zinc-100 p-0.5 sm:h-8 dark:bg-zinc-800/80"
                 >
-                  {w.label}
-                </button>
-              ))}
+                  <button
+                    type="button"
+                    aria-pressed={returnMode === 'absolute'}
+                    onClick={() => setReturnMode('absolute')}
+                    className={`inline-flex h-8 items-center whitespace-nowrap rounded-md px-2.5 text-xs transition-all sm:h-7 ${
+                      returnMode === 'absolute'
+                        ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    Absolute
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={returnMode === 'alpha'}
+                    onClick={() => setReturnMode('alpha')}
+                    className={`inline-flex h-8 items-center whitespace-nowrap rounded-md px-2.5 text-xs transition-all sm:h-7 ${
+                      returnMode === 'alpha'
+                        ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    vs. Nifty 500
+                  </button>
+                </div>
+
+                {/* Mobile Window Switcher (< 640px) */}
+                <div
+                  role="group"
+                  aria-label="Return window"
+                  className="inline-flex h-9 items-center rounded-lg bg-zinc-100 p-0.5 sm:hidden dark:bg-zinc-800/80"
+                >
+                  {(
+                    [
+                      { key: 'itd', label: 'ITD' },
+                      { key: '3m', label: '3M' },
+                      { key: '6m', label: '6M' },
+                      { key: '1y', label: '1Y' },
+                    ] as const
+                  ).map((w) => (
+                    <button
+                      key={w.key}
+                      type="button"
+                      aria-label={w.key === 'itd' ? 'Inception' : w.label}
+                      aria-pressed={mobileWindow === w.key}
+                      onClick={() => setMobileWindow(w.key)}
+                      className={`inline-flex h-8 items-center rounded-md px-2 text-xs transition-all ${
+                        mobileWindow === w.key
+                          ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                          : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Row B on mobile / inline on desktop: Ghost Sort + divider + Collapse/Expand */}
+              <div className="flex items-center justify-between gap-2 sm:justify-end sm:gap-2">
+                <div className="relative">
+                  <select
+                    aria-label="Sort prompt groups"
+                    value={groupSort}
+                    onChange={(e) =>
+                      setGroupSort(e.target.value as GroupSortOption)
+                    }
+                    className="h-8 appearance-none rounded-lg border border-transparent bg-transparent pr-6 pl-2 text-base font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-50 dark:focus:border-zinc-700 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
+                  >
+                    <option value="most_models">Sort: Most Models</option>
+                    <option value="best_return">Sort: Best Return</option>
+                    <option value="newest">Sort: Newest</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-1.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                  />
+                </div>
+
+                {visibleGroups.length > 0 ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="hidden h-3.5 w-px bg-zinc-200 sm:block dark:bg-zinc-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={toggleAllGroups}
+                      className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+                    >
+                      {allExpanded ? 'Collapse all' : 'Expand all'}
+                    </button>
+                  </>
+                ) : null}
+              </div>
             </div>
           </div>
-        </section>
 
-        {/* Result summary */}
-        <div className="mt-3 flex items-center justify-between px-1 text-xs text-zinc-500 dark:text-zinc-400">
-          <p className="font-mono tabular-nums">
-            {visibleGroups.length} prompt group
-            {visibleGroups.length === 1 ? '' : 's'} · {totalVisiblePortfolios}{' '}
-            portfolio{totalVisiblePortfolios === 1 ? '' : 's'}
-          </p>
           {returnMode === 'alpha' ? (
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            <p className="mt-2 px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
               Excess return vs. Nifty 500 (^CRSLDX) over each portfolio&apos;s
               exact window
             </p>
           ) : null}
-        </div>
+        </section>
 
         {/* Sticky Shared Column Header Bar (Desktop) */}
         {visibleGroups.length > 0 ? (
           <div
             aria-hidden="true"
-            className={`sticky top-14 z-20 mt-2 hidden rounded-lg border border-zinc-200/80 bg-[#F9F9FB]/95 px-5 py-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 backdrop-blur-md sm:block dark:border-zinc-800/80 dark:bg-zinc-950/90 dark:text-zinc-400`}
+            className="sticky top-14 z-20 mt-3 hidden rounded-lg border border-zinc-200/80 bg-[#F9F9FB]/95 px-5 py-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 backdrop-blur-md sm:block dark:border-zinc-800/80 dark:bg-zinc-950/90 dark:text-zinc-400"
           >
             <div className={DESKTOP_GRID_COLS}>
               <div>Model &amp; Start Date</div>
               <div className="text-right">
-                {returnMode === 'alpha'
-                  ? 'Inception α'
-                  : 'Since Inception'}
+                {returnMode === 'alpha' ? (
+                  <>
+                    Inception <span className="normal-case">α</span>
+                  </>
+                ) : (
+                  'Since Inception'
+                )}
               </div>
               <div className="text-right">
-                {returnMode === 'alpha' ? '3M α' : '3M'}
+                {returnMode === 'alpha' ? (
+                  <>
+                    3M <span className="normal-case">α</span>
+                  </>
+                ) : (
+                  '3M'
+                )}
               </div>
               <div className="text-right">
-                {returnMode === 'alpha' ? '6M α' : '6M'}
+                {returnMode === 'alpha' ? (
+                  <>
+                    6M <span className="normal-case">α</span>
+                  </>
+                ) : (
+                  '6M'
+                )}
               </div>
               <div className="text-right">
-                {returnMode === 'alpha' ? '1Y α' : '1Y'}
+                {returnMode === 'alpha' ? (
+                  <>
+                    1Y <span className="normal-case">α</span>
+                  </>
+                ) : (
+                  '1Y'
+                )}
               </div>
               <div />
             </div>
@@ -820,7 +966,7 @@ export function DashboardClient({
                         </p>
                       </button>
 
-                      <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+                      <div className="flex shrink-0 items-center justify-end gap-2">
                         <button
                           type="button"
                           aria-expanded={isPromptOpen}
@@ -903,7 +1049,7 @@ export function DashboardClient({
                                       {p.display_model_name}
                                     </span>
                                     {isNew ? (
-                                      <span className="shrink-0 rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-zinc-100 dark:text-zinc-950">
+                                      <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-500/30">
                                         New
                                       </span>
                                     ) : null}
@@ -998,7 +1144,7 @@ export function DashboardClient({
                                         {providerMeta.label}
                                       </span>
                                       {isNew ? (
-                                        <span className="shrink-0 rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-zinc-100 dark:text-zinc-950">
+                                        <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-500/30">
                                           New
                                         </span>
                                       ) : null}

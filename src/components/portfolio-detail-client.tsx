@@ -294,7 +294,8 @@ export function PortfolioDetailClient({
                       }`}
                     />
                     <span className="whitespace-nowrap">
-                      {peer.display_model_name}
+                      {peer.display_model_name ??
+                        formatDisplayModelName(peer.model_id)}
                     </span>
                     <span
                       className={`font-mono text-[11px] tabular-nums ${
