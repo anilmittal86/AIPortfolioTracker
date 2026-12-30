@@ -18,6 +18,7 @@ import {
   returnColorClass,
 } from '@/lib/format';
 import {
+  formatDisplayModelName,
   getModelProviderMeta,
   normalizeModelFilterKey,
 } from '@/lib/llm/display';
@@ -211,10 +212,16 @@ export function DashboardClient({
       if (!id) continue;
       const hit = map.get(id);
       if (hit) hit.count += 1;
-      else map.set(id, { id, label: p.display_model_name, count: 1 });
+      else {
+        map.set(id, {
+          id,
+          label: p.display_model_name ?? formatDisplayModelName(p.model_id),
+          count: 1,
+        });
+      }
     }
     return Array.from(map.values()).sort((a, b) =>
-      a.label.localeCompare(b.label)
+      (a.label ?? '').localeCompare(b.label ?? '')
     );
   }, [data.available_model_options, data.portfolios]);
 
@@ -250,7 +257,9 @@ export function DashboardClient({
         return (
           p.title.toLowerCase().includes(q) ||
           p.prompt_text.toLowerCase().includes(q) ||
-          p.display_model_name.toLowerCase().includes(q) ||
+          (p.display_model_name ?? formatDisplayModelName(p.model_id))
+            .toLowerCase()
+            .includes(q) ||
           p.model_id.toLowerCase().includes(q) ||
           (p.holding_symbols ?? []).some((sym) =>
             sym.toLowerCase().includes(q)

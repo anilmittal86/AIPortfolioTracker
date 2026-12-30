@@ -9,7 +9,10 @@ import {
   formatReturnText,
   returnColorClass,
 } from '@/lib/format';
-import { getModelProviderMeta } from '@/lib/llm/display';
+import {
+  formatDisplayModelName,
+  getModelProviderMeta,
+} from '@/lib/llm/display';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 type HoldingSortKey =
@@ -119,6 +122,8 @@ export function PortfolioDetailClient({
   };
 
   const { portfolio, metrics, alpha_metrics, prompt_group } = detail;
+  const displayModelName =
+    portfolio.display_model_name ?? formatDisplayModelName(portfolio.model_id);
   const headingTitle = prompt_group?.display_title ?? portfolio.title;
   const isBearish = prompt_group?.polarity === 'bearish_watchlist';
   const showPeerSwitcher = Boolean(prompt_group && prompt_group.peers.length > 1);
@@ -145,26 +150,27 @@ export function PortfolioDetailClient({
     {
       label: 'Since Inception',
       value: metrics.return_itd,
-      benchmarkValue: alpha_metrics.benchmarkSinceInceptionPct,
-      alphaValue: alpha_metrics.alphaSinceInceptionPct,
+      benchmarkValue:
+        alpha_metrics?.benchmarkSinceInceptionPct ?? metrics.benchmark_itd,
+      alphaValue: alpha_metrics?.alphaSinceInceptionPct ?? null,
     },
     {
       label: '3M',
       value: metrics.return_3m,
-      benchmarkValue: alpha_metrics.benchmark3mPct,
-      alphaValue: alpha_metrics.alpha3mPct,
+      benchmarkValue: alpha_metrics?.benchmark3mPct ?? metrics.benchmark_3m,
+      alphaValue: alpha_metrics?.alpha3mPct ?? null,
     },
     {
       label: '6M',
       value: metrics.return_6m,
-      benchmarkValue: alpha_metrics.benchmark6mPct,
-      alphaValue: alpha_metrics.alpha6mPct,
+      benchmarkValue: alpha_metrics?.benchmark6mPct ?? metrics.benchmark_6m,
+      alphaValue: alpha_metrics?.alpha6mPct ?? null,
     },
     {
       label: '1Y',
       value: metrics.return_1y,
-      benchmarkValue: alpha_metrics.benchmark1yPct,
-      alphaValue: alpha_metrics.alpha1yPct,
+      benchmarkValue: alpha_metrics?.benchmark1yPct ?? metrics.benchmark_1y,
+      alphaValue: alpha_metrics?.alpha1yPct ?? null,
     },
   ];
 
@@ -185,7 +191,7 @@ export function PortfolioDetailClient({
             /
           </span>
           <span className="min-w-0 truncate font-medium text-zinc-700 dark:text-zinc-300">
-            {headingTitle} · {portfolio.display_model_name}
+            {headingTitle} · {displayModelName}
           </span>
         </nav>
 
@@ -233,7 +239,7 @@ export function PortfolioDetailClient({
             <span className="max-w-full truncate rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Model:{' '}
               <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                {portfolio.display_model_name}
+                {displayModelName}
               </span>
             </span>
             {prompt_group?.universe_label ? (
