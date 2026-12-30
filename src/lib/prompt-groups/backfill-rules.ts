@@ -25,7 +25,7 @@ export interface LegacyCohortRule {
 export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   {
     slug: 'nifty-500-garp-25',
-    display_title: 'Nifty 500 GARP · 25 Stocks',
+    display_title: 'Nifty 500 · GARP Quality',
     universe_label: 'Nifty 500',
     target_stock_count: 25,
     polarity: 'long',
@@ -45,7 +45,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'nifty-500-structural-growth-20',
-    display_title: 'Nifty 500 High-Return Structural Growth (3–5 Years)',
+    display_title: 'Nifty 500 · Structural Growth (3–5Y)',
     universe_label: 'Nifty 500',
     target_stock_count: 20,
     polarity: 'long',
@@ -54,7 +54,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'nifty-500-high-momentum-30',
-    display_title: 'Nifty 500 High-Momentum Leaders',
+    display_title: 'Nifty 500 · High-Momentum Leaders',
     universe_label: 'Nifty 500',
     target_stock_count: 30,
     polarity: 'long',
@@ -73,7 +73,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'nifty-500-forensic-red-flags-20',
-    display_title: 'Nifty 500 Forensic Accounting Red Flags',
+    display_title: 'Nifty 500 · Forensic Red Flags',
     universe_label: 'Nifty 500',
     target_stock_count: 20,
     polarity: 'bearish_watchlist',
@@ -83,7 +83,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'nifty-500-5y-diversified-core-growth-50',
-    display_title: '5-Year Horizon Diversified Nifty 500 Core Growth',
+    display_title: 'Nifty 500 · Core Growth (5Y)',
     universe_label: 'Nifty 500',
     target_stock_count: 50,
     polarity: 'long',
@@ -92,7 +92,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'multi-cap-high-growth-low-debt-30',
-    display_title: 'Multi-Cap High-Growth, Low-Debt',
+    display_title: 'Multi-Cap · High-Growth, Low-Debt',
     universe_label: 'Multi-Cap',
     target_stock_count: 30,
     polarity: 'long',
@@ -109,7 +109,7 @@ export const LEGACY_COHORT_RULES: readonly LegacyCohortRule[] = [
   },
   {
     slug: 'nifty-100-large-cap-compounders-15',
-    display_title: 'Nifty 100 Large-Cap Compounders',
+    display_title: 'Nifty 100 · Large-Cap Compounders',
     universe_label: 'Nifty 100',
     target_stock_count: 15,
     polarity: 'long',
