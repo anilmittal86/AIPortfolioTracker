@@ -541,6 +541,15 @@ export function DashboardClient({
                   </li>
                   <li>
                     <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                      Staging &amp; publication:
+                    </span>{' '}
+                    Prompt cohorts are published once multi-model runs are
+                    assembled; single-model or in-progress cohorts may remain
+                    hidden in staging, and visibility is based on cohort
+                    completeness rather than post-hoc returns.
+                  </li>
+                  <li>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-200">
                       Disclaimer:
                     </span>{' '}
                     Published strictly for empirical AI benchmarking and

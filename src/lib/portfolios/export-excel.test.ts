@@ -43,6 +43,7 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         t0_price_date: '2026-12-10',
         initial_capital: 1_000_000,
         is_demo_seed: false,
+        is_hidden: false,
         rejected_symbols: [
           {
             symbol: 'JBCHEPHARM',
@@ -53,6 +54,7 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
           },
         ],
       },
+      is_hidden_view: false,
       metrics: {
         return_1m: null,
         return_3m: null,

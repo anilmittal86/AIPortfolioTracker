@@ -5,6 +5,7 @@ import {
   portfolios,
   promptGroups,
   type PromptGroupPolarity,
+  type PromptGroupVisibility,
 } from '@/db/schema';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
@@ -30,6 +31,7 @@ export interface AdminPromptGroupItem {
   universe_label: string | null;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
+  visibility: PromptGroupVisibility;
   portfolio_count: number;
   created_at: string;
   updated_at: string;
@@ -40,6 +42,7 @@ export interface NewPromptGroupInput {
   universe_label?: string | null;
   target_stock_count?: number | null;
   polarity?: PromptGroupPolarity;
+  initialVisibility?: PromptGroupVisibility;
   canonical_prompt?: string;
 }
 
@@ -115,6 +118,9 @@ export async function resolveOrCreatePromptGroupForLock(
   const polarity: PromptGroupPolarity =
     params.new_group?.polarity ??
     inferPromptPolarity(canonicalPrompt, displayTitle);
+  // Default newly created groups to 'hidden' so multi-model cohorts can be staged privately.
+  const visibility: PromptGroupVisibility =
+    params.new_group?.initialVisibility ?? 'hidden';
 
   const slug = await generateUniqueGroupSlug(executor, displayTitle);
   const [created] = await executor
@@ -127,6 +133,7 @@ export async function resolveOrCreatePromptGroupForLock(
       universe_label: universeLabel,
       target_stock_count: targetStockCount,
       polarity,
+      visibility,
     })
     .returning({ id: promptGroups.id });
 
@@ -166,6 +173,7 @@ export async function listAdminPromptGroups(
     universe_label: g.universe_label,
     target_stock_count: g.target_stock_count,
     polarity: g.polarity,
+    visibility: g.visibility,
     portfolio_count: countMap.get(g.id) ?? 0,
     created_at: g.created_at.toISOString(),
     updated_at: g.updated_at.toISOString(),
@@ -187,6 +195,7 @@ export async function updatePromptGroupById(
     universe_label?: string | null;
     target_stock_count?: number | null;
     polarity?: PromptGroupPolarity;
+    visibility?: PromptGroupVisibility;
     canonical_prompt?: string;
   }
 ): Promise<AdminPromptGroupItem | null> {
@@ -212,6 +221,9 @@ export async function updatePromptGroupById(
   }
   if (patch.polarity !== undefined) {
     updateValues.polarity = patch.polarity;
+  }
+  if (patch.visibility !== undefined) {
+    updateValues.visibility = patch.visibility;
   }
   if (patch.canonical_prompt !== undefined) {
     const trimmedPrompt = patch.canonical_prompt.trim();
@@ -252,6 +264,7 @@ export async function updatePromptGroupById(
     universe_label: updated.universe_label,
     target_stock_count: updated.target_stock_count,
     polarity: updated.polarity,
+    visibility: updated.visibility,
     portfolio_count: Number(countRow?.count ?? 0),
     created_at: updated.created_at.toISOString(),
     updated_at: updated.updated_at.toISOString(),
@@ -286,6 +299,28 @@ export async function reassignPortfolioPromptGroup(
       id: portfolios.id,
       slug: portfolios.slug,
       prompt_group_id: portfolios.prompt_group_id,
+    });
+
+  return updated ?? null;
+}
+
+export async function updatePortfolioVisibility(
+  db: AnyPgDb,
+  portfolioId: string,
+  isHidden: boolean
+): Promise<{
+  id: string;
+  slug: string;
+  is_hidden: boolean;
+} | null> {
+  const [updated] = await db
+    .update(portfolios)
+    .set({ is_hidden: isHidden })
+    .where(eq(portfolios.id, portfolioId))
+    .returning({
+      id: portfolios.id,
+      slug: portfolios.slug,
+      is_hidden: portfolios.is_hidden,
     });
 
   return updated ?? null;

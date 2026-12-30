@@ -57,11 +57,13 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     universe_label TEXT,
     target_stock_count INTEGER,
     polarity TEXT NOT NULL DEFAULT 'long',
+    visibility TEXT NOT NULL DEFAULT 'public',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_universe ON prompt_groups (universe_label)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_polarity ON prompt_groups (polarity)`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_visibility ON prompt_groups (visibility)`,
   `CREATE TABLE IF NOT EXISTS portfolios (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug TEXT NOT NULL UNIQUE,
@@ -77,7 +79,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     t0_price_date DATE NOT NULL,
     initial_capital NUMERIC(14, 2) NOT NULL DEFAULT 1000000.00,
     rejected_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-    is_demo_seed BOOLEAN NOT NULL DEFAULT FALSE
+    is_demo_seed BOOLEAN NOT NULL DEFAULT FALSE,
+    is_hidden BOOLEAN NOT NULL DEFAULT FALSE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,

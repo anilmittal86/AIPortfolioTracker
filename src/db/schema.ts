@@ -48,6 +48,9 @@ export type GenerationJobStatus = (typeof GENERATION_JOB_STATUSES)[number];
 export const PROMPT_GROUP_POLARITIES = ['long', 'bearish_watchlist'] as const;
 export type PromptGroupPolarity = (typeof PROMPT_GROUP_POLARITIES)[number];
 
+export const PROMPT_GROUP_VISIBILITIES = ['public', 'hidden'] as const;
+export type PromptGroupVisibility = (typeof PROMPT_GROUP_VISIBILITIES)[number];
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
@@ -79,6 +82,9 @@ export const promptGroups = pgTable(
     polarity: text('polarity', { enum: PROMPT_GROUP_POLARITIES })
       .notNull()
       .default('long'),
+    visibility: text('visibility', { enum: PROMPT_GROUP_VISIBILITIES })
+      .notNull()
+      .default('public'),
     created_at: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -89,6 +95,7 @@ export const promptGroups = pgTable(
   (table) => [
     index('idx_prompt_groups_universe').on(table.universe_label),
     index('idx_prompt_groups_polarity').on(table.polarity),
+    index('idx_prompt_groups_visibility').on(table.visibility),
   ]
 );
 
@@ -121,6 +128,7 @@ export const portfolios = pgTable(
       .notNull()
       .default([]),
     is_demo_seed: boolean('is_demo_seed').notNull().default(false),
+    is_hidden: boolean('is_hidden').notNull().default(false),
   },
   (table) => [
     index('idx_portfolios_model_id').on(table.model_id),

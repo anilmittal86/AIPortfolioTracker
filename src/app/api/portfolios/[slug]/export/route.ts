@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
-import { getCachedPortfolioDetail } from '@/lib/portfolios/cached';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  verifyAdminSessionToken,
+} from '@/lib/auth/admin';
+import { getCachedPortfolioDetailWithFallback } from '@/lib/portfolios/cached';
 import { buildPortfolioWorkbookBuffer } from '@/lib/portfolios/export-excel';
 import { getPortfolioDetail } from '@/lib/portfolios/service';
 
@@ -19,14 +23,17 @@ function buildSafeFilename(slug: string, asOfDate: string | null): string {
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
   try {
     const { slug } = await context.params;
-    const detail =
-      (await getCachedPortfolioDetail(slug)) ??
-      (await getPortfolioDetail(getDb(), slug));
+    const isAdmin = await verifyAdminSessionToken(
+      request.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value
+    );
+    const detail = isAdmin
+      ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
+      : await getCachedPortfolioDetailWithFallback(slug);
 
     if (!detail) {
       return NextResponse.json(

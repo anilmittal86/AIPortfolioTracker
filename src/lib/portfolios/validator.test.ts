@@ -165,14 +165,21 @@ describe('Portfolio Validator & Lifecycle Service', () => {
     });
     expect(syncOut.portfoliosUpdated).toBe(1);
 
-    const detail = await getPortfolioDetail(db, locked.slug);
+    // Newly locked group defaults to 'hidden', yet daily EOD sync still updates its NAV.
+    expect(await getPortfolioDetail(db, locked.slug)).toBeNull();
+    expect((await listPortfoliosSummary(db)).portfolios).toHaveLength(0);
+
+    const detail = await getPortfolioDetail(db, locked.slug, {
+      includeHidden: true,
+    });
     expect(detail).not.toBeNull();
+    expect(detail!.is_hidden_view).toBe(true);
     // 75% * +10% (CDSL) + 25% * +5% (NEWIPO) = +8.75%
     expect(detail!.metrics.return_itd).toBeCloseTo(8.75, 2);
     // Nifty 500 (^CRSLDX) moved +1.00%
     expect(detail!.metrics.benchmark_itd).toBeCloseTo(1.0, 2);
 
-    const listRes = await listPortfoliosSummary(db);
+    const listRes = await listPortfoliosSummary(db, { includeHidden: true });
     expect(listRes.portfolios).toHaveLength(1);
     expect(listRes.latest_eod_date).toBe('2026-12-11');
 
@@ -335,7 +342,9 @@ describe('Portfolio Validator & Lifecycle Service', () => {
       'Nifty IT Compounders · Live Track'
     );
     expect(renamed?.title).toBe('Nifty IT Compounders · Live Track');
-    const afterRename = await getPortfolioDetail(db, locked.slug);
+    const afterRename = await getPortfolioDetail(db, locked.slug, {
+      includeHidden: true,
+    });
     expect(afterRename?.portfolio.title).toBe(
       'Nifty IT Compounders · Live Track'
     );

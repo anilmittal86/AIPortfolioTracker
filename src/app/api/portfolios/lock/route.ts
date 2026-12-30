@@ -4,6 +4,7 @@ import { getDb } from '@/db';
 import {
   GENERATION_MODES,
   PROMPT_GROUP_POLARITIES,
+  PROMPT_GROUP_VISIBILITIES,
   REJECTION_REASON_CODES,
 } from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
@@ -47,6 +48,7 @@ const lockRequestSchema = z
     web_search_enabled: z.boolean().default(true),
     generation_mode: z.enum(GENERATION_MODES),
     prompt_group_id: z.string().uuid().optional().nullable(),
+    initialVisibility: z.enum(PROMPT_GROUP_VISIBILITIES).optional(),
     new_prompt_group: z
       .object({
         display_title: z.string().trim().min(1).max(160),
@@ -59,6 +61,7 @@ const lockRequestSchema = z
           .optional()
           .nullable(),
         polarity: z.enum(PROMPT_GROUP_POLARITIES).optional(),
+        initialVisibility: z.enum(PROMPT_GROUP_VISIBILITIES).optional(),
       })
       .optional()
       .nullable(),
@@ -181,9 +184,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    const newGroupPayload = parsed.data.new_prompt_group
+      ? {
+          ...parsed.data.new_prompt_group,
+          initialVisibility:
+            parsed.data.new_prompt_group.initialVisibility ??
+            parsed.data.initialVisibility ??
+            'hidden',
+        }
+      : parsed.data.prompt_group_id
+        ? null
+        : {
+            display_title: preview.title,
+            initialVisibility: parsed.data.initialVisibility ?? 'hidden',
+          };
+
     const locked = await lockValidatedPortfolio(db, preview, {
       prompt_group_id: parsed.data.prompt_group_id ?? null,
-      new_prompt_group: parsed.data.new_prompt_group ?? null,
+      new_prompt_group: newGroupPayload,
     });
     if (idempotencyKey) {
       recentLockKeys.set(idempotencyKey, {

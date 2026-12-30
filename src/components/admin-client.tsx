@@ -41,6 +41,7 @@ import type { AdminPromptGroupItem } from '@/lib/prompt-groups/server';
 import type { AdminPromptSubmissionItem } from '@/lib/submissions/service';
 import type {
   PromptGroupPolarity,
+  PromptGroupVisibility,
   PromptSubmissionStatus,
   RejectedSymbolAudit,
 } from '@/db/schema';
@@ -165,6 +166,17 @@ export function AdminClient({
   const [lockNewGroupUniverse, setLockNewGroupUniverse] = useState('');
   const [lockNewGroupPolarity, setLockNewGroupPolarity] =
     useState<PromptGroupPolarity>('long');
+  const [lockNewGroupVisibility, setLockNewGroupVisibility] =
+    useState<PromptGroupVisibility>('hidden');
+  const [visibilityFilter, setVisibilityFilter] = useState<
+    'all' | PromptGroupVisibility
+  >('all');
+  const [togglingGroupVisibilityId, setTogglingGroupVisibilityId] = useState<
+    string | null
+  >(null);
+  const [togglingPortfolioVisibilityId, setTogglingPortfolioVisibilityId] =
+    useState<string | null>(null);
+  const [visibilityNotice, setVisibilityNotice] = useState<string | null>(null);
   const [reassigningPortfolioId, setReassigningPortfolioId] = useState<
     string | null
   >(null);
@@ -902,6 +914,8 @@ export function AdminClient({
           generation_mode: p.generation_mode,
           prompt_group_id:
             lockGroupSelection !== 'NEW' ? lockGroupSelection : null,
+          initialVisibility:
+            lockGroupSelection === 'NEW' ? lockNewGroupVisibility : undefined,
           new_prompt_group:
             lockGroupSelection === 'NEW'
               ? {
@@ -910,6 +924,7 @@ export function AdminClient({
                     cleanGroupDisplayTitle(p.title, p.prompt_text),
                   universe_label: lockNewGroupUniverse.trim() || null,
                   polarity: lockNewGroupPolarity,
+                  initialVisibility: lockNewGroupVisibility,
                 }
               : null,
           t0_price_date: p.t0_price_date,
@@ -1226,6 +1241,43 @@ export function AdminClient({
     [portfolios]
   );
 
+  const groupVisibilityById = useMemo(
+    () => new Map(promptGroups.map((g) => [g.id, g.visibility])),
+    [promptGroups]
+  );
+
+  const visibilityCounts = useMemo(() => {
+    const publicGroups = promptGroups.filter(
+      (g) => g.visibility === 'public'
+    ).length;
+    const hiddenGroups = promptGroups.filter(
+      (g) => g.visibility === 'hidden'
+    ).length;
+    return {
+      allGroups: promptGroups.length,
+      publicGroups,
+      hiddenGroups,
+    };
+  }, [promptGroups]);
+
+  const filteredPromptGroups = useMemo(() => {
+    if (visibilityFilter === 'all') return promptGroups;
+    return promptGroups.filter((g) => g.visibility === visibilityFilter);
+  }, [promptGroups, visibilityFilter]);
+
+  const filteredPortfolios = useMemo(() => {
+    if (visibilityFilter === 'all') return portfolios;
+    return portfolios.filter((p) => {
+      const parentVis = p.prompt_group_id
+        ? (groupVisibilityById.get(p.prompt_group_id) ?? 'public')
+        : 'public';
+      const effectivelyHidden = p.is_hidden || parentVis === 'hidden';
+      return visibilityFilter === 'hidden'
+        ? effectivelyHidden
+        : !effectivelyHidden;
+    });
+  }, [portfolios, groupVisibilityById, visibilityFilter]);
+
   const { visibleJobs, finishedJobsCount, hiddenFinishedJobsCount } =
     useMemo(() => {
       const active = jobs.filter((j) => isActiveJobStatus(j.status));
@@ -1273,8 +1325,92 @@ export function AdminClient({
           activePreview.preview.title
         )
       );
+      setLockNewGroupVisibility('hidden');
     }
   }, [activePreview, promptGroups]);
+
+  async function handleToggleGroupVisibility(
+    groupId: string,
+    nextVisibility: PromptGroupVisibility
+  ) {
+    if (togglingGroupVisibilityId) return;
+    setTogglingGroupVisibilityId(groupId);
+    setGroupManageError(null);
+    setVisibilityNotice(null);
+    try {
+      const res = await fetch(`/api/admin/prompt-groups/${groupId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visibility: nextVisibility }),
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        prompt_group?: AdminPromptGroupItem;
+      };
+      if (!res.ok || !body.prompt_group) {
+        setGroupManageError(
+          body.error ?? 'Failed to update prompt group visibility.'
+        );
+        return;
+      }
+      setPromptGroups((prev) =>
+        prev.map((g) => (g.id === groupId ? body.prompt_group! : g))
+      );
+      setVisibilityNotice(
+        `Saved "${body.prompt_group.display_title}": ${nextVisibility === 'public' ? 'Public' : 'Hidden'}.`
+      );
+      router.refresh();
+    } catch {
+      setGroupManageError('Network error while updating group visibility.');
+    } finally {
+      setTogglingGroupVisibilityId(null);
+    }
+  }
+
+  async function handleTogglePortfolioVisibility(
+    portfolioId: string,
+    nextHidden: boolean
+  ) {
+    if (togglingPortfolioVisibilityId) return;
+    setTogglingPortfolioVisibilityId(portfolioId);
+    setGroupManageError(null);
+    setVisibilityNotice(null);
+    try {
+      const res = await fetch(`/api/admin/portfolios/${portfolioId}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_hidden: nextHidden }),
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        portfolio?: { id: string; is_hidden: boolean };
+      };
+      if (!res.ok || !body.portfolio) {
+        setGroupManageError(
+          body.error ?? 'Failed to update portfolio visibility.'
+        );
+        return;
+      }
+      const target = portfolios.find((p) => p.id === portfolioId);
+      setPortfolios((prev) =>
+        prev.map((p) =>
+          p.id === portfolioId
+            ? { ...p, is_hidden: body.portfolio!.is_hidden }
+            : p
+        )
+      );
+      setVisibilityNotice(
+        `${nextHidden ? 'Hidden' : 'Unhidden'} "${target?.title ?? 'portfolio'}".`
+      );
+      router.refresh();
+    } catch {
+      setGroupManageError('Network error while updating portfolio visibility.');
+    } finally {
+      setTogglingPortfolioVisibilityId(null);
+    }
+  }
 
   async function handleSaveGroupEdit(groupId: string) {
     const trimmedTitle = groupEditTitle.trim();
@@ -2268,20 +2404,21 @@ export function AdminClient({
                       {promptGroups.map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.display_title} ({g.portfolio_count})
+                          {g.visibility === 'hidden' ? ' [Hidden]' : ''}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   {lockGroupSelection === 'NEW' ? (
-                    <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-4">
                       <input
                         type="text"
                         value={lockNewGroupTitle}
                         onChange={(e) => setLockNewGroupTitle(e.target.value)}
                         placeholder="Group display title"
                         aria-label="New group display title"
-                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:col-span-3 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:col-span-4 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
                       />
                       <select
                         value={lockNewGroupUniverse}
@@ -2313,6 +2450,36 @@ export function AdminClient({
                           Bearish Watchlist
                         </option>
                       </select>
+                      <div
+                        role="group"
+                        aria-label="New group initial visibility"
+                        className="inline-flex h-10 items-center rounded-md bg-zinc-200/70 p-0.5 sm:h-8 dark:bg-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={lockNewGroupVisibility === 'hidden'}
+                          onClick={() => setLockNewGroupVisibility('hidden')}
+                          className={`h-full flex-1 rounded px-2 text-xs transition-all ${
+                            lockNewGroupVisibility === 'hidden'
+                              ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                          }`}
+                        >
+                          Hidden
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={lockNewGroupVisibility === 'public'}
+                          onClick={() => setLockNewGroupVisibility('public')}
+                          className={`h-full flex-1 rounded px-2 text-xs transition-all ${
+                            lockNewGroupVisibility === 'public'
+                              ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                          }`}
+                        >
+                          Public
+                        </button>
+                      </div>
                     </div>
                   ) : null}
                 </div>
@@ -2597,14 +2764,65 @@ export function AdminClient({
               {groupManageError}
             </p>
           ) : null}
+          {visibilityNotice ? (
+            <p className="mt-3 text-xs text-emerald-700 dark:text-emerald-400">
+              {visibilityNotice}
+            </p>
+          ) : null}
 
           {promptGroups.length > 0 ? (
-            <div className="mt-5 rounded-lg border border-zinc-200/80 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/50">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Filter groups and portfolios by visibility"
+                className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
+              >
+                {(
+                  [
+                    {
+                      key: 'all',
+                      label: `All (${visibilityCounts.allGroups})`,
+                    },
+                    {
+                      key: 'public',
+                      label: `Public (${visibilityCounts.publicGroups})`,
+                    },
+                    {
+                      key: 'hidden',
+                      label: `Hidden (${visibilityCounts.hiddenGroups})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    aria-pressed={visibilityFilter === tab.key}
+                    onClick={() => setVisibilityFilter(tab.key)}
+                    className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 ${
+                      visibilityFilter === tab.key
+                        ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {promptGroups.length > 0 ? (
+            <div className="mt-3 rounded-lg border border-zinc-200/80 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/50">
               <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-                Prompt Groups ({promptGroups.length})
+                Prompt Groups ({filteredPromptGroups.length})
               </p>
               <div className="mt-2.5 divide-y divide-zinc-200/60 dark:divide-zinc-800/70">
-                {promptGroups.map((g) => (
+                {filteredPromptGroups.length === 0 ? (
+                  <p className="py-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    No {visibilityFilter} prompt groups.
+                  </p>
+                ) : (
+                  filteredPromptGroups.map((g) => (
                   <div key={g.id} className="py-2.5 first:pt-0 last:pb-0">
                     {groupEditId === g.id ? (
                       <div className="space-y-2">
@@ -2677,49 +2895,158 @@ export function AdminClient({
                         </div>
                       </div>
                     ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
-                            {g.display_title}
-                          </p>
-                          <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                            {g.portfolio_count} portfolio
-                            {g.portfolio_count === 1 ? '' : 's'}
-                            {g.universe_label ? ` · ${g.universe_label}` : ''}
-                            {g.polarity === 'bearish_watchlist'
-                              ? ' · Bearish Watchlist'
-                              : ''}
-                          </p>
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                                {g.display_title}
+                              </p>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
+                                  g.visibility === 'public'
+                                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-500/25'
+                                    : 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25'
+                                }`}
+                              >
+                                {g.visibility === 'public' ? 'Public' : 'Hidden'}
+                              </span>
+                            </div>
+                            <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                              {g.portfolio_count} portfolio
+                              {g.portfolio_count === 1 ? '' : 's'}
+                              {g.universe_label ? ` · ${g.universe_label}` : ''}
+                              {g.polarity === 'bearish_watchlist'
+                                ? ' · Bearish Watchlist'
+                                : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            <div
+                              role="group"
+                              aria-label={`Visibility for ${g.display_title}`}
+                              className="inline-flex h-7 items-center rounded-md bg-zinc-200/70 p-0.5 dark:bg-zinc-800"
+                            >
+                              <button
+                                type="button"
+                                disabled={togglingGroupVisibilityId === g.id}
+                                aria-pressed={g.visibility === 'public'}
+                                onClick={() =>
+                                  g.visibility !== 'public' &&
+                                  void handleToggleGroupVisibility(
+                                    g.id,
+                                    'public'
+                                  )
+                                }
+                                className={`h-full rounded px-2 text-[11px] transition-all disabled:opacity-50 ${
+                                  g.visibility === 'public'
+                                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                                }`}
+                              >
+                                Public
+                              </button>
+                              <button
+                                type="button"
+                                disabled={togglingGroupVisibilityId === g.id}
+                                aria-pressed={g.visibility === 'hidden'}
+                                onClick={() =>
+                                  g.visibility !== 'hidden' &&
+                                  void handleToggleGroupVisibility(
+                                    g.id,
+                                    'hidden'
+                                  )
+                                }
+                                className={`h-full rounded px-2 text-[11px] transition-all disabled:opacity-50 ${
+                                  g.visibility === 'hidden'
+                                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                                }`}
+                              >
+                                Hidden
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setGroupManageError(null);
+                                setGroupEditId(g.id);
+                                setGroupEditTitle(g.display_title);
+                                setGroupEditUniverse(g.universe_label ?? '');
+                                setGroupEditPolarity(g.polarity);
+                                setGroupEditPrompt(g.canonical_prompt);
+                              }}
+                              className="shrink-0 text-xs text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+                            >
+                              Edit
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGroupManageError(null);
-                            setGroupEditId(g.id);
-                            setGroupEditTitle(g.display_title);
-                            setGroupEditUniverse(g.universe_label ?? '');
-                            setGroupEditPolarity(g.polarity);
-                            setGroupEditPrompt(g.canonical_prompt);
-                          }}
-                          className="shrink-0 text-xs text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
-                        >
-                          Edit
-                        </button>
+
+                        {/* Child portfolios inside group with quick Hide/Unhide */}
+                        {portfolios.some((p) => p.prompt_group_id === g.id) ? (
+                          <div className="space-y-1 border-l border-zinc-200/80 pl-3 dark:border-zinc-800">
+                            {portfolios
+                              .filter((p) => p.prompt_group_id === g.id)
+                              .map((cp) => (
+                                <div
+                                  key={cp.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <Link
+                                      href={`/portfolio/${cp.slug}`}
+                                      className="truncate text-zinc-600 hover:text-zinc-950 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+                                    >
+                                      {formatModelLabel(cp.model_id)}
+                                    </Link>
+                                    <span className="font-mono text-zinc-400 dark:text-zinc-500">
+                                      {formatDisplayDate(cp.t0_price_date)}
+                                    </span>
+                                    {cp.is_hidden ? (
+                                      <span className="rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25">
+                                        Hidden
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      togglingPortfolioVisibilityId === cp.id
+                                    }
+                                    onClick={() =>
+                                      void handleTogglePortfolioVisibility(
+                                        cp.id,
+                                        !cp.is_hidden
+                                      )
+                                    }
+                                    className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-100"
+                                  >
+                                    {cp.is_hidden ? 'Unhide' : 'Hide'}
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        ) : null}
                       </div>
                     )}
                   </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           ) : null}
 
           <div className="mt-5 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
-            {portfolios.length === 0 ? (
+            {filteredPortfolios.length === 0 ? (
               <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
-                No locked portfolios yet.
+                {portfolios.length === 0
+                  ? 'No locked portfolios yet.'
+                  : `No ${visibilityFilter} portfolios.`}
               </p>
             ) : (
-              portfolios.map((p) => (
+              filteredPortfolios.map((p) => (
                 <div
                   key={p.id}
                   className="flex flex-col gap-2.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
@@ -2778,11 +3105,21 @@ export function AdminClient({
                       </Link>
                     )}
 
-                    <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-400 dark:text-zinc-500">
-                      {formatModelLabel(p.model_id)} ·{' '}
-                      {formatDisplayDate(p.t0_price_date)} · {p.stocks_count}{' '}
-                      stocks
-                      {p.is_demo_seed ? ' · Demo' : ''}
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs tabular-nums text-zinc-400 dark:text-zinc-500">
+                      <span>
+                        {formatModelLabel(p.model_id)} ·{' '}
+                        {formatDisplayDate(p.t0_price_date)} · {p.stocks_count}{' '}
+                        stocks
+                        {p.is_demo_seed ? ' · Demo' : ''}
+                      </span>
+                      {p.is_hidden ||
+                      (p.prompt_group_id &&
+                        groupVisibilityById.get(p.prompt_group_id) ===
+                          'hidden') ? (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25">
+                          Hidden
+                        </span>
+                      ) : null}
                     </p>
                     {promptGroups.length > 0 ? (
                       <div className="mt-1.5 flex items-center gap-2">
@@ -2813,6 +3150,26 @@ export function AdminClient({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
+                    {renamingSlug !== p.slug && confirmDeleteSlug !== p.slug ? (
+                      <button
+                        type="button"
+                        disabled={
+                          togglingPortfolioVisibilityId === p.id ||
+                          deletingSlug !== null ||
+                          savingRenameSlug !== null
+                        }
+                        onClick={() =>
+                          void handleTogglePortfolioVisibility(
+                            p.id,
+                            !p.is_hidden
+                          )
+                        }
+                        className="inline-flex min-h-[40px] items-center rounded-md px-2.5 text-zinc-500 transition-colors hover:text-zinc-950 disabled:opacity-40 sm:min-h-0 sm:px-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                      >
+                        {p.is_hidden ? 'Unhide' : 'Hide'}
+                      </button>
+                    ) : null}
+
                     {renamingSlug !== p.slug && confirmDeleteSlug !== p.slug ? (
                       <button
                         type="button"

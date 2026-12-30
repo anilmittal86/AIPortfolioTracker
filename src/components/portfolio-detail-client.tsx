@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Copy, Download, ShieldAlert } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Download, EyeOff, ShieldAlert } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import {
   formatDisplayDate,
@@ -180,6 +180,16 @@ export function PortfolioDetailClient({
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {/* Breadcrumb */}
+        {detail.is_hidden_view ? (
+          <div
+            role="status"
+            className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+          >
+            <EyeOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            <span>Hidden — visible to admins only</span>
+          </div>
+        ) : null}
+
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
           <Link
             href="/"
@@ -297,6 +307,17 @@ export function PortfolioDetailClient({
                       {peer.display_model_name ??
                         formatDisplayModelName(peer.model_id)}
                     </span>
+                    {peer.is_hidden ? (
+                      <span
+                        className={`rounded px-1 py-0.5 text-[10px] font-medium ${
+                          peer.is_current
+                            ? 'bg-white/20 text-white dark:bg-zinc-950/15 dark:text-zinc-950'
+                            : 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25'
+                        }`}
+                      >
+                        Hidden
+                      </span>
+                    ) : null}
                     <span
                       className={`font-mono text-[11px] tabular-nums ${
                         peer.is_current

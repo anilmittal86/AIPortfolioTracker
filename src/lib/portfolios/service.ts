@@ -11,6 +11,7 @@ import {
   syncLogs,
   type GenerationMode,
   type PromptGroupPolarity,
+  type PromptGroupVisibility,
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
@@ -53,6 +54,9 @@ import {
   type PortfolioValidationPreview,
   type ValidatedHoldingPreview,
 } from '@/lib/portfolios/validator';
+import {
+  isPubliclyVisiblePortfolio,
+} from '@/lib/portfolios/visibility';
 import {
   cleanGroupDisplayTitle,
   computeGroupDateStats,
@@ -127,6 +131,7 @@ export interface PromptGroupSummaryItem {
   universe_label: string | null;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
+  visibility: PromptGroupVisibility;
   is_persisted: boolean;
   model_count: number;
   has_mixed_start_dates: boolean;
@@ -152,6 +157,7 @@ export interface AdminPortfolioListItem {
   t0_price_date: string;
   created_at: string;
   is_demo_seed: boolean;
+  is_hidden: boolean;
   stocks_count: number;
 }
 
@@ -170,6 +176,7 @@ export interface PortfolioPeerItem {
   t0_price_date: string;
   return_itd: number | null;
   alpha_itd: number | null;
+  is_hidden: boolean;
   is_current: boolean;
 }
 
@@ -181,6 +188,7 @@ export interface PortfolioPromptGroupDetail {
   universe_label: string | null;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
+  visibility: PromptGroupVisibility;
   peers: PortfolioPeerItem[];
 }
 
@@ -201,8 +209,10 @@ export interface PortfolioDetailResponse {
     t0_price_date: string;
     initial_capital: number;
     is_demo_seed: boolean;
+    is_hidden: boolean;
     rejected_symbols: RejectedSymbolAudit[];
   };
+  is_hidden_view: boolean;
   metrics: HorizonMetrics;
   alpha_metrics: BenchmarkAlphaMetrics;
   prompt_group: PortfolioPromptGroupDetail | null;
@@ -758,6 +768,7 @@ export async function listAdminPortfolios(
           model_id: portfolios.model_id,
           t0_price_date: portfolios.t0_price_date,
           is_demo_seed: portfolios.is_demo_seed,
+          is_hidden: portfolios.is_hidden,
           created_at: portfolios.created_at,
         })
         .from(portfolios)
@@ -808,6 +819,7 @@ export async function listAdminPortfolios(
       t0_price_date: String(p.t0_price_date).slice(0, 10),
       created_at: p.created_at.toISOString(),
       is_demo_seed: p.is_demo_seed,
+      is_hidden: p.is_hidden,
       stocks_count: countMap.get(p.id) ?? 0,
     })),
     prompt_groups: promptGroupList,
@@ -987,13 +999,27 @@ export async function listPortfoliosSummary(
     search?: string;
     sort?: string;
     dir?: 'asc' | 'desc';
+    includeHidden?: boolean;
   }
 ): Promise<ListPortfoliosResult> {
-  const [allPortfolios, allGroupRows, latestLogs] = await Promise.all([
+  const [rawPortfolios, allGroupRows, latestLogs] = await Promise.all([
     db.select().from(portfolios).orderBy(desc(portfolios.created_at)),
     db.select().from(promptGroups),
     db.select().from(syncLogs).orderBy(desc(syncLogs.id)).limit(1),
   ]);
+
+  const groupRowMap = new Map(allGroupRows.map((g) => [g.id, g]));
+  const includeHidden = Boolean(params?.includeHidden);
+
+  // Centralized visibility enforcement: filter BEFORE computing models, universes, counts, or search.
+  const allPortfolios = includeHidden
+    ? rawPortfolios
+    : rawPortfolios.filter((p) => {
+        const group = p.prompt_group_id
+          ? (groupRowMap.get(p.prompt_group_id) ?? null)
+          : { visibility: 'public' as const };
+        return isPubliclyVisiblePortfolio(p, group);
+      });
 
   const allModels = Array.from(
     new Set(
@@ -1241,7 +1267,6 @@ export async function listPortfoliosSummary(
     return b.created_at.localeCompare(a.created_at);
   });
 
-  const groupRowMap = new Map(allGroupRows.map((g) => [g.id, g]));
   const groupBuckets = new Map<
     string,
     {
@@ -1283,6 +1308,7 @@ export async function listPortfoliosSummary(
         universe_label: persisted.universe_label,
         target_stock_count: persisted.target_stock_count,
         polarity: persisted.polarity,
+        visibility: persisted.visibility,
         is_persisted: true,
         model_count: items.length,
         has_mixed_start_dates: dateStats.hasMixedStartDates,
@@ -1305,6 +1331,7 @@ export async function listPortfoliosSummary(
       target_stock_count:
         detectRequestedStockCount(solo.prompt_text) ?? solo.stocks_count,
       polarity: inferPromptPolarity(solo.prompt_text, solo.title),
+      visibility: 'public',
       is_persisted: false,
       model_count: items.length,
       has_mixed_start_dates: false,
@@ -1347,7 +1374,8 @@ export async function listPortfoliosSummary(
 
 export async function getPortfolioDetail(
   db: AnyPgDb,
-  slug: string
+  slug: string,
+  options?: { includeHidden?: boolean }
 ): Promise<PortfolioDetailResponse | null> {
   const [p] = await db
     .select()
@@ -1355,7 +1383,7 @@ export async function getPortfolioDetail(
     .where(eq(portfolios.slug, slug));
   if (!p) return null;
 
-  const [pHoldings, rawNavRows, groupRow, siblingRows] = await Promise.all([
+  const [pHoldings, rawNavRows, groupRow, siblingRowsRaw] = await Promise.all([
     db
       .select()
       .from(portfolioHoldings)
@@ -1381,12 +1409,25 @@ export async function getPortfolioDetail(
             model_id: portfolios.model_id,
             model_provider: portfolios.model_provider,
             t0_price_date: portfolios.t0_price_date,
+            is_hidden: portfolios.is_hidden,
             created_at: portfolios.created_at,
           })
           .from(portfolios)
           .where(eq(portfolios.prompt_group_id, p.prompt_group_id))
       : Promise.resolve([]),
   ]);
+
+  const effectiveGroup = groupRow ?? { visibility: 'public' as const };
+  const isVisiblePublicly = isPubliclyVisiblePortfolio(p, effectiveGroup);
+  if (!isVisiblePublicly && !options?.includeHidden) {
+    return null;
+  }
+
+  const siblingRows = options?.includeHidden
+    ? siblingRowsRaw
+    : siblingRowsRaw.filter((s) =>
+        isPubliclyVisiblePortfolio(s, effectiveGroup)
+      );
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
   const navSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
@@ -1487,6 +1528,7 @@ export async function getPortfolioDetail(
           t0_price_date: sT0,
           return_itd: sMetrics.return_itd,
           alpha_itd: sAlpha.alphaSinceInceptionPct,
+          is_hidden: s.is_hidden,
           is_current: s.id === p.id,
         };
       })
@@ -1508,6 +1550,7 @@ export async function getPortfolioDetail(
       universe_label: groupRow.universe_label,
       target_stock_count: groupRow.target_stock_count,
       polarity: groupRow.polarity,
+      visibility: groupRow.visibility,
       peers,
     };
   }
@@ -1558,8 +1601,10 @@ export async function getPortfolioDetail(
       t0_price_date: t0Date,
       initial_capital: Number(p.initial_capital),
       is_demo_seed: p.is_demo_seed,
+      is_hidden: p.is_hidden,
       rejected_symbols: p.rejected_symbols_json ?? [],
     },
+    is_hidden_view: !isVisiblePublicly,
     metrics,
     alpha_metrics: alphaMetrics,
     prompt_group: promptGroupDetail,

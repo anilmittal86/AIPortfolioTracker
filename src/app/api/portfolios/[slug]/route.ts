@@ -1,13 +1,18 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { requireAdminApiAuth } from '@/lib/auth/admin';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  requireAdminApiAuth,
+  verifyAdminSessionToken,
+} from '@/lib/auth/admin';
 import {
   getCachedPortfolioDetailWithFallback,
   revalidatePortfoliosCache,
 } from '@/lib/portfolios/cached';
 import {
   deletePortfolioBySlug,
+  getPortfolioDetail,
   renamePortfolioBySlug,
 } from '@/lib/portfolios/service';
 
@@ -19,13 +24,18 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ): Promise<NextResponse> {
   const t0 = performance.now();
   try {
     const { slug } = await context.params;
-    const detail = await getCachedPortfolioDetailWithFallback(slug);
+    const isAdmin = await verifyAdminSessionToken(
+      request.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value
+    );
+    const detail = isAdmin
+      ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
+      : await getCachedPortfolioDetailWithFallback(slug);
     if (!detail) {
       return NextResponse.json(
         { error: `Portfolio "${slug}" not found` },
@@ -34,7 +44,10 @@ export async function GET(
     }
     const dur = (performance.now() - t0).toFixed(1);
     return NextResponse.json(detail, {
-      headers: { 'Server-Timing': `app;dur=${dur}` },
+      headers: {
+        'Server-Timing': `app;dur=${dur}`,
+        ...(isAdmin ? { 'Cache-Control': 'private, no-store' } : {}),
+      },
     });
   } catch (err) {
     const message =

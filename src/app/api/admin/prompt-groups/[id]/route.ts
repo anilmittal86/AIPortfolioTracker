@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { PROMPT_GROUP_POLARITIES } from '@/db/schema';
+import {
+  PROMPT_GROUP_POLARITIES,
+  PROMPT_GROUP_VISIBILITIES,
+} from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
@@ -20,6 +23,7 @@ const patchGroupSchema = z
     universe_label: z.string().trim().max(60).nullable().optional(),
     target_stock_count: z.coerce.number().int().positive().max(500).nullable().optional(),
     polarity: z.enum(PROMPT_GROUP_POLARITIES).optional(),
+    visibility: z.enum(PROMPT_GROUP_VISIBILITIES).optional(),
     canonical_prompt: z.string().trim().min(1).max(4000).optional(),
   })
   .refine(
@@ -28,6 +32,7 @@ const patchGroupSchema = z
       data.universe_label !== undefined ||
       data.target_stock_count !== undefined ||
       data.polarity !== undefined ||
+      data.visibility !== undefined ||
       data.canonical_prompt !== undefined,
     { message: 'Provide at least one field to update.' }
   );
