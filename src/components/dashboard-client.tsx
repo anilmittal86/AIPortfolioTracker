@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Search,
@@ -232,7 +231,6 @@ export function DashboardClient({
       group: PromptGroupSummaryItem;
       rows: PortfolioSummaryItem[];
       bestMetric: number | null;
-      hasMixedVisibleDates: boolean;
       visibleMaxStartDate: string;
       visibleLatestCreatedAt: string;
     }> = [];
@@ -310,7 +308,6 @@ export function DashboardClient({
         group,
         rows: sortedRows,
         bestMetric,
-        hasMixedVisibleDates: dateStats.hasMixedStartDates,
         visibleMaxStartDate: dateStats.maxStartDate ?? '',
         visibleLatestCreatedAt,
       });
@@ -908,7 +905,7 @@ export function DashboardClient({
         ) : (
           <div className="mt-2.5 space-y-3">
             {visibleGroups.map(
-              ({ group, rows, hasMixedVisibleDates }) => {
+              ({ group, rows }) => {
                 const isCollapsed = collapsedGroupIds.has(group.id);
                 const isPromptOpen = openPromptGroupIds.has(group.id);
                 const isBearish = group.polarity === 'bearish_watchlist';
@@ -942,19 +939,6 @@ export function DashboardClient({
                           <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-950 sm:text-[15px] dark:text-zinc-50">
                             {group.display_title}
                           </h2>
-
-                          {hasMixedVisibleDates ? (
-                            <span
-                              title="Portfolios in this group started on different dates. Raw Since Inception spans different windows — toggle vs. Nifty 500 or compare 3M/6M/1Y for apples-to-apples context."
-                              className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25"
-                            >
-                              <AlertTriangle
-                                aria-hidden="true"
-                                className="h-3 w-3 shrink-0"
-                              />
-                              <span>Mixed start dates</span>
-                            </span>
-                          ) : null}
 
                           {isBearish ? (
                             <span
