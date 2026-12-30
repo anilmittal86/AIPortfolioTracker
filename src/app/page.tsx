@@ -7,6 +7,9 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   let initialData: ListPortfoliosResult = {
     portfolios: [],
+    prompt_groups: [],
+    available_universes: [],
+    available_model_options: [],
     nifty500_baseline: {
       return_1m: null,
       return_3m: null,

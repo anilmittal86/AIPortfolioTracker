@@ -434,6 +434,146 @@ export function computeHorizonMetrics(
   };
 }
 
+export interface BenchmarkAlphaMetrics {
+  benchmarkSinceInceptionPct: number | null;
+  benchmark3mPct: number | null;
+  benchmark6mPct: number | null;
+  benchmark1yPct: number | null;
+  alphaSinceInceptionPct: number | null;
+  alpha3mPct: number | null;
+  alpha6mPct: number | null;
+  alpha1yPct: number | null;
+}
+
+function findNearestPriorPrice(
+  sortedDates: readonly string[],
+  prices: ReadonlyMap<string, number>,
+  targetDate: string,
+  maxGapDays: number
+): number | null {
+  let lo = 0;
+  let hi = sortedDates.length - 1;
+  let bestDate: string | null = null;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const d = sortedDates[mid];
+    if (d <= targetDate) {
+      bestDate = d;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (!bestDate) return null;
+  if (calendarDaysBetween(bestDate, targetDate) > maxGapDays) return null;
+  const px = prices.get(bestDate);
+  return px !== undefined && Number.isFinite(px) && px > 0 ? px : null;
+}
+
+/**
+ * Computes deterministic excess returns (`portfolio - Nifty 500`) over each portfolio's exact
+ * own `[t0Date, asOfDate]` and trailing `3M / 6M / 1Y` windows using `daily_prices` benchmark bars.
+ * Returns `null` for any window where benchmark bars are missing or too stale.
+ */
+export function computeBenchmarkAlphaForWindows(params: {
+  t0Date: string;
+  asOfDate: string | null;
+  elapsedDays: number;
+  returns: {
+    itd: number | null;
+    r3m: number | null;
+    r6m: number | null;
+    r1y: number | null;
+  };
+  benchmarkPrices: ReadonlyMap<string, number>;
+  maxGapDays?: number;
+}): BenchmarkAlphaMetrics {
+  const {
+    t0Date,
+    asOfDate,
+    elapsedDays,
+    returns,
+    benchmarkPrices,
+    maxGapDays = 10,
+  } = params;
+
+  const empty: BenchmarkAlphaMetrics = {
+    benchmarkSinceInceptionPct: null,
+    benchmark3mPct: null,
+    benchmark6mPct: null,
+    benchmark1yPct: null,
+    alphaSinceInceptionPct: null,
+    alpha3mPct: null,
+    alpha6mPct: null,
+    alpha1yPct: null,
+  };
+
+  if (!asOfDate || benchmarkPrices.size === 0) return empty;
+
+  const sortedDates = Array.from(benchmarkPrices.keys()).sort();
+  const endPx = findNearestPriorPrice(
+    sortedDates,
+    benchmarkPrices,
+    asOfDate,
+    maxGapDays
+  );
+  if (endPx === null) return empty;
+
+  const calcWindow = (
+    portfolioReturn: number | null,
+    anchorTargetDate: string,
+    requiredElapsedDays: number
+  ): { bench: number | null; alpha: number | null } => {
+    if (portfolioReturn === null || elapsedDays < requiredElapsedDays) {
+      return { bench: null, alpha: null };
+    }
+    const startPx = findNearestPriorPrice(
+      sortedDates,
+      benchmarkPrices,
+      anchorTargetDate,
+      maxGapDays
+    );
+    if (startPx === null) {
+      return { bench: null, alpha: null };
+    }
+    const bench = roundTo(((endPx / startPx) - 1) * 100, 2);
+    return {
+      bench,
+      alpha: roundTo(portfolioReturn - bench, 2),
+    };
+  };
+
+  const itd = calcWindow(returns.itd, t0Date, 0);
+  const w3m = calcWindow(
+    returns.r3m,
+    addCalendarDays(asOfDate, -HORIZON_WINDOWS['3M']),
+    HORIZON_WINDOWS['3M']
+  );
+  const w6m = calcWindow(
+    returns.r6m,
+    addCalendarDays(asOfDate, -HORIZON_WINDOWS['6M']),
+    HORIZON_WINDOWS['6M']
+  );
+  const w1y = calcWindow(
+    returns.r1y,
+    addCalendarDays(asOfDate, -HORIZON_WINDOWS['1Y']),
+    HORIZON_WINDOWS['1Y']
+  );
+
+  return {
+    benchmarkSinceInceptionPct: itd.bench,
+    benchmark3mPct: w3m.bench,
+    benchmark6mPct: w6m.bench,
+    benchmark1yPct: w1y.bench,
+    alphaSinceInceptionPct: itd.alpha,
+    alpha3mPct: w3m.alpha,
+    alpha6mPct: w6m.alpha,
+    alpha1yPct: w1y.alpha,
+  };
+}
+
 export function computeBenchmarkWindowReturns(
   pricesMap: ReadonlyMap<string, number>
 ): BenchmarkWindowReturns {

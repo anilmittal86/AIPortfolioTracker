@@ -17,6 +17,7 @@ import {
 } from '@/lib/llm/discovery';
 import { getCachedAdminPortfolios } from '@/lib/portfolios/cached';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
+import type { AdminPromptGroupItem } from '@/lib/prompt-groups/server';
 import {
   listAdminPromptSubmissions,
   type AdminPromptSubmissionItem,
@@ -61,6 +62,8 @@ export default async function AdminPage() {
 
   const initialAvailableModels = discoveredModels;
   const portfolios: AdminPortfolioListItem[] = summaryResult?.portfolios ?? [];
+  const promptGroups: AdminPromptGroupItem[] =
+    summaryResult?.prompt_groups ?? [];
   const lastSyncAt: string | null = summaryResult?.last_sync_at ?? null;
   const initialSubmissions: AdminPromptSubmissionItem[] =
     submissionsResult?.submissions ?? [];
@@ -70,6 +73,7 @@ export default async function AdminPage() {
   return (
     <AdminClient
       initialPortfolios={portfolios}
+      initialPromptGroups={promptGroups}
       initialLastSyncAt={lastSyncAt}
       configuredProviders={configuredProviders}
       initialAvailableModels={initialAvailableModels}

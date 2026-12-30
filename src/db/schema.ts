@@ -45,6 +45,9 @@ export const GENERATION_JOB_STATUSES = [
 ] as const;
 export type GenerationJobStatus = (typeof GENERATION_JOB_STATUSES)[number];
 
+export const PROMPT_GROUP_POLARITIES = ['long', 'bearish_watchlist'] as const;
+export type PromptGroupPolarity = (typeof PROMPT_GROUP_POLARITIES)[number];
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
@@ -63,6 +66,32 @@ export const nseSymbols = pgTable(
   (table) => [index('idx_nse_symbols_active').on(table.is_active)]
 );
 
+export const promptGroups = pgTable(
+  'prompt_groups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    slug: text('slug').notNull().unique(),
+    display_title: text('display_title').notNull(),
+    canonical_prompt: text('canonical_prompt').notNull(),
+    prompt_hash: text('prompt_hash').notNull().unique(),
+    universe_label: text('universe_label'),
+    target_stock_count: integer('target_stock_count'),
+    polarity: text('polarity', { enum: PROMPT_GROUP_POLARITIES })
+      .notNull()
+      .default('long'),
+    created_at: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updated_at: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('idx_prompt_groups_universe').on(table.universe_label),
+    index('idx_prompt_groups_polarity').on(table.polarity),
+  ]
+);
+
 export const portfolios = pgTable(
   'portfolios',
   {
@@ -70,6 +99,9 @@ export const portfolios = pgTable(
     slug: text('slug').notNull().unique(),
     title: text('title').notNull(),
     prompt_text: text('prompt_text').notNull(),
+    prompt_group_id: uuid('prompt_group_id').references(() => promptGroups.id, {
+      onDelete: 'set null',
+    }),
     model_id: text('model_id').notNull(),
     model_provider: text('model_provider').notNull(),
     web_search_enabled: boolean('web_search_enabled').notNull().default(true),
@@ -93,6 +125,7 @@ export const portfolios = pgTable(
   (table) => [
     index('idx_portfolios_model_id').on(table.model_id),
     index('idx_portfolios_t0_date').on(table.t0_price_date),
+    index('idx_portfolios_prompt_group_id').on(table.prompt_group_id),
   ]
 );
 
@@ -200,6 +233,9 @@ export const generationJobs = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     idempotency_key: text('idempotency_key').unique(),
     submission_id: uuid('submission_id'),
+    prompt_group_id: uuid('prompt_group_id').references(() => promptGroups.id, {
+      onDelete: 'set null',
+    }),
     prompt_text: text('prompt_text').notNull(),
     model_id: text('model_id').notNull(),
     provider: text('provider').notNull(),
@@ -239,10 +275,12 @@ export const generationJobs = pgTable(
       table.created_at.asc()
     ),
     index('idx_generation_jobs_heartbeat').on(table.heartbeat_at),
+    index('idx_generation_jobs_prompt_group_id').on(table.prompt_group_id),
   ]
 );
 
 export type NseSymbolRow = typeof nseSymbols.$inferSelect;
+export type PromptGroupRow = typeof promptGroups.$inferSelect;
 export type PortfolioRow = typeof portfolios.$inferSelect;
 export type PortfolioHoldingRow = typeof portfolioHoldings.$inferSelect;
 export type DailyPriceRow = typeof dailyPrices.$inferSelect;

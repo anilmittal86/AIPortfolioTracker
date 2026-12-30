@@ -24,6 +24,7 @@ const createJobsSchema = z.object({
     .optional(),
   api_models: z.record(z.string().trim().min(1)).optional(),
   web_search_enabled: z.boolean().default(true),
+  prompt_group_id: z.string().uuid().optional().nullable(),
   submission_id: z.string().uuid().optional().nullable(),
   idempotency_key: z.string().trim().min(1).max(120).optional(),
 });
@@ -114,6 +115,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         .insert(generationJobs)
         .values({
           idempotency_key: idempotencyKey,
+          prompt_group_id: payload.prompt_group_id ?? null,
           submission_id: payload.submission_id ?? null,
           prompt_text: payload.prompt_text,
           model_id: modelId,

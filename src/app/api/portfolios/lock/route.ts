@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
-import { GENERATION_MODES, REJECTION_REASON_CODES } from '@/db/schema';
+import {
+  GENERATION_MODES,
+  PROMPT_GROUP_POLARITIES,
+  REJECTION_REASON_CODES,
+} from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import { toNseSymbol } from '@/lib/market-data/yahoo';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
@@ -42,6 +46,22 @@ const lockRequestSchema = z
     model_provider: z.string().trim().min(1),
     web_search_enabled: z.boolean().default(true),
     generation_mode: z.enum(GENERATION_MODES),
+    prompt_group_id: z.string().uuid().optional().nullable(),
+    new_prompt_group: z
+      .object({
+        display_title: z.string().trim().min(1).max(160),
+        universe_label: z.string().trim().max(60).optional().nullable(),
+        target_stock_count: z.coerce
+          .number()
+          .int()
+          .positive()
+          .max(500)
+          .optional()
+          .nullable(),
+        polarity: z.enum(PROMPT_GROUP_POLARITIES).optional(),
+      })
+      .optional()
+      .nullable(),
     t0_price_date: z.string().trim().optional().nullable(),
     benchmark_symbol: z.string().trim().optional(),
     benchmark_entry_price: z.coerce.number().positive().optional().nullable(),
@@ -161,7 +181,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const locked = await lockValidatedPortfolio(db, preview);
+    const locked = await lockValidatedPortfolio(db, preview, {
+      prompt_group_id: parsed.data.prompt_group_id ?? null,
+      new_prompt_group: parsed.data.new_prompt_group ?? null,
+    });
     if (idempotencyKey) {
       recentLockKeys.set(idempotencyKey, {
         expiresAt: Date.now() + IDEMPOTENCY_TTL_MS,

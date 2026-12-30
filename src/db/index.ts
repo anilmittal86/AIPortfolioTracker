@@ -48,11 +48,26 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     is_active BOOLEAN NOT NULL DEFAULT TRUE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nse_symbols_active ON nse_symbols (is_active)`,
+  `CREATE TABLE IF NOT EXISTS prompt_groups (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE,
+    display_title TEXT NOT NULL,
+    canonical_prompt TEXT NOT NULL,
+    prompt_hash TEXT NOT NULL UNIQUE,
+    universe_label TEXT,
+    target_stock_count INTEGER,
+    polarity TEXT NOT NULL DEFAULT 'long',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_universe ON prompt_groups (universe_label)`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_polarity ON prompt_groups (polarity)`,
   `CREATE TABLE IF NOT EXISTS portfolios (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     slug TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
     prompt_text TEXT NOT NULL,
+    prompt_group_id UUID REFERENCES prompt_groups(id) ON DELETE SET NULL,
     model_id TEXT NOT NULL,
     model_provider TEXT NOT NULL,
     web_search_enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -66,6 +81,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_prompt_group_id ON portfolios (prompt_group_id)`,
   `CREATE TABLE IF NOT EXISTS portfolio_holdings (
     id SERIAL PRIMARY KEY,
     portfolio_id UUID NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
@@ -118,6 +134,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     idempotency_key TEXT UNIQUE,
     submission_id UUID,
+    prompt_group_id UUID REFERENCES prompt_groups(id) ON DELETE SET NULL,
     prompt_text TEXT NOT NULL,
     model_id TEXT NOT NULL,
     provider TEXT NOT NULL,
@@ -146,6 +163,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_status_created ON generation_jobs (status, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_heartbeat ON generation_jobs (heartbeat_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_generation_jobs_prompt_group_id ON generation_jobs (prompt_group_id)`,
 ];
 
 export { schema };

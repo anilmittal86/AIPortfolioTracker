@@ -32,7 +32,9 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         slug: 'smallcap-quality-test',
         title: '=HYPERLINK("https://evil.example","Quality Basket")',
         prompt_text: '=cmd|" /C calc"!A0 Select 2 quality NSE smallcaps.',
+        prompt_group_id: null,
         model_id: 'gemini-4-hydrogen',
+        display_model_name: 'Gemini 4 Hydrogen',
         model_provider: 'google',
         web_search_enabled: true,
         generation_mode: 'api_web_search',
@@ -67,6 +69,17 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         elapsed_days: 5,
         as_of_date: '2026-12-15',
       },
+      alpha_metrics: {
+        benchmarkSinceInceptionPct: 1.5,
+        benchmark3mPct: null,
+        benchmark6mPct: null,
+        benchmark1yPct: null,
+        alphaSinceInceptionPct: 5.0,
+        alpha3mPct: null,
+        alpha6mPct: null,
+        alpha1yPct: null,
+      },
+      prompt_group: null,
       holdings: [
         {
           symbol: 'CDSL',

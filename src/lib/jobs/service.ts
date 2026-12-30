@@ -26,6 +26,7 @@ export function serializeGenerationJob(
   return {
     id: row.id,
     submission_id: row.submission_id,
+    prompt_group_id: row.prompt_group_id ?? null,
     prompt_text: row.prompt_text,
     model_id: row.model_id,
     provider: row.provider,

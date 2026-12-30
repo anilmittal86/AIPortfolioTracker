@@ -2,14 +2,14 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Copy, Download } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Download, ShieldAlert } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import {
   formatDisplayDate,
-  formatModelLabel,
   formatReturnText,
   returnColorClass,
 } from '@/lib/format';
+import { getModelProviderMeta } from '@/lib/llm/display';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 type HoldingSortKey =
@@ -118,7 +118,10 @@ export function PortfolioDetailClient({
     );
   };
 
-  const { portfolio, metrics } = detail;
+  const { portfolio, metrics, alpha_metrics, prompt_group } = detail;
+  const headingTitle = prompt_group?.display_title ?? portfolio.title;
+  const isBearish = prompt_group?.polarity === 'bearish_watchlist';
+  const showPeerSwitcher = Boolean(prompt_group && prompt_group.peers.length > 1);
 
   const totalWeightPct = useMemo(
     () => detail.holdings.reduce((sum, h) => sum + h.weight_pct, 0),
@@ -137,15 +140,32 @@ export function PortfolioDetailClient({
     label: string;
     value: number | null;
     benchmarkValue: number | null;
+    alphaValue: number | null;
   }> = [
     {
       label: 'Since Inception',
       value: metrics.return_itd,
-      benchmarkValue: metrics.benchmark_itd,
+      benchmarkValue: alpha_metrics.benchmarkSinceInceptionPct,
+      alphaValue: alpha_metrics.alphaSinceInceptionPct,
     },
-    { label: '3M', value: metrics.return_3m, benchmarkValue: metrics.benchmark_3m },
-    { label: '6M', value: metrics.return_6m, benchmarkValue: metrics.benchmark_6m },
-    { label: '1Y', value: metrics.return_1y, benchmarkValue: metrics.benchmark_1y },
+    {
+      label: '3M',
+      value: metrics.return_3m,
+      benchmarkValue: alpha_metrics.benchmark3mPct,
+      alphaValue: alpha_metrics.alpha3mPct,
+    },
+    {
+      label: '6M',
+      value: metrics.return_6m,
+      benchmarkValue: alpha_metrics.benchmark6mPct,
+      alphaValue: alpha_metrics.alpha6mPct,
+    },
+    {
+      label: '1Y',
+      value: metrics.return_1y,
+      benchmarkValue: alpha_metrics.benchmark1yPct,
+      alphaValue: alpha_metrics.alpha1yPct,
+    },
   ];
 
   return (
@@ -165,7 +185,7 @@ export function PortfolioDetailClient({
             /
           </span>
           <span className="min-w-0 truncate font-medium text-zinc-700 dark:text-zinc-300">
-            {portfolio.title}
+            {headingTitle} · {portfolio.display_model_name}
           </span>
         </nav>
 
@@ -174,8 +194,17 @@ export function PortfolioDetailClient({
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-[-0.025em] text-zinc-950 sm:text-2xl dark:text-zinc-50">
-                {portfolio.title}
+                {headingTitle}
               </h1>
+              {isBearish ? (
+                <span
+                  title="Bearish Watchlist: negative returns indicate flagged stocks declined."
+                  className="inline-flex items-center gap-1 rounded-md bg-zinc-200/70 px-2 py-0.5 text-xs font-medium text-zinc-800 ring-1 ring-inset ring-zinc-300/80 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700"
+                >
+                  <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>Bearish Watchlist</span>
+                </span>
+              ) : null}
               {portfolio.is_demo_seed ? (
                 <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700/80">
                   Demo
@@ -204,9 +233,14 @@ export function PortfolioDetailClient({
             <span className="max-w-full truncate rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Model:{' '}
               <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                {formatModelLabel(portfolio.model_id)}
+                {portfolio.display_model_name}
               </span>
             </span>
+            {prompt_group?.universe_label ? (
+              <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                {prompt_group.universe_label}
+              </span>
+            ) : null}
             <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
               Inception: {formatDisplayDate(portfolio.t0_price_date)}
             </span>
@@ -218,6 +252,70 @@ export function PortfolioDetailClient({
             </span>
           </div>
         </header>
+
+        {/* Peer Model Switcher */}
+        {showPeerSwitcher && prompt_group ? (
+          <section
+            aria-label="Compare peer models"
+            className="mt-5 rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
+          >
+            <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+              Compare Peer Models ({prompt_group.peers.length})
+            </p>
+            <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap">
+              {prompt_group.peers.map((peer) => {
+                const providerMeta = getModelProviderMeta(
+                  peer.model_id,
+                  peer.model_provider
+                );
+                return (
+                  <Link
+                    key={peer.id}
+                    href={`/portfolio/${peer.slug}`}
+                    aria-current={peer.is_current ? 'page' : undefined}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors sm:min-h-0 ${
+                      peer.is_current
+                        ? 'border-zinc-950 bg-zinc-950 font-medium text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'border-zinc-200/80 bg-zinc-50/70 text-zinc-700 hover:border-zinc-300 hover:bg-white hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-50'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        peer.is_current
+                          ? 'bg-white dark:bg-zinc-950'
+                          : providerMeta.dotClass
+                      }`}
+                    />
+                    <span className="whitespace-nowrap">
+                      {peer.display_model_name}
+                    </span>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        peer.is_current
+                          ? 'text-zinc-300 dark:text-zinc-600'
+                          : 'text-zinc-400 dark:text-zinc-500'
+                      }`}
+                    >
+                      {formatDisplayDate(peer.t0_price_date)}
+                    </span>
+                    <span
+                      className={`font-mono text-[11px] font-medium tabular-nums ${
+                        peer.is_current
+                          ? 'text-white dark:text-zinc-950'
+                          : isBearish
+                            ? 'text-zinc-700 dark:text-zinc-300'
+                            : returnColorClass(peer.return_itd)
+                      }`}
+                    >
+                      {formatReturnText(peer.return_itd)}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
 
         {/* Prompt Card */}
         <section className="mt-6 rounded-xl border border-zinc-200/80 bg-white px-4 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:px-5 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
@@ -267,10 +365,7 @@ export function PortfolioDetailClient({
         {/* 4-Column Performance Cards */}
         <section className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
           {returnCards.map((stat) => {
-            const spread =
-              stat.value !== null && stat.benchmarkValue !== null
-                ? stat.value - stat.benchmarkValue
-                : null;
+            const spread = stat.alphaValue;
             return (
               <div
                 key={stat.label}
@@ -280,9 +375,18 @@ export function PortfolioDetailClient({
                   {stat.label}
                 </p>
                 <p
-                  className={`mt-1.5 font-mono text-xl font-semibold tabular-nums sm:text-2xl ${returnColorClass(
-                    stat.value
-                  )}`}
+                  title={
+                    isBearish
+                      ? 'Bearish Watchlist: negative returns indicate flagged stocks declined.'
+                      : undefined
+                  }
+                  className={`mt-1.5 font-mono text-xl font-semibold tabular-nums sm:text-2xl ${
+                    isBearish
+                      ? stat.value === null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : 'text-zinc-800 dark:text-zinc-200'
+                      : returnColorClass(stat.value)
+                  }`}
                 >
                   {formatReturnText(stat.value)}
                 </p>
@@ -290,14 +394,20 @@ export function PortfolioDetailClient({
                   <p className="truncate text-zinc-500 dark:text-zinc-400">
                     Nifty 500: {formatReturnText(stat.benchmarkValue)}
                   </p>
-                  {spread !== null ? (
-                    <p className="truncate text-zinc-400 dark:text-zinc-500">
-                      <span className={returnColorClass(spread)}>
-                        {formatReturnText(spread)}
-                      </span>{' '}
-                      vs Nifty 500
-                    </p>
-                  ) : null}
+                  <p className="truncate text-zinc-400 dark:text-zinc-500">
+                    <span
+                      className={
+                        isBearish
+                          ? spread === null
+                            ? 'text-zinc-400 dark:text-zinc-500'
+                            : 'text-zinc-700 dark:text-zinc-300'
+                          : returnColorClass(spread)
+                      }
+                    >
+                      {formatReturnText(spread)}
+                    </span>{' '}
+                    vs. Nifty 500
+                  </p>
                 </div>
               </div>
             );

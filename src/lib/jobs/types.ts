@@ -11,6 +11,7 @@ export const ACTIVE_JOB_STATUSES: readonly GenerationJobStatus[] = [
 export interface GenerationJobItem {
   id: string;
   submission_id: string | null;
+  prompt_group_id: string | null;
   prompt_text: string;
   model_id: string;
   provider: string;

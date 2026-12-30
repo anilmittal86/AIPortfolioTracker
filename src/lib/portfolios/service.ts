@@ -7,24 +7,32 @@ import {
   portfolioHoldings,
   portfolioNavHistory,
   portfolios,
+  promptGroups,
   syncLogs,
   type GenerationMode,
+  type PromptGroupPolarity,
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
   INITIAL_CAPITAL,
   allocateUnitsAtT0,
+  computeBenchmarkAlphaForWindows,
   computeDailyNavSeries,
   computeHoldingsAnalytics,
   computeHorizonMetrics,
   roundTo,
   validateWeights,
   type AllocatedHolding,
+  type BenchmarkAlphaMetrics,
   type BenchmarkWindowReturns,
   type HorizonMetrics,
   type NavHistoryPoint,
 } from '@/lib/analytics/nav';
 import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
+import {
+  formatDisplayModelName,
+  normalizeModelFilterKey,
+} from '@/lib/llm/display';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
   EOD_STALE_GAP_DAYS,
@@ -45,6 +53,19 @@ import {
   type PortfolioValidationPreview,
   type ValidatedHoldingPreview,
 } from '@/lib/portfolios/validator';
+import {
+  cleanGroupDisplayTitle,
+  computeGroupDateStats,
+  inferPromptPolarity,
+  inferUniverseLabel,
+} from '@/lib/prompt-groups/helpers';
+import {
+  listAdminPromptGroups,
+  resolveOrCreatePromptGroupForLock,
+  sha256PromptHash,
+  type AdminPromptGroupItem,
+  type NewPromptGroupInput,
+} from '@/lib/prompt-groups/server';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 type DbExecutor = Pick<
@@ -70,7 +91,9 @@ export interface PortfolioSummaryItem {
   slug: string;
   title: string;
   prompt_text: string;
+  prompt_group_id: string | null;
   model_id: string;
+  display_model_name: string;
   model_provider: string;
   web_search_enabled: boolean;
   generation_mode: 'api_web_search' | 'manual_import';
@@ -81,12 +104,50 @@ export interface PortfolioSummaryItem {
   rejected_count: number;
   holding_symbols: string[];
   metrics: HorizonMetrics;
+  sinceInceptionPct: number | null;
+  return3mPct: number | null;
+  return6mPct: number | null;
+  return1yPct: number | null;
+  benchmarkSinceInceptionPct: number | null;
+  benchmark3mPct: number | null;
+  benchmark6mPct: number | null;
+  benchmark1yPct: number | null;
+  alphaSinceInceptionPct: number | null;
+  alpha3mPct: number | null;
+  alpha6mPct: number | null;
+  alpha1yPct: number | null;
+}
+
+export interface PromptGroupSummaryItem {
+  id: string;
+  slug: string;
+  display_title: string;
+  canonical_prompt: string;
+  prompt_hash: string;
+  universe_label: string | null;
+  target_stock_count: number | null;
+  polarity: PromptGroupPolarity;
+  is_persisted: boolean;
+  model_count: number;
+  has_mixed_start_dates: boolean;
+  min_start_date: string | null;
+  max_start_date: string | null;
+  latest_created_at: string | null;
+  portfolios: PortfolioSummaryItem[];
+}
+
+export interface ModelFilterOption {
+  id: string;
+  label: string;
+  count: number;
 }
 
 export interface AdminPortfolioListItem {
   id: string;
   slug: string;
   title: string;
+  prompt_group_id: string | null;
+  prompt_group_title: string | null;
   model_id: string;
   t0_price_date: string;
   created_at: string;
@@ -96,7 +157,31 @@ export interface AdminPortfolioListItem {
 
 export interface AdminPortfoliosResult {
   portfolios: AdminPortfolioListItem[];
+  prompt_groups: AdminPromptGroupItem[];
   last_sync_at: string | null;
+}
+
+export interface PortfolioPeerItem {
+  id: string;
+  slug: string;
+  model_id: string;
+  display_model_name: string;
+  model_provider: string;
+  t0_price_date: string;
+  return_itd: number | null;
+  alpha_itd: number | null;
+  is_current: boolean;
+}
+
+export interface PortfolioPromptGroupDetail {
+  id: string;
+  slug: string;
+  display_title: string;
+  canonical_prompt: string;
+  universe_label: string | null;
+  target_stock_count: number | null;
+  polarity: PromptGroupPolarity;
+  peers: PortfolioPeerItem[];
 }
 
 export interface PortfolioDetailResponse {
@@ -105,7 +190,9 @@ export interface PortfolioDetailResponse {
     slug: string;
     title: string;
     prompt_text: string;
+    prompt_group_id: string | null;
     model_id: string;
+    display_model_name: string;
     model_provider: string;
     web_search_enabled: boolean;
     generation_mode: 'api_web_search' | 'manual_import';
@@ -117,11 +204,16 @@ export interface PortfolioDetailResponse {
     rejected_symbols: RejectedSymbolAudit[];
   };
   metrics: HorizonMetrics;
+  alpha_metrics: BenchmarkAlphaMetrics;
+  prompt_group: PortfolioPromptGroupDetail | null;
   holdings: PortfolioHoldingItem[];
 }
 
 export interface ListPortfoliosResult {
   portfolios: PortfolioSummaryItem[];
+  prompt_groups: PromptGroupSummaryItem[];
+  available_universes: string[];
+  available_model_options: ModelFilterOption[];
   nifty500_baseline: BenchmarkWindowReturns;
   last_sync_at: string | null;
   latest_eod_date: string | null;
@@ -520,13 +612,18 @@ export async function findRecentDuplicatePortfolio(
 
 export async function lockValidatedPortfolio(
   db: AnyPgDb,
-  preview: PortfolioValidationPreview
+  preview: PortfolioValidationPreview,
+  groupOptions?: {
+    prompt_group_id?: string | null;
+    new_prompt_group?: NewPromptGroupInput | null;
+  }
 ): Promise<{
   id: string;
   slug: string;
   title: string;
   t0_price_date: string;
   holdings_count: number;
+  prompt_group_id: string | null;
 }> {
   if (!preview.can_lock || !preview.t0_price_date) {
     throw new Error(
@@ -540,12 +637,21 @@ export async function lockValidatedPortfolio(
     const slug = await generateUniqueSlug(tx, preview.title);
     await upsertMarketData(tx, preview);
 
+    const promptGroupId = await resolveOrCreatePromptGroupForLock(tx, {
+      prompt_text: preview.prompt_text,
+      portfolio_title: preview.title,
+      holdings_count: preview.valid_holdings.length,
+      explicit_group_id: groupOptions?.prompt_group_id ?? null,
+      new_group: groupOptions?.new_prompt_group ?? null,
+    });
+
     const [created] = await tx
       .insert(portfolios)
       .values({
         slug,
         title: preview.title,
         prompt_text: preview.prompt_text,
+        prompt_group_id: promptGroupId,
         model_id: preview.model_id,
         model_provider: preview.model_provider,
         web_search_enabled: preview.web_search_enabled,
@@ -561,6 +667,7 @@ export async function lockValidatedPortfolio(
         slug: portfolios.slug,
         title: portfolios.title,
         t0_price_date: portfolios.t0_price_date,
+        prompt_group_id: portfolios.prompt_group_id,
       });
 
     await tx.insert(portfolioHoldings).values(
@@ -632,6 +739,7 @@ export async function lockValidatedPortfolio(
       title: created.title,
       t0_price_date: String(created.t0_price_date).slice(0, 10),
       holdings_count: preview.valid_holdings.length,
+      prompt_group_id: created.prompt_group_id ?? null,
     };
   });
 }
@@ -639,40 +747,46 @@ export async function lockValidatedPortfolio(
 export async function listAdminPortfolios(
   db: AnyPgDb
 ): Promise<AdminPortfoliosResult> {
-  const [portfolioRows, holdingCounts, latestLogs] = await Promise.all([
-    db
-      .select({
-        id: portfolios.id,
-        slug: portfolios.slug,
-        title: portfolios.title,
-        model_id: portfolios.model_id,
-        t0_price_date: portfolios.t0_price_date,
-        is_demo_seed: portfolios.is_demo_seed,
-        created_at: portfolios.created_at,
-      })
-      .from(portfolios)
-      .orderBy(desc(portfolios.created_at)),
-    db
-      .select({
-        portfolio_id: portfolioHoldings.portfolio_id,
-        count: sql<number>`count(*)`,
-      })
-      .from(portfolioHoldings)
-      .groupBy(portfolioHoldings.portfolio_id),
-    db
-      .select({
-        started_at: syncLogs.started_at,
-        finished_at: syncLogs.finished_at,
-      })
-      .from(syncLogs)
-      .orderBy(desc(syncLogs.id))
-      .limit(1),
-  ]);
+  const [portfolioRows, holdingCounts, latestLogs, promptGroupList] =
+    await Promise.all([
+      db
+        .select({
+          id: portfolios.id,
+          slug: portfolios.slug,
+          title: portfolios.title,
+          prompt_group_id: portfolios.prompt_group_id,
+          model_id: portfolios.model_id,
+          t0_price_date: portfolios.t0_price_date,
+          is_demo_seed: portfolios.is_demo_seed,
+          created_at: portfolios.created_at,
+        })
+        .from(portfolios)
+        .orderBy(desc(portfolios.created_at)),
+      db
+        .select({
+          portfolio_id: portfolioHoldings.portfolio_id,
+          count: sql<number>`count(*)`,
+        })
+        .from(portfolioHoldings)
+        .groupBy(portfolioHoldings.portfolio_id),
+      db
+        .select({
+          started_at: syncLogs.started_at,
+          finished_at: syncLogs.finished_at,
+        })
+        .from(syncLogs)
+        .orderBy(desc(syncLogs.id))
+        .limit(1),
+      listAdminPromptGroups(db),
+    ]);
 
   const countMap = new Map<string, number>();
   for (const row of holdingCounts) {
     countMap.set(row.portfolio_id, Number(row.count));
   }
+  const groupTitleMap = new Map<string, string>(
+    promptGroupList.map((g) => [g.id, g.display_title])
+  );
 
   const lastLog = latestLogs[0];
   const lastSyncAt = lastLog?.finished_at
@@ -686,12 +800,17 @@ export async function listAdminPortfolios(
       id: p.id,
       slug: p.slug,
       title: p.title,
+      prompt_group_id: p.prompt_group_id,
+      prompt_group_title: p.prompt_group_id
+        ? (groupTitleMap.get(p.prompt_group_id) ?? null)
+        : null,
       model_id: p.model_id,
       t0_price_date: String(p.t0_price_date).slice(0, 10),
       created_at: p.created_at.toISOString(),
       is_demo_seed: p.is_demo_seed,
       stocks_count: countMap.get(p.id) ?? 0,
     })),
+    prompt_groups: promptGroupList,
     last_sync_at: lastSyncAt,
   };
 }
@@ -870,8 +989,9 @@ export async function listPortfoliosSummary(
     dir?: 'asc' | 'desc';
   }
 ): Promise<ListPortfoliosResult> {
-  const [allPortfolios, latestLogs] = await Promise.all([
+  const [allPortfolios, allGroupRows, latestLogs] = await Promise.all([
     db.select().from(portfolios).orderBy(desc(portfolios.created_at)),
+    db.select().from(promptGroups),
     db.select().from(syncLogs).orderBy(desc(syncLogs.id)).limit(1),
   ]);
 
@@ -901,6 +1021,9 @@ export async function listPortfoliosSummary(
   if (allPortfolios.length === 0) {
     return {
       portfolios: [],
+      prompt_groups: [],
+      available_universes: [],
+      available_model_options: [],
       nifty500_baseline: emptyBaseline(null),
       last_sync_at: lastSyncAt,
       latest_eod_date: null,
@@ -909,7 +1032,12 @@ export async function listPortfoliosSummary(
   }
 
   const portfolioIds = allPortfolios.map((p) => p.id);
-  const [allHoldings, allNavRows] = await Promise.all([
+  const minT0 = allPortfolios
+    .map((p) => String(p.t0_price_date).slice(0, 10))
+    .sort()[0];
+  const benchmarkMinDate = addCalendarDays(minT0, -14);
+
+  const [allHoldings, allNavRows, benchmarkPricesMap] = await Promise.all([
     db
       .select({
         portfolio_id: portfolioHoldings.portfolio_id,
@@ -923,7 +1051,12 @@ export async function listPortfoliosSummary(
       .from(portfolioNavHistory)
       .where(inArray(portfolioNavHistory.portfolio_id, portfolioIds))
       .orderBy(asc(portfolioNavHistory.trade_date)),
+    loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker], benchmarkMinDate),
   ]);
+
+  const niftySeriesMap =
+    benchmarkPricesMap.get(NIFTY_500_BENCHMARK.yfTicker) ??
+    new Map<string, number>();
 
   const holdingsByPortfolio = new Map<
     string,
@@ -951,6 +1084,28 @@ export async function listPortfoliosSummary(
     navByPortfolio.set(n.portfolio_id, arr);
   }
 
+  const modelOptionBuckets = new Map<
+    string,
+    { id: string; label: string; count: number }
+  >();
+  for (const p of allPortfolios) {
+    const key = normalizeModelFilterKey(p.model_id);
+    if (!key) continue;
+    const existing = modelOptionBuckets.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      modelOptionBuckets.set(key, {
+        id: key,
+        label: formatDisplayModelName(p.model_id),
+        count: 1,
+      });
+    }
+  }
+  const availableModelOptions = Array.from(modelOptionBuckets.values()).sort(
+    (a, b) => a.label.localeCompare(b.label)
+  );
+
   let summaries: Array<{
     item: PortfolioSummaryItem;
     holdingTokens: Array<{ symbol: string; company_name: string }>;
@@ -959,6 +1114,18 @@ export async function listPortfoliosSummary(
     const t0Date = String(p.t0_price_date).slice(0, 10);
     const navSeries = navByPortfolio.get(p.id) ?? [];
     const metrics = computeHorizonMetrics(navSeries, t0Date);
+    const alpha = computeBenchmarkAlphaForWindows({
+      t0Date,
+      asOfDate: metrics.as_of_date,
+      elapsedDays: metrics.elapsed_days,
+      returns: {
+        itd: metrics.return_itd,
+        r3m: metrics.return_3m,
+        r6m: metrics.return_6m,
+        r1y: metrics.return_1y,
+      },
+      benchmarkPrices: niftySeriesMap,
+    });
 
     return {
       item: {
@@ -966,7 +1133,9 @@ export async function listPortfoliosSummary(
         slug: p.slug,
         title: p.title,
         prompt_text: p.prompt_text,
+        prompt_group_id: p.prompt_group_id ?? null,
         model_id: p.model_id,
+        display_model_name: formatDisplayModelName(p.model_id),
         model_provider: p.model_provider,
         web_search_enabled: p.web_search_enabled,
         generation_mode: p.generation_mode,
@@ -977,6 +1146,18 @@ export async function listPortfoliosSummary(
         rejected_count: (p.rejected_symbols_json ?? []).length,
         holding_symbols: pHoldings.map((h) => h.symbol),
         metrics,
+        sinceInceptionPct: metrics.return_itd,
+        return3mPct: metrics.return_3m,
+        return6mPct: metrics.return_6m,
+        return1yPct: metrics.return_1y,
+        benchmarkSinceInceptionPct: alpha.benchmarkSinceInceptionPct,
+        benchmark3mPct: alpha.benchmark3mPct,
+        benchmark6mPct: alpha.benchmark6mPct,
+        benchmark1yPct: alpha.benchmark1yPct,
+        alphaSinceInceptionPct: alpha.alphaSinceInceptionPct,
+        alpha3mPct: alpha.alpha3mPct,
+        alpha6mPct: alpha.alpha6mPct,
+        alpha1yPct: alpha.alpha1yPct,
       },
       holdingTokens: pHoldings,
     };
@@ -984,8 +1165,11 @@ export async function listPortfoliosSummary(
 
   if (params?.model && params.model !== 'ALL') {
     const modelFilter = params.model.trim().toLowerCase();
+    const filterKey = normalizeModelFilterKey(params.model);
     summaries = summaries.filter(
-      (s) => s.item.model_id.trim().toLowerCase() === modelFilter
+      (s) =>
+        s.item.model_id.trim().toLowerCase() === modelFilter ||
+        normalizeModelFilterKey(s.item.model_id) === filterKey
     );
   }
 
@@ -995,6 +1179,8 @@ export async function listPortfoliosSummary(
       (s) =>
         s.item.title.toLowerCase().includes(q) ||
         s.item.prompt_text.toLowerCase().includes(q) ||
+        s.item.display_model_name.toLowerCase().includes(q) ||
+        s.item.model_id.toLowerCase().includes(q) ||
         s.holdingTokens.some(
           (h) =>
             h.symbol.toLowerCase().includes(q) ||
@@ -1022,7 +1208,7 @@ export async function listPortfoliosSummary(
         cmp = a.title.localeCompare(b.title) * dir;
         break;
       case 'model':
-        cmp = a.model_id.localeCompare(b.model_id) * dir;
+        cmp = a.display_model_name.localeCompare(b.display_model_name) * dir;
         break;
       case 'inception':
         cmp = a.t0_price_date.localeCompare(b.t0_price_date) * dir;
@@ -1048,11 +1234,110 @@ export async function listPortfoliosSummary(
         break;
     }
 
-    return cmp !== 0 ? cmp : b.created_at.localeCompare(a.created_at);
+    if (cmp !== 0) return cmp;
+    if (a.t0_price_date !== b.t0_price_date) {
+      return b.t0_price_date.localeCompare(a.t0_price_date);
+    }
+    return b.created_at.localeCompare(a.created_at);
   });
+
+  const groupRowMap = new Map(allGroupRows.map((g) => [g.id, g]));
+  const groupBuckets = new Map<
+    string,
+    {
+      persisted: (typeof allGroupRows)[number] | null;
+      items: PortfolioSummaryItem[];
+    }
+  >();
+
+  for (const s of summaries) {
+    const persisted =
+      s.item.prompt_group_id !== null
+        ? (groupRowMap.get(s.item.prompt_group_id) ?? null)
+        : null;
+    const key = persisted ? `pg:${persisted.id}` : `solo:${s.item.id}`;
+    const existing = groupBuckets.get(key);
+    if (existing) {
+      existing.items.push(s.item);
+    } else {
+      groupBuckets.set(key, { persisted, items: [s.item] });
+    }
+  }
+
+  const promptGroupItems: PromptGroupSummaryItem[] = Array.from(
+    groupBuckets.values()
+  ).map(({ persisted, items }) => {
+    const dateStats = computeGroupDateStats(items.map((p) => p.t0_price_date));
+    const latestCreatedAt = items
+      .map((p) => p.created_at)
+      .sort()
+      .at(-1) ?? null;
+
+    if (persisted) {
+      return {
+        id: persisted.id,
+        slug: persisted.slug,
+        display_title: persisted.display_title,
+        canonical_prompt: persisted.canonical_prompt,
+        prompt_hash: persisted.prompt_hash,
+        universe_label: persisted.universe_label,
+        target_stock_count: persisted.target_stock_count,
+        polarity: persisted.polarity,
+        is_persisted: true,
+        model_count: items.length,
+        has_mixed_start_dates: dateStats.hasMixedStartDates,
+        min_start_date: dateStats.minStartDate,
+        max_start_date: dateStats.maxStartDate,
+        latest_created_at: latestCreatedAt,
+        portfolios: items,
+      };
+    }
+
+    const solo = items[0];
+    const cleanTitle = cleanGroupDisplayTitle(solo.title, solo.prompt_text);
+    return {
+      id: `virtual-${solo.id}`,
+      slug: solo.slug,
+      display_title: cleanTitle,
+      canonical_prompt: solo.prompt_text,
+      prompt_hash: sha256PromptHash(solo.prompt_text),
+      universe_label: inferUniverseLabel(solo.prompt_text, solo.title),
+      target_stock_count:
+        detectRequestedStockCount(solo.prompt_text) ?? solo.stocks_count,
+      polarity: inferPromptPolarity(solo.prompt_text, solo.title),
+      is_persisted: false,
+      model_count: items.length,
+      has_mixed_start_dates: false,
+      min_start_date: dateStats.minStartDate,
+      max_start_date: dateStats.maxStartDate,
+      latest_created_at: latestCreatedAt,
+      portfolios: items,
+    };
+  });
+
+  // Default order: multi-model groups first (recent activity, then model count), then single-model groups
+  promptGroupItems.sort((a, b) => {
+    const multiCmp = Number(b.model_count > 1) - Number(a.model_count > 1);
+    if (multiCmp !== 0) return multiCmp;
+    const dateCmp = (b.max_start_date ?? '').localeCompare(
+      a.max_start_date ?? ''
+    );
+    if (dateCmp !== 0) return dateCmp;
+    if (a.model_count !== b.model_count) return b.model_count - a.model_count;
+    return (b.latest_created_at ?? '').localeCompare(a.latest_created_at ?? '');
+  });
+
+  const universeSet = new Set<string>();
+  for (const g of promptGroupItems) {
+    if (g.universe_label) universeSet.add(g.universe_label);
+  }
+  const availableUniverses = Array.from(universeSet).sort();
 
   return {
     portfolios: summaries.map((s) => s.item),
+    prompt_groups: promptGroupItems,
+    available_universes: availableUniverses,
+    available_model_options: availableModelOptions,
     nifty500_baseline: emptyBaseline(latestNavDate),
     last_sync_at: lastSyncAt,
     latest_eod_date: latestNavDate,
@@ -1070,7 +1355,7 @@ export async function getPortfolioDetail(
     .where(eq(portfolios.slug, slug));
   if (!p) return null;
 
-  const [pHoldings, rawNavRows] = await Promise.all([
+  const [pHoldings, rawNavRows, groupRow, siblingRows] = await Promise.all([
     db
       .select()
       .from(portfolioHoldings)
@@ -1080,6 +1365,27 @@ export async function getPortfolioDetail(
       .from(portfolioNavHistory)
       .where(eq(portfolioNavHistory.portfolio_id, p.id))
       .orderBy(asc(portfolioNavHistory.trade_date)),
+    p.prompt_group_id
+      ? db
+          .select()
+          .from(promptGroups)
+          .where(eq(promptGroups.id, p.prompt_group_id))
+          .limit(1)
+          .then((rows) => rows[0] ?? null)
+      : Promise.resolve(null),
+    p.prompt_group_id
+      ? db
+          .select({
+            id: portfolios.id,
+            slug: portfolios.slug,
+            model_id: portfolios.model_id,
+            model_provider: portfolios.model_provider,
+            t0_price_date: portfolios.t0_price_date,
+            created_at: portfolios.created_at,
+          })
+          .from(portfolios)
+          .where(eq(portfolios.prompt_group_id, p.prompt_group_id))
+      : Promise.resolve([]),
   ]);
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
@@ -1092,11 +1398,119 @@ export async function getPortfolioDetail(
   const metrics = computeHorizonMetrics(navSeries, t0Date);
   const asOfDate = metrics.as_of_date ?? t0Date;
 
-  const pricesMap = await loadLatestPricesMap(
-    db,
-    pHoldings.map((h) => h.yf_ticker),
-    asOfDate
-  );
+  const siblingIds = siblingRows
+    .map((s) => s.id)
+    .filter((id) => id !== p.id);
+  const minBenchT0 = [
+    t0Date,
+    ...siblingRows.map((s) => String(s.t0_price_date).slice(0, 10)),
+  ].sort()[0];
+
+  const [pricesMap, benchmarkPricesMap, peerNavRows] = await Promise.all([
+    loadLatestPricesMap(
+      db,
+      pHoldings.map((h) => h.yf_ticker),
+      asOfDate
+    ),
+    loadPricesMap(
+      db,
+      [NIFTY_500_BENCHMARK.yfTicker],
+      addCalendarDays(minBenchT0, -14)
+    ),
+    siblingIds.length > 0
+      ? db
+          .select()
+          .from(portfolioNavHistory)
+          .where(inArray(portfolioNavHistory.portfolio_id, siblingIds))
+          .orderBy(asc(portfolioNavHistory.trade_date))
+      : Promise.resolve([]),
+  ]);
+
+  const niftySeriesMap =
+    benchmarkPricesMap.get(NIFTY_500_BENCHMARK.yfTicker) ??
+    new Map<string, number>();
+
+  const alphaMetrics = computeBenchmarkAlphaForWindows({
+    t0Date,
+    asOfDate: metrics.as_of_date,
+    elapsedDays: metrics.elapsed_days,
+    returns: {
+      itd: metrics.return_itd,
+      r3m: metrics.return_3m,
+      r6m: metrics.return_6m,
+      r1y: metrics.return_1y,
+    },
+    benchmarkPrices: niftySeriesMap,
+  });
+
+  const peerNavByPortfolio = new Map<string, NavHistoryPoint[]>();
+  for (const n of peerNavRows) {
+    const arr = peerNavByPortfolio.get(n.portfolio_id) ?? [];
+    arr.push({
+      trade_date: String(n.trade_date).slice(0, 10),
+      nav: Number(n.nav),
+      benchmark_nav: Number(n.benchmark_nav),
+    });
+    peerNavByPortfolio.set(n.portfolio_id, arr);
+  }
+
+  let promptGroupDetail: PortfolioPromptGroupDetail | null = null;
+  if (groupRow) {
+    const peers: PortfolioPeerItem[] = siblingRows
+      .map((s) => {
+        const sT0 = String(s.t0_price_date).slice(0, 10);
+        const sMetrics =
+          s.id === p.id
+            ? metrics
+            : computeHorizonMetrics(peerNavByPortfolio.get(s.id) ?? [], sT0);
+        const sAlpha =
+          s.id === p.id
+            ? alphaMetrics
+            : computeBenchmarkAlphaForWindows({
+                t0Date: sT0,
+                asOfDate: sMetrics.as_of_date,
+                elapsedDays: sMetrics.elapsed_days,
+                returns: {
+                  itd: sMetrics.return_itd,
+                  r3m: sMetrics.return_3m,
+                  r6m: sMetrics.return_6m,
+                  r1y: sMetrics.return_1y,
+                },
+                benchmarkPrices: niftySeriesMap,
+              });
+        return {
+          id: s.id,
+          slug: s.slug,
+          model_id: s.model_id,
+          display_model_name: formatDisplayModelName(s.model_id),
+          model_provider: s.model_provider,
+          t0_price_date: sT0,
+          return_itd: sMetrics.return_itd,
+          alpha_itd: sAlpha.alphaSinceInceptionPct,
+          is_current: s.id === p.id,
+        };
+      })
+      .sort((a, b) => {
+        if (a.return_itd === null && b.return_itd === null) {
+          return b.t0_price_date.localeCompare(a.t0_price_date);
+        }
+        if (a.return_itd === null) return 1;
+        if (b.return_itd === null) return -1;
+        if (b.return_itd !== a.return_itd) return b.return_itd - a.return_itd;
+        return b.t0_price_date.localeCompare(a.t0_price_date);
+      });
+
+    promptGroupDetail = {
+      id: groupRow.id,
+      slug: groupRow.slug,
+      display_title: groupRow.display_title,
+      canonical_prompt: groupRow.canonical_prompt,
+      universe_label: groupRow.universe_label,
+      target_stock_count: groupRow.target_stock_count,
+      polarity: groupRow.polarity,
+      peers,
+    };
+  }
 
   const allocated: AllocatedHolding[] = pHoldings.map((h) => ({
     symbol: h.symbol,
@@ -1133,7 +1547,9 @@ export async function getPortfolioDetail(
       slug: p.slug,
       title: p.title,
       prompt_text: p.prompt_text,
+      prompt_group_id: p.prompt_group_id ?? null,
       model_id: p.model_id,
+      display_model_name: formatDisplayModelName(p.model_id),
       model_provider: p.model_provider,
       web_search_enabled: p.web_search_enabled,
       generation_mode: p.generation_mode,
@@ -1145,6 +1561,8 @@ export async function getPortfolioDetail(
       rejected_symbols: p.rejected_symbols_json ?? [],
     },
     metrics,
+    alpha_metrics: alphaMetrics,
+    prompt_group: promptGroupDetail,
     holdings,
   };
 }

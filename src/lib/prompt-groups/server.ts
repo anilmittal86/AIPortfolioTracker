@@ -1,0 +1,292 @@
+import { asc, desc, eq, sql } from 'drizzle-orm';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import * as schema from '@/db/schema';
+import {
+  portfolios,
+  promptGroups,
+  type PromptGroupPolarity,
+} from '@/db/schema';
+import { detectRequestedStockCount } from '@/lib/llm/router';
+import {
+  sha256PromptHash,
+} from '@/lib/prompt-groups/backfill-rules';
+import {
+  cleanGroupDisplayTitle,
+  inferPromptPolarity,
+  inferUniverseLabel,
+  normalizePromptForHash,
+  slugifyGroupTitle,
+} from '@/lib/prompt-groups/helpers';
+
+type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
+type DbExecutor = Pick<AnyPgDb, 'select' | 'insert' | 'update'>;
+
+export interface AdminPromptGroupItem {
+  id: string;
+  slug: string;
+  display_title: string;
+  canonical_prompt: string;
+  prompt_hash: string;
+  universe_label: string | null;
+  target_stock_count: number | null;
+  polarity: PromptGroupPolarity;
+  portfolio_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewPromptGroupInput {
+  display_title: string;
+  universe_label?: string | null;
+  target_stock_count?: number | null;
+  polarity?: PromptGroupPolarity;
+  canonical_prompt?: string;
+}
+
+export { sha256PromptHash, normalizePromptForHash };
+
+async function generateUniqueGroupSlug(
+  db: DbExecutor,
+  displayTitle: string
+): Promise<string> {
+  const base = slugifyGroupTitle(displayTitle);
+  const existing = await db
+    .select({ slug: promptGroups.slug })
+    .from(promptGroups)
+    .where(eq(promptGroups.slug, base));
+  if (existing.length === 0) return base;
+  const suffix = Math.random().toString(36).slice(2, 7);
+  return `${base}-${suffix}`;
+}
+
+/**
+ * Resolves an existing prompt group by explicit ID or normalized `prompt_hash`,
+ * or inserts a new `prompt_groups` row atomically inside the caller's DB executor/transaction.
+ */
+export async function resolveOrCreatePromptGroupForLock(
+  executor: DbExecutor,
+  params: {
+    prompt_text: string;
+    portfolio_title: string;
+    holdings_count: number;
+    explicit_group_id?: string | null;
+    new_group?: NewPromptGroupInput | null;
+  }
+): Promise<string> {
+  if (params.explicit_group_id) {
+    const [existing] = await executor
+      .select({ id: promptGroups.id })
+      .from(promptGroups)
+      .where(eq(promptGroups.id, params.explicit_group_id))
+      .limit(1);
+    if (!existing) {
+      throw new Error(
+        `Selected prompt group (${params.explicit_group_id}) was not found.`
+      );
+    }
+    return existing.id;
+  }
+
+  const canonicalPrompt = (
+    params.new_group?.canonical_prompt?.trim() || params.prompt_text.trim()
+  );
+  const promptHash = sha256PromptHash(canonicalPrompt);
+
+  const [byHash] = await executor
+    .select({ id: promptGroups.id })
+    .from(promptGroups)
+    .where(eq(promptGroups.prompt_hash, promptHash))
+    .limit(1);
+  if (byHash) {
+    return byHash.id;
+  }
+
+  const displayTitle =
+    params.new_group?.display_title.trim() ||
+    cleanGroupDisplayTitle(params.portfolio_title, canonicalPrompt);
+  const universeLabel =
+    params.new_group?.universe_label !== undefined
+      ? params.new_group.universe_label?.trim() || null
+      : inferUniverseLabel(canonicalPrompt, displayTitle);
+  const targetStockCount =
+    params.new_group?.target_stock_count !== undefined
+      ? params.new_group.target_stock_count
+      : (detectRequestedStockCount(canonicalPrompt) ?? params.holdings_count);
+  const polarity: PromptGroupPolarity =
+    params.new_group?.polarity ??
+    inferPromptPolarity(canonicalPrompt, displayTitle);
+
+  const slug = await generateUniqueGroupSlug(executor, displayTitle);
+  const [created] = await executor
+    .insert(promptGroups)
+    .values({
+      slug,
+      display_title: displayTitle,
+      canonical_prompt: canonicalPrompt,
+      prompt_hash: promptHash,
+      universe_label: universeLabel,
+      target_stock_count: targetStockCount,
+      polarity,
+    })
+    .returning({ id: promptGroups.id });
+
+  return created.id;
+}
+
+export async function listAdminPromptGroups(
+  db: AnyPgDb
+): Promise<AdminPromptGroupItem[]> {
+  const [groupRows, counts] = await Promise.all([
+    db
+      .select()
+      .from(promptGroups)
+      .orderBy(desc(promptGroups.updated_at), asc(promptGroups.display_title)),
+    db
+      .select({
+        prompt_group_id: portfolios.prompt_group_id,
+        count: sql<number>`count(*)`,
+      })
+      .from(portfolios)
+      .groupBy(portfolios.prompt_group_id),
+  ]);
+
+  const countMap = new Map<string, number>();
+  for (const row of counts) {
+    if (row.prompt_group_id) {
+      countMap.set(row.prompt_group_id, Number(row.count));
+    }
+  }
+
+  return groupRows.map((g) => ({
+    id: g.id,
+    slug: g.slug,
+    display_title: g.display_title,
+    canonical_prompt: g.canonical_prompt,
+    prompt_hash: g.prompt_hash,
+    universe_label: g.universe_label,
+    target_stock_count: g.target_stock_count,
+    polarity: g.polarity,
+    portfolio_count: countMap.get(g.id) ?? 0,
+    created_at: g.created_at.toISOString(),
+    updated_at: g.updated_at.toISOString(),
+  }));
+}
+
+export class PromptGroupConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PromptGroupConflictError';
+  }
+}
+
+export async function updatePromptGroupById(
+  db: AnyPgDb,
+  id: string,
+  patch: {
+    display_title?: string;
+    universe_label?: string | null;
+    target_stock_count?: number | null;
+    polarity?: PromptGroupPolarity;
+    canonical_prompt?: string;
+  }
+): Promise<AdminPromptGroupItem | null> {
+  const [existing] = await db
+    .select()
+    .from(promptGroups)
+    .where(eq(promptGroups.id, id))
+    .limit(1);
+  if (!existing) return null;
+
+  const updateValues: Partial<typeof promptGroups.$inferInsert> = {
+    updated_at: new Date(),
+  };
+
+  if (patch.display_title !== undefined) {
+    updateValues.display_title = patch.display_title.trim();
+  }
+  if (patch.universe_label !== undefined) {
+    updateValues.universe_label = patch.universe_label?.trim() || null;
+  }
+  if (patch.target_stock_count !== undefined) {
+    updateValues.target_stock_count = patch.target_stock_count;
+  }
+  if (patch.polarity !== undefined) {
+    updateValues.polarity = patch.polarity;
+  }
+  if (patch.canonical_prompt !== undefined) {
+    const trimmedPrompt = patch.canonical_prompt.trim();
+    const nextHash = sha256PromptHash(trimmedPrompt);
+    if (nextHash !== existing.prompt_hash) {
+      const [conflict] = await db
+        .select({ id: promptGroups.id, display_title: promptGroups.display_title })
+        .from(promptGroups)
+        .where(eq(promptGroups.prompt_hash, nextHash))
+        .limit(1);
+      if (conflict && conflict.id !== id) {
+        throw new PromptGroupConflictError(
+          `Another prompt group ("${conflict.display_title}") already uses this exact normalized prompt.`
+        );
+      }
+      updateValues.prompt_hash = nextHash;
+    }
+    updateValues.canonical_prompt = trimmedPrompt;
+  }
+
+  const [updated] = await db
+    .update(promptGroups)
+    .set(updateValues)
+    .where(eq(promptGroups.id, id))
+    .returning();
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(portfolios)
+    .where(eq(portfolios.prompt_group_id, id));
+
+  return {
+    id: updated.id,
+    slug: updated.slug,
+    display_title: updated.display_title,
+    canonical_prompt: updated.canonical_prompt,
+    prompt_hash: updated.prompt_hash,
+    universe_label: updated.universe_label,
+    target_stock_count: updated.target_stock_count,
+    polarity: updated.polarity,
+    portfolio_count: Number(countRow?.count ?? 0),
+    created_at: updated.created_at.toISOString(),
+    updated_at: updated.updated_at.toISOString(),
+  };
+}
+
+export async function reassignPortfolioPromptGroup(
+  db: AnyPgDb,
+  portfolioId: string,
+  promptGroupId: string | null
+): Promise<{
+  id: string;
+  slug: string;
+  prompt_group_id: string | null;
+} | null> {
+  if (promptGroupId !== null) {
+    const [targetGroup] = await db
+      .select({ id: promptGroups.id })
+      .from(promptGroups)
+      .where(eq(promptGroups.id, promptGroupId))
+      .limit(1);
+    if (!targetGroup) {
+      throw new Error('Target prompt group not found.');
+    }
+  }
+
+  const [updated] = await db
+    .update(portfolios)
+    .set({ prompt_group_id: promptGroupId })
+    .where(eq(portfolios.id, portfolioId))
+    .returning({
+      id: portfolios.id,
+      slug: portfolios.slug,
+      prompt_group_id: portfolios.prompt_group_id,
+    });
+
+  return updated ?? null;
+}

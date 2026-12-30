@@ -30,8 +30,17 @@ import {
 } from '@/lib/portfolios/preview-helpers';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 import type { SingleTickerVerifyResult } from '@/lib/portfolios/validator';
+import {
+  CANONICAL_UNIVERSE_LABELS,
+  cleanGroupDisplayTitle,
+  inferPromptPolarity,
+  inferUniverseLabel,
+  normalizePromptForHash,
+} from '@/lib/prompt-groups/helpers';
+import type { AdminPromptGroupItem } from '@/lib/prompt-groups/server';
 import type { AdminPromptSubmissionItem } from '@/lib/submissions/service';
 import type {
+  PromptGroupPolarity,
   PromptSubmissionStatus,
   RejectedSymbolAudit,
 } from '@/db/schema';
@@ -45,6 +54,7 @@ const SAMPLE_MANUAL_JSON = `[
 
 interface AdminClientProps {
   initialPortfolios: AdminPortfolioListItem[];
+  initialPromptGroups?: AdminPromptGroupItem[];
   initialLastSyncAt: string | null;
   configuredProviders: LlmProvider[];
   initialAvailableModels: AvailableModelsResult | null;
@@ -57,6 +67,7 @@ interface AdminClientProps {
 
 export function AdminClient({
   initialPortfolios,
+  initialPromptGroups = [],
   initialLastSyncAt,
   configuredProviders,
   initialAvailableModels,
@@ -147,6 +158,24 @@ export function AdminClient({
   // Card 3: Market Data & Portfolios
   const [portfolios, setPortfolios] =
     useState<AdminPortfolioListItem[]>(initialPortfolios);
+  const [promptGroups, setPromptGroups] =
+    useState<AdminPromptGroupItem[]>(initialPromptGroups);
+  const [lockGroupSelection, setLockGroupSelection] = useState<string>('NEW');
+  const [lockNewGroupTitle, setLockNewGroupTitle] = useState('');
+  const [lockNewGroupUniverse, setLockNewGroupUniverse] = useState('');
+  const [lockNewGroupPolarity, setLockNewGroupPolarity] =
+    useState<PromptGroupPolarity>('long');
+  const [reassigningPortfolioId, setReassigningPortfolioId] = useState<
+    string | null
+  >(null);
+  const [groupEditId, setGroupEditId] = useState<string | null>(null);
+  const [groupEditTitle, setGroupEditTitle] = useState('');
+  const [groupEditUniverse, setGroupEditUniverse] = useState('');
+  const [groupEditPolarity, setGroupEditPolarity] =
+    useState<PromptGroupPolarity>('long');
+  const [groupEditPrompt, setGroupEditPrompt] = useState('');
+  const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
+  const [groupManageError, setGroupManageError] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(
     initialLastSyncAt
   );
@@ -871,6 +900,18 @@ export function AdminClient({
           model_provider: p.model_provider,
           web_search_enabled: p.web_search_enabled,
           generation_mode: p.generation_mode,
+          prompt_group_id:
+            lockGroupSelection !== 'NEW' ? lockGroupSelection : null,
+          new_prompt_group:
+            lockGroupSelection === 'NEW'
+              ? {
+                  display_title:
+                    lockNewGroupTitle.trim() ||
+                    cleanGroupDisplayTitle(p.title, p.prompt_text),
+                  universe_label: lockNewGroupUniverse.trim() || null,
+                  polarity: lockNewGroupPolarity,
+                }
+              : null,
           t0_price_date: p.t0_price_date,
           benchmark_symbol: p.benchmark_symbol,
           benchmark_entry_price: p.benchmark_entry_price,
@@ -1200,6 +1241,133 @@ export function AdminClient({
     }, [jobs, showAllJobs]);
 
   const activePreview = previews[activePreviewIdx];
+
+  useEffect(() => {
+    if (!activePreview || activePreview.status !== 'ok') return;
+    const normPrompt = normalizePromptForHash(activePreview.preview.prompt_text);
+    const matched = promptGroups.find(
+      (g) => normalizePromptForHash(g.canonical_prompt) === normPrompt
+    );
+    if (matched) {
+      setLockGroupSelection(matched.id);
+      setLockNewGroupTitle(matched.display_title);
+      setLockNewGroupUniverse(matched.universe_label ?? '');
+      setLockNewGroupPolarity(matched.polarity);
+    } else {
+      setLockGroupSelection('NEW');
+      setLockNewGroupTitle(
+        cleanGroupDisplayTitle(
+          activePreview.preview.title,
+          activePreview.preview.prompt_text
+        )
+      );
+      setLockNewGroupUniverse(
+        inferUniverseLabel(
+          activePreview.preview.prompt_text,
+          activePreview.preview.title
+        ) ?? ''
+      );
+      setLockNewGroupPolarity(
+        inferPromptPolarity(
+          activePreview.preview.prompt_text,
+          activePreview.preview.title
+        )
+      );
+    }
+  }, [activePreview, promptGroups]);
+
+  async function handleSaveGroupEdit(groupId: string) {
+    const trimmedTitle = groupEditTitle.trim();
+    if (!trimmedTitle) {
+      setGroupManageError('Display title cannot be empty.');
+      return;
+    }
+    if (savingGroupId) return;
+    setSavingGroupId(groupId);
+    setGroupManageError(null);
+    try {
+      const res = await fetch(`/api/admin/prompt-groups/${groupId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          display_title: trimmedTitle,
+          universe_label: groupEditUniverse.trim() || null,
+          polarity: groupEditPolarity,
+          canonical_prompt: groupEditPrompt.trim(),
+        }),
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        prompt_group?: AdminPromptGroupItem;
+      };
+      if (!res.ok || !body.prompt_group) {
+        setGroupManageError(body.error ?? 'Failed to update prompt group.');
+        return;
+      }
+      setPromptGroups((prev) =>
+        prev.map((g) => (g.id === groupId ? body.prompt_group! : g))
+      );
+      setPortfolios((prev) =>
+        prev.map((p) =>
+          p.prompt_group_id === groupId
+            ? { ...p, prompt_group_title: body.prompt_group!.display_title }
+            : p
+        )
+      );
+      setGroupEditId(null);
+      router.refresh();
+    } catch {
+      setGroupManageError('Network error while updating prompt group.');
+    } finally {
+      setSavingGroupId(null);
+    }
+  }
+
+  async function handleReassignPortfolioGroup(
+    portfolioId: string,
+    nextGroupId: string
+  ) {
+    if (reassigningPortfolioId) return;
+    setReassigningPortfolioId(portfolioId);
+    setGroupManageError(null);
+    const resolvedId = nextGroupId === '' ? null : nextGroupId;
+    try {
+      const res = await fetch(`/api/admin/portfolios/${portfolioId}/group`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt_group_id: resolvedId }),
+      });
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        portfolio?: { id: string; prompt_group_id: string | null };
+      };
+      if (!res.ok || !body.portfolio) {
+        setGroupManageError(body.error ?? 'Failed to reassign portfolio group.');
+        return;
+      }
+      const nextTitle = resolvedId
+        ? (promptGroups.find((g) => g.id === resolvedId)?.display_title ?? null)
+        : null;
+      setPortfolios((prev) =>
+        prev.map((p) =>
+          p.id === portfolioId
+            ? {
+                ...p,
+                prompt_group_id: body.portfolio!.prompt_group_id,
+                prompt_group_title: nextTitle,
+              }
+            : p
+        )
+      );
+      router.refresh();
+    } catch {
+      setGroupManageError('Network error while reassigning portfolio group.');
+    } finally {
+      setReassigningPortfolioId(null);
+    }
+  }
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
@@ -2066,6 +2234,74 @@ export function AdminClient({
                   </p>
                 ) : null}
 
+                {/* Prompt Group Assignment */}
+                <div className="space-y-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/60 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
+                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                    <label
+                      htmlFor="lock-prompt-group-select"
+                      className="font-medium text-zinc-900 dark:text-zinc-100"
+                    >
+                      Prompt Group
+                    </label>
+                    <select
+                      id="lock-prompt-group-select"
+                      value={lockGroupSelection}
+                      onChange={(e) => setLockGroupSelection(e.target.value)}
+                      className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:w-80 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                    >
+                      <option value="NEW">+ Create new prompt group</option>
+                      {promptGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.display_title} ({g.portfolio_count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {lockGroupSelection === 'NEW' ? (
+                    <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={lockNewGroupTitle}
+                        onChange={(e) => setLockNewGroupTitle(e.target.value)}
+                        placeholder="Group display title"
+                        aria-label="New group display title"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:col-span-3 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                      />
+                      <select
+                        value={lockNewGroupUniverse}
+                        onChange={(e) =>
+                          setLockNewGroupUniverse(e.target.value)
+                        }
+                        aria-label="New group universe"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:col-span-2 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                      >
+                        <option value="">No universe label</option>
+                        {CANONICAL_UNIVERSE_LABELS.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={lockNewGroupPolarity}
+                        onChange={(e) =>
+                          setLockNewGroupPolarity(
+                            e.target.value as PromptGroupPolarity
+                          )
+                        }
+                        aria-label="New group polarity"
+                        className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                      >
+                        <option value="long">Long</option>
+                        <option value="bearish_watchlist">
+                          Bearish Watchlist
+                        </option>
+                      </select>
+                    </div>
+                  ) : null}
+                </div>
+
                 {lockError ? (
                   <p className="text-xs text-rose-700 dark:text-rose-400">
                     {lockError}
@@ -2341,6 +2577,127 @@ export function AdminClient({
             </p>
           ) : null}
 
+          {groupManageError ? (
+            <p className="mt-4 text-xs text-rose-700 dark:text-rose-400">
+              {groupManageError}
+            </p>
+          ) : null}
+
+          {promptGroups.length > 0 ? (
+            <div className="mt-5 rounded-lg border border-zinc-200/80 bg-zinc-50/50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                Prompt Groups ({promptGroups.length})
+              </p>
+              <div className="mt-2.5 divide-y divide-zinc-200/60 dark:divide-zinc-800/70">
+                {promptGroups.map((g) => (
+                  <div key={g.id} className="py-2.5 first:pt-0 last:pb-0">
+                    {groupEditId === g.id ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={groupEditTitle}
+                          onChange={(e) => setGroupEditTitle(e.target.value)}
+                          aria-label="Prompt group display title"
+                          className="h-9 w-full rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        />
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <select
+                            value={groupEditUniverse}
+                            onChange={(e) =>
+                              setGroupEditUniverse(e.target.value)
+                            }
+                            aria-label="Prompt group universe"
+                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                          >
+                            <option value="">No universe label</option>
+                            {CANONICAL_UNIVERSE_LABELS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={groupEditPolarity}
+                            onChange={(e) =>
+                              setGroupEditPolarity(
+                                e.target.value as PromptGroupPolarity
+                              )
+                            }
+                            aria-label="Prompt group polarity"
+                            className="h-9 rounded-md border border-zinc-300 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                          >
+                            <option value="long">Long</option>
+                            <option value="bearish_watchlist">
+                              Bearish Watchlist
+                            </option>
+                          </select>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={groupEditPrompt}
+                          onChange={(e) => setGroupEditPrompt(e.target.value)}
+                          aria-label="Canonical prompt text"
+                          className="w-full resize-none rounded-md border border-zinc-300 bg-white p-2 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={savingGroupId === g.id}
+                            onClick={() => handleSaveGroupEdit(g.id)}
+                            className="min-h-[36px] rounded-md bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 sm:h-7 sm:min-h-0 dark:bg-zinc-100 dark:text-zinc-950"
+                          >
+                            {savingGroupId === g.id ? 'Saving...' : 'Save group'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingGroupId === g.id}
+                            onClick={() => {
+                              setGroupEditId(null);
+                              setGroupManageError(null);
+                            }}
+                            className="min-h-[36px] px-2 text-xs text-zinc-500 hover:text-zinc-950 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                            {g.display_title}
+                          </p>
+                          <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                            {g.portfolio_count} portfolio
+                            {g.portfolio_count === 1 ? '' : 's'}
+                            {g.universe_label ? ` · ${g.universe_label}` : ''}
+                            {g.polarity === 'bearish_watchlist'
+                              ? ' · Bearish Watchlist'
+                              : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupManageError(null);
+                            setGroupEditId(g.id);
+                            setGroupEditTitle(g.display_title);
+                            setGroupEditUniverse(g.universe_label ?? '');
+                            setGroupEditPolarity(g.polarity);
+                            setGroupEditPrompt(g.canonical_prompt);
+                          }}
+                          className="shrink-0 text-xs text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="mt-5 divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/70 dark:border-zinc-800">
             {portfolios.length === 0 ? (
               <p className="py-6 text-xs text-zinc-500 dark:text-zinc-400">
@@ -2412,6 +2769,32 @@ export function AdminClient({
                       stocks
                       {p.is_demo_seed ? ' · Demo' : ''}
                     </p>
+                    {promptGroups.length > 0 ? (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                          Group:
+                        </span>
+                        <select
+                          aria-label={`Assign prompt group for ${p.title}`}
+                          value={p.prompt_group_id ?? ''}
+                          disabled={reassigningPortfolioId === p.id}
+                          onChange={(e) =>
+                            void handleReassignPortfolioGroup(
+                              p.id,
+                              e.target.value
+                            )
+                          }
+                          className="h-8 max-w-full rounded-md border border-zinc-200/80 bg-zinc-50/70 px-2 text-xs text-zinc-700 focus:border-zinc-900 focus:outline-none disabled:opacity-50 sm:h-7 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300"
+                        >
+                          <option value="">Ungrouped</option>
+                          {promptGroups.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.display_title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2 text-xs sm:gap-3">
