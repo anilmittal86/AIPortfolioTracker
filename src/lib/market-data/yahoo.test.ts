@@ -7,8 +7,10 @@ import { SCHEMA_DDL_STATEMENTS } from '@/db';
 import * as schema from '@/db/schema';
 import { dailyPrices, syncLogs } from '@/db/schema';
 import {
+  INCREMENTAL_SYNC_OVERLAP_DAYS,
   fetchChartWithRetry,
   getLastCompletedTradingDateIso,
+  getLatestFinalizedNseDateIso,
   hasBenchmarkJumpContamination,
   isNseIntradayNow,
   rebackfillBenchmarkPrices,
@@ -179,7 +181,7 @@ describe('Yahoo Finance v3 Market Data', () => {
         observedPeriod1.set(symbol, String(opts.period1));
         if (symbol === 'RELIANCE.NS') {
           return makeChartResult(symbol, [
-            { date: '2026-12-08', adjclose: 1300 },
+            { date: '2026-12-08', adjclose: 1305.25 },
             { date: '2026-12-09', adjclose: 1312 },
             { date: '2026-12-10', adjclose: 1320 },
           ]);
@@ -202,12 +204,20 @@ describe('Yahoo Finance v3 Market Data', () => {
       }
     );
 
-    expect(observedPeriod1.get('RELIANCE.NS')).toBe('2026-12-08');
+    expect(INCREMENTAL_SYNC_OVERLAP_DAYS).toBeGreaterThanOrEqual(4);
+    expect(observedPeriod1.get('RELIANCE.NS')).toBe('2026-12-04');
     expect(observedPeriod1.get('TCS.NS')).toBe('2025-10-07');
     expect(syncRes.tickersSucceeded).toBe(2);
     expect(syncRes.tickersFailed).toEqual([]);
     expect(syncRes.rowsUpserted).toBe(5);
     expect(syncRes.latestTradeDate).toBe('2026-12-10');
+
+    // Verify overlap re-fetch overwrites provisional adj_close via onConflictDoUpdate
+    const [updatedRel] = await db
+      .select()
+      .from(dailyPrices)
+      .where(eq(dailyPrices.yf_ticker, 'RELIANCE.NS'));
+    expect(Number(updatedRel.adj_close)).toBeCloseTo(1305.25, 4);
 
     const logs = await db.select().from(syncLogs);
     expect(logs.length).toBe(1);
@@ -367,5 +377,79 @@ describe('Yahoo Finance v3 Market Data', () => {
     expect(getLastCompletedTradingDateIso('2026-12-15', postCloseNow)).toBe(
       '2026-12-15'
     );
+  });
+
+  it('enforces the 16:00 IST finalized EOD cutoff and strips intraday/future bars in chart normalization', async () => {
+    // 2026-12-31 11:21 IST = 05:51 UTC -> must exclude 2026-12-31
+    const morningIst = new Date('2026-12-31T05:51:00Z');
+    expect(getLatestFinalizedNseDateIso(morningIst)).toBe('2026-12-30');
+
+    // 2026-12-31 15:59 IST = 10:29 UTC -> still < 16:00 IST
+    const preCutoffIst = new Date('2026-12-31T10:29:00Z');
+    expect(getLatestFinalizedNseDateIso(preCutoffIst)).toBe('2026-12-30');
+
+    // 2026-12-31 16:05 IST = 10:35 UTC -> finalized EOD allowed
+    const postCutoffIst = new Date('2026-12-31T10:35:00Z');
+    expect(getLatestFinalizedNseDateIso(postCutoffIst)).toBe('2026-12-31');
+
+    const mockYahoo: YahooChartClient = {
+      chart: async (symbol) => {
+        const res = makeChartResult(symbol, [
+          { date: '2026-12-30', adjclose: 1000 },
+          { date: '2026-12-31', adjclose: 1006 },
+          { date: '2027-01-01', adjclose: 1015 },
+        ]);
+        res.meta.regularMarketTime = new Date('2026-12-31T05:51:00Z');
+        res.meta.regularMarketPrice = 1006;
+        return res;
+      },
+    };
+
+    const morningRes = await fetchChartWithRetry(
+      'INFY.NS',
+      '2026-12-20',
+      '2027-01-02',
+      {
+        client: mockYahoo,
+        excludeIntraday: false, // Hard 16:00 IST cutoff applies even if caller omits excludeIntraday
+        todayIso: '2026-12-31',
+        now: morningIst,
+      }
+    );
+    expect(morningRes.bars.map((b) => b.tradeDate)).toEqual(['2026-12-30']);
+
+    const eveningRes = await fetchChartWithRetry(
+      'INFY.NS',
+      '2026-12-20',
+      '2027-01-02',
+      {
+        client: mockYahoo,
+        excludeIntraday: false,
+        todayIso: '2026-12-31',
+        now: postCutoffIst,
+      }
+    );
+    expect(eveningRes.bars.map((b) => b.tradeDate)).toEqual([
+      '2026-12-30',
+      '2026-12-31',
+    ]);
+
+    // Even if Yahoo returns ONLY an intraday bar before 16:00 IST, normalization strips it
+    const onlyIntradayMock: YahooChartClient = {
+      chart: async (symbol) =>
+        makeChartResult(symbol, [{ date: '2026-12-31', adjclose: 1006 }]),
+    };
+    const onlyIntradayRes = await fetchChartWithRetry(
+      'INFY.NS',
+      '2026-12-20',
+      '2027-01-02',
+      {
+        client: onlyIntradayMock,
+        excludeIntraday: true,
+        todayIso: '2026-12-31',
+        now: morningIst,
+      }
+    );
+    expect(onlyIntradayRes.bars).toEqual([]);
   });
 });

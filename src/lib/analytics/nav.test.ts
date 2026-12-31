@@ -247,4 +247,36 @@ describe('Quantitative NAV Accounting Engine', () => {
     expect(zeroEntry[0].stock_return_pct).toBe(0);
     expect(Number.isFinite(zeroEntry[0].stock_return_pct)).toBe(true);
   });
+
+  it('caps tradingDates at maxBenchDate so newer stock bars never create phantom alpha against stale 0.00% benchmark', () => {
+    const allocated = allocateUnitsAtT0([
+      { symbol: 'TCS', yf_ticker: 'TCS.NS', weight_pct: 100, entry_price: 4000 },
+    ]);
+    const prices = new Map<string, Map<string, number>>([
+      [
+        'TCS.NS',
+        new Map([
+          ['2026-12-30', 4000],
+          ['2026-12-31', 4024], // +0.60% bar before ^CRSLDX settles
+        ]),
+      ],
+      ['^CRSLDX', new Map([['2026-12-30', 24000]])],
+    ]);
+
+    const navRes = computeDailyNavSeries({
+      t0Date: '2026-12-30',
+      holdings: allocated,
+      benchmarkTicker: '^CRSLDX',
+      pricesByTicker: prices,
+    });
+
+    expect(navRes.series).toEqual([
+      { trade_date: '2026-12-30', nav: 100, benchmark_nav: 100 },
+    ]);
+    const metrics = computeHorizonMetrics(navRes.series, '2026-12-30');
+    expect(metrics.return_itd).toBe(0);
+    expect(metrics.benchmark_itd).toBe(0);
+    expect(metrics.alpha).toBe(0);
+    expect(metrics.as_of_date).toBe('2026-12-30');
+  });
 });

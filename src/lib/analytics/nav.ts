@@ -254,15 +254,16 @@ export function computeDailyNavSeries(params: {
     );
   }
 
+  const maxBenchDate = benchDatesSorted[benchDatesSorted.length - 1];
   const dateSet = new Set<string>();
   for (const d of benchSeries.keys()) {
-    if (d >= t0Date) dateSet.add(d);
+    if (d >= t0Date && d <= maxBenchDate) dateSet.add(d);
   }
   for (const h of holdings) {
     const s = pricesByTicker.get(h.yf_ticker);
     if (!s) continue;
     for (const d of s.keys()) {
-      if (d >= t0Date) dateSet.add(d);
+      if (d >= t0Date && d <= maxBenchDate) dateSet.add(d);
     }
   }
   const tradingDates = Array.from(dateSet).sort();

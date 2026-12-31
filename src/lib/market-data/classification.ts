@@ -294,8 +294,8 @@ export function buildPortfolioComposition(
     amfiBackedCount > 0 && amfiBackedCount === holdings.length
       ? amfiLabel
       : amfiBackedCount > 0
-        ? `${amfiLabel} + ${settings.cutoffs_label} fallback`
-        : settings.cutoffs_label;
+        ? `${amfiLabel} + Yahoo spot (${settings.cutoffs_label} cutoffs)`
+        : `Yahoo spot (${settings.cutoffs_label} cutoffs)`;
 
   return {
     market_cap_buckets: marketCapList,

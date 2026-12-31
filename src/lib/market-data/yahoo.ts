@@ -17,6 +17,7 @@ export const YAHOO_MAX_RETRIES = 3;
 export const DEFAULT_HISTORY_LOOKBACK_DAYS = 430;
 export const EOD_FRESHNESS_LOOKBACK_DAYS = 21;
 export const EOD_STALE_GAP_DAYS = 5;
+export const INCREMENTAL_SYNC_OVERLAP_DAYS = 4;
 
 export const REJECTION_REASONS: Record<RejectionReasonCode, string> = {
   INVALID_FORMAT: 'Invalid NSE ticker symbol format.',
@@ -106,6 +107,30 @@ export function toNseSymbol(symbolOrTicker: string): string {
 
 export function formatIstDate(d: Date): string {
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+export function getLatestFinalizedNseDateIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const todayIst =
+    year && month && day ? `${year}-${month}-${day}` : formatIstDate(now);
+
+  if (hour >= 16) {
+    return todayIst;
+  }
+  return addCalendarDays(todayIst, -1);
 }
 
 export function isNseIntradayNow(now: Date = new Date()): boolean {
@@ -284,6 +309,7 @@ export async function fetchChartWithRetry(
   const timeoutMs = options?.timeoutMs ?? YAHOO_REQUEST_TIMEOUT_MS;
   const now = options?.now ?? new Date();
   const todayIso = options?.todayIso ?? formatIstDate(now);
+  const maxFinalizedDate = getLatestFinalizedNseDateIso(now);
   const excludeIntraday = options?.excludeIntraday ?? false;
   const skipTodayIntraday = shouldExcludeIntradayBar(
     todayIso,
@@ -317,6 +343,9 @@ export async function fetchChartWithRetry(
           q.date instanceof Date ? q.date : new Date(q.date as unknown as string);
         if (Number.isNaN(quoteDate.getTime())) continue;
         const tradeDate = formatIstDate(quoteDate);
+        if (tradeDate > maxFinalizedDate) {
+          continue;
+        }
 
         const px = q.adjclose ?? q.close;
         if (px === null || px === undefined || !Number.isFinite(px) || px <= 0) {
@@ -348,6 +377,7 @@ export async function fetchChartWithRetry(
           const skipMetaForIntraday =
             skipTodayIntraday && metaDate === todayIso && deduped.size > 0;
           if (
+            metaDate <= maxFinalizedDate &&
             !skipMetaForIntraday &&
             !deduped.has(metaDate) &&
             nullQuoteDates.has(metaDate)
@@ -580,19 +610,23 @@ export async function rebackfillBenchmarkPrices(
     client?: YahooChartClient;
     todayIso?: string;
     retryDelayMs?: number;
+    now?: Date;
   }
 ): Promise<{
   ticker: string;
   rowsInserted: number;
   latestTradeDate: string | null;
 }> {
-  const todayIso = options?.todayIso ?? formatIstDate(new Date());
+  const now = options?.now ?? new Date();
+  const todayIso = options?.todayIso ?? formatIstDate(now);
   const period1 = addCalendarDays(todayIso, -lookbackDays);
   const period2 = addCalendarDays(todayIso, 1);
 
   const bars = await fetchChartBarsWithRetry(ticker, period1, period2, {
     client: options?.client,
     retryDelayMs: options?.retryDelayMs,
+    todayIso,
+    now,
   });
   if (bars.length === 0) {
     throw new Error(`Yahoo Finance returned 0 historical bars for ${ticker}`);
@@ -681,7 +715,7 @@ export async function syncIncrementalPrices(
       batch.map(async (yfTicker) => {
         const lastCached = latestByTicker.get(yfTicker);
         const period1 = lastCached
-          ? addCalendarDays(lastCached, 0)
+          ? addCalendarDays(lastCached, -INCREMENTAL_SYNC_OVERLAP_DAYS)
           : addCalendarDays(todayIso, -lookbackDays);
 
         const bars = await fetchChartBarsWithRetry(yfTicker, period1, period2, {
@@ -694,7 +728,7 @@ export async function syncIncrementalPrices(
           now,
         });
 
-        return lastCached ? bars.filter((b) => b.tradeDate >= lastCached) : bars;
+        return lastCached ? bars.filter((b) => b.tradeDate >= period1) : bars;
       })
     );
 

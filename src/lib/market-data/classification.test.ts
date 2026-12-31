@@ -114,7 +114,7 @@ describe('market-cap classification & drifted weights', () => {
     );
 
     expect(comp.classification_label).toBe(
-      'AMFI Jul-Dec 2026 + AMFI Jul 2026 fallback'
+      'AMFI Jul-Dec 2026 + Yahoo spot (AMFI Jul 2026 cutoffs)'
     );
     expect(comp.market_cap_buckets.map((b) => b.label)).toEqual([
       'Large Cap',
@@ -128,6 +128,39 @@ describe('market-cap classification & drifted weights', () => {
       weight_pct: 100,
       count: 2,
     });
+
+    // 100% AMFI-backed
+    const allAmfi = buildPortfolioComposition(
+      [
+        {
+          symbol: 'HDFCBANK',
+          weight_pct: 100,
+          entry_price: 1000,
+          latest_price: 1050,
+          amfi_category: 'Large Cap',
+          amfi_period: 'AMFI Jul-Dec 2026',
+        },
+      ],
+      DEFAULT_MARKET_CAP_SETTINGS
+    );
+    expect(allAmfi.classification_label).toBe('AMFI Jul-Dec 2026');
+
+    // 0% AMFI-backed (pure Yahoo spot fallback)
+    const allYahoo = buildPortfolioComposition(
+      [
+        {
+          symbol: 'CDSL',
+          weight_pct: 100,
+          entry_price: 1000,
+          latest_price: 1020,
+          market_cap_inr: 25000 * 1e7,
+        },
+      ],
+      DEFAULT_MARKET_CAP_SETTINGS
+    );
+    expect(allYahoo.classification_label).toBe(
+      'Yahoo spot (AMFI Jul 2026 cutoffs)'
+    );
   });
 
   it('normalizes AMFI period labels without double prefix and parses AMFI Excel headers including richText and formula errors', async () => {
