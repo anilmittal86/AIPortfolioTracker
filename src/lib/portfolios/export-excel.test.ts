@@ -1,6 +1,10 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, getCurrentIstDateIso } from '@/lib/llm/router';
+import {
+  DEFAULT_MARKET_CAP_SETTINGS,
+  buildPortfolioComposition,
+} from '@/lib/market-data/classification';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 import {
   buildPortfolioWorkbookBuffer,
@@ -53,6 +57,11 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
               'No active NSE trading in the last 5 days (likely delisted, merged, or renamed).',
           },
         ],
+        methodology_notes: null,
+        reasoning_trace: null,
+        reasoning_type: null,
+        cited_sources: null,
+        search_queries: null,
       },
       is_hidden_view: false,
       metrics: {
@@ -82,6 +91,8 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         alpha1yPct: null,
       },
       prompt_group: null,
+      composition: buildPortfolioComposition([]),
+      classification_settings: DEFAULT_MARKET_CAP_SETTINGS,
       holdings: [
         {
           symbol: 'CDSL',

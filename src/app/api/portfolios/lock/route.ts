@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
@@ -5,9 +6,13 @@ import {
   GENERATION_MODES,
   PROMPT_GROUP_POLARITIES,
   PROMPT_GROUP_VISIBILITIES,
+  REASONING_TYPES,
   REJECTION_REASON_CODES,
+  generationJobs,
 } from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
+import { normalizeCitedSources, sanitizeMethodologyNotes } from '@/lib/llm/dossier';
+import { syncTickerMetadata } from '@/lib/market-data/metadata';
 import { toNseSymbol } from '@/lib/market-data/yahoo';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
@@ -41,6 +46,7 @@ function pruneExpiredLockKeys(now: number): void {
 const lockRequestSchema = z
   .object({
     idempotency_key: z.string().uuid().optional(),
+    source_job_id: z.string().uuid().optional().nullable(),
     title: z.string().trim().min(1).max(140),
     prompt_text: z.string().trim().min(1),
     model_id: z.string().trim().min(1),
@@ -78,6 +84,23 @@ const lockRequestSchema = z
         })
       )
       .optional(),
+    methodology_notes: z.array(z.string().trim().min(1).max(240)).max(8).optional().nullable(),
+    reasoning_trace: z.string().max(100_000).optional().nullable(),
+    reasoning_type: z.enum(REASONING_TYPES).optional().nullable(),
+    cited_sources: z
+      .array(
+        z.object({
+          url: z.string().trim().min(1),
+          title: z.string().optional(),
+          domain: z.string().optional(),
+          excerpt: z.string().optional(),
+          cited: z.boolean().optional(),
+        })
+      )
+      .max(100)
+      .optional()
+      .nullable(),
+    search_queries: z.array(z.string().trim().min(1).max(500)).max(50).optional().nullable(),
     holdings: z
       .array(
         z.object({
@@ -152,7 +175,75 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   try {
     const db = getDb();
-    const preview = await prepareLockPreviewFromSnapshot(db, parsed.data);
+
+    // Hydrate authoritative dossier artifacts from generation_jobs when locking from a job preview
+    let jobDossier: {
+      methodology_notes?: string[] | null;
+      reasoning_trace?: string | null;
+      reasoning_type?: 'raw' | 'summary' | null;
+      cited_sources?: ReturnType<typeof normalizeCitedSources> | null;
+      search_queries?: string[] | null;
+    } = {};
+    if (parsed.data.source_job_id) {
+      const [jobRow] = await db
+        .select({
+          methodology_notes: generationJobs.methodology_notes,
+          reasoning_trace: generationJobs.reasoning_trace,
+          reasoning_type: generationJobs.reasoning_type,
+          cited_sources: generationJobs.cited_sources,
+          search_queries: generationJobs.search_queries,
+          search_queries_json: generationJobs.search_queries_json,
+        })
+        .from(generationJobs)
+        .where(eq(generationJobs.id, parsed.data.source_job_id))
+        .limit(1);
+      if (jobRow) {
+        const mergedQueries = Array.from(
+          new Set([
+            ...(Array.isArray(jobRow.search_queries) ? jobRow.search_queries : []),
+            ...(Array.isArray(jobRow.search_queries_json)
+              ? jobRow.search_queries_json
+              : []),
+          ])
+        );
+        jobDossier = {
+          methodology_notes: sanitizeMethodologyNotes(jobRow.methodology_notes) ?? null,
+          reasoning_trace: jobRow.reasoning_trace?.trim() || null,
+          reasoning_type: jobRow.reasoning_trace?.trim()
+            ? (jobRow.reasoning_type ?? null)
+            : null,
+          cited_sources:
+            Array.isArray(jobRow.cited_sources) && jobRow.cited_sources.length > 0
+              ? normalizeCitedSources(jobRow.cited_sources)
+              : null,
+          search_queries: mergedQueries.length > 0 ? mergedQueries : null,
+        };
+      }
+    }
+
+    const sanitizedPayloadSources = parsed.data.cited_sources
+      ? normalizeCitedSources(parsed.data.cited_sources)
+      : null;
+
+    const preview = await prepareLockPreviewFromSnapshot(db, {
+      ...parsed.data,
+      methodology_notes:
+        jobDossier.methodology_notes ??
+        sanitizeMethodologyNotes(parsed.data.methodology_notes) ??
+        null,
+      reasoning_trace:
+        jobDossier.reasoning_trace ?? parsed.data.reasoning_trace ?? null,
+      reasoning_type:
+        jobDossier.reasoning_type ?? parsed.data.reasoning_type ?? null,
+      cited_sources:
+        jobDossier.cited_sources && jobDossier.cited_sources.length > 0
+          ? jobDossier.cited_sources
+          : sanitizedPayloadSources && sanitizedPayloadSources.length > 0
+            ? sanitizedPayloadSources
+            : null,
+      search_queries:
+        jobDossier.search_queries ?? parsed.data.search_queries ?? null,
+    });
     if (!preview.can_lock) {
       return NextResponse.json(
         {
@@ -202,6 +293,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const locked = await lockValidatedPortfolio(db, preview, {
       prompt_group_id: parsed.data.prompt_group_id ?? null,
       new_prompt_group: newGroupPayload,
+    });
+    // Non-blocking immediate enrichment for any newly locked tickers missing metadata
+    await syncTickerMetadata(
+      db,
+      preview.valid_holdings.map((h) => h.yf_ticker)
+    ).catch((err) => {
+      console.warn(
+        JSON.stringify({
+          event: 'post_lock_metadata_error',
+          slug: locked.slug,
+          error: err instanceof Error ? err.message : String(err ?? ''),
+        })
+      );
     });
     if (idempotencyKey) {
       recentLockKeys.set(idempotencyKey, {

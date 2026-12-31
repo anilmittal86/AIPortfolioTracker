@@ -227,6 +227,8 @@ export function isProtectedAdminApiPath(
   if (pathname.startsWith('/api/admin/jobs')) return true;
   if (pathname.startsWith('/api/admin/prompt-groups')) return true;
   if (pathname.startsWith('/api/admin/portfolios')) return true;
+  if (pathname.startsWith('/api/admin/settings')) return true;
+  if (pathname.startsWith('/api/admin/metadata')) return true;
   if (pathname.startsWith('/api/llm/')) return true;
   if (pathname.startsWith('/api/sync/')) return true;
   if (

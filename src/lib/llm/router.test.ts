@@ -328,7 +328,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(mock504Caller).toHaveBeenCalledTimes(1);
   });
 
-  it('enforces High thinking + includeThoughts:false on Gemini 3/4 (no thinkingBudget, no temperature=0.1), dynamic thinking on Gemini 2.5, and omits thinkingConfig on repair', () => {
+  it('enforces High thinking + includeThoughts:true on Gemini 3/4 (no thinkingBudget, no temperature=0.1), dynamic thinking on Gemini 2.5, and omits thinkingConfig on repair', () => {
     const gem4Config = buildGoogleGenerateConfig({
       provider: 'google',
       apiModel: 'gemini-4-carbon',
@@ -341,7 +341,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(gem4Config.temperature).toBeUndefined();
     expect(gem4Config.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.HIGH,
-      includeThoughts: false,
+      includeThoughts: true,
     });
     expect(gem4Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
     expect(gem4Config.tools).toEqual([{ googleSearch: {} }]);
@@ -355,7 +355,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     });
     expect(gem4NoSearch.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.HIGH,
-      includeThoughts: false,
+      includeThoughts: true,
     });
     expect(gem4NoSearch.responseMimeType).toBe('application/json');
 
@@ -378,7 +378,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
       webSearchEnabled: true,
     });
     expect(gem25Config.maxOutputTokens).toBe(32768);
-    expect(gem25Config.thinkingConfig).toEqual({ includeThoughts: false });
+    expect(gem25Config.thinkingConfig).toEqual({ includeThoughts: true });
     expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingLevel');
     expect(gem25Config.thinkingConfig).not.toHaveProperty('thinkingBudget');
 

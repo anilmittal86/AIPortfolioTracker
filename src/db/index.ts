@@ -80,7 +80,12 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     initial_capital NUMERIC(14, 2) NOT NULL DEFAULT 1000000.00,
     rejected_symbols_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     is_demo_seed BOOLEAN NOT NULL DEFAULT FALSE,
-    is_hidden BOOLEAN NOT NULL DEFAULT FALSE
+    is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+    methodology_notes JSONB,
+    reasoning_trace TEXT,
+    reasoning_type TEXT,
+    cited_sources JSONB,
+    search_queries JSONB
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
@@ -159,6 +164,11 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     search_queries_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     finish_reason TEXT,
     raw_llm_output TEXT,
+    methodology_notes JSONB,
+    reasoning_trace TEXT,
+    reasoning_type TEXT,
+    cited_sources JSONB,
+    search_queries JSONB,
     preview_json JSONB,
     error_code TEXT,
     error_message TEXT,
@@ -167,6 +177,26 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_status_created ON generation_jobs (status, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_heartbeat ON generation_jobs (heartbeat_at)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_prompt_group_id ON generation_jobs (prompt_group_id)`,
+  `CREATE TABLE IF NOT EXISTS ticker_metadata (
+    symbol TEXT PRIMARY KEY,
+    sector TEXT,
+    industry TEXT,
+    market_cap_inr DOUBLE PRECISION,
+    amfi_category TEXT,
+    amfi_rank INTEGER,
+    amfi_period TEXT,
+    market_cap_updated_at TIMESTAMPTZ,
+    profile_updated_at TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ticker_metadata_sector ON ticker_metadata (sector)`,
+  `CREATE INDEX IF NOT EXISTS idx_ticker_metadata_amfi_category ON ticker_metadata (amfi_category)`,
+  `CREATE TABLE IF NOT EXISTS benchmark_settings (
+    id INTEGER PRIMARY KEY,
+    large_cap_cutoff_cr INTEGER NOT NULL DEFAULT 106300,
+    mid_cap_cutoff_cr INTEGER NOT NULL DEFAULT 33500,
+    cutoffs_label TEXT NOT NULL DEFAULT 'AMFI Jul 2026',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
 ];
 
 export { schema };

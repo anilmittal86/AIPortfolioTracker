@@ -2,8 +2,13 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Copy, Download, EyeOff, ShieldAlert } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Download, EyeOff, ShieldAlert, X } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
+import {
+  PortfolioComposition,
+  type CompositionFilter,
+} from '@/components/portfolio-composition';
+import { PortfolioDossier } from '@/components/portfolio-dossier';
 import {
   formatDisplayDate,
   formatReturnText,
@@ -13,6 +18,7 @@ import {
   formatDisplayModelName,
   getModelProviderMeta,
 } from '@/lib/llm/display';
+import { buildPortfolioComposition } from '@/lib/market-data/classification';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 type HoldingSortKey =
@@ -34,6 +40,8 @@ export function PortfolioDetailClient({
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [compositionFilter, setCompositionFilter] =
+    useState<CompositionFilter>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -99,8 +107,27 @@ export function PortfolioDetailClient({
     }
   }
 
+  const effectiveComposition = useMemo(
+    () =>
+      detail.composition ??
+      buildPortfolioComposition(detail.holdings, detail.classification_settings),
+    [detail.composition, detail.holdings, detail.classification_settings]
+  );
+
+  const filteredHoldings = useMemo(() => {
+    if (!compositionFilter) return detail.holdings;
+    if (compositionFilter.type === 'cap') {
+      return detail.holdings.filter(
+        (h) => (h.market_cap_bucket ?? 'Unclassified') === compositionFilter.value
+      );
+    }
+    return detail.holdings.filter(
+      (h) => (h.sector ?? 'Unclassified') === compositionFilter.value
+    );
+  }, [detail.holdings, compositionFilter]);
+
   const sortedHoldings = useMemo(() => {
-    const copy = [...detail.holdings];
+    const copy = [...filteredHoldings];
     const dir = sortDir === 'asc' ? 1 : -1;
     copy.sort((a, b) => {
       if (sortKey === 'symbol') return a.symbol.localeCompare(b.symbol) * dir;
@@ -110,7 +137,7 @@ export function PortfolioDetailClient({
       return (a[sortKey] - b[sortKey]) * dir;
     });
     return copy;
-  }, [detail.holdings, sortKey, sortDir]);
+  }, [filteredHoldings, sortKey, sortDir]);
 
   const sortIndicator = (key: HoldingSortKey) => {
     if (sortKey !== key) return null;
@@ -129,8 +156,8 @@ export function PortfolioDetailClient({
   const showPeerSwitcher = Boolean(prompt_group && prompt_group.peers.length > 1);
 
   const totalWeightPct = useMemo(
-    () => detail.holdings.reduce((sum, h) => sum + h.weight_pct, 0),
-    [detail.holdings]
+    () => sortedHoldings.reduce((sum, h) => sum + h.weight_pct, 0),
+    [sortedHoldings]
   );
 
   const maxWeightPct = useMemo(() => {
@@ -442,13 +469,54 @@ export function PortfolioDetailClient({
           })}
         </section>
 
+        {/* Section A — Model Selection Dossier */}
+        <PortfolioDossier
+          methodologyNotes={portfolio.methodology_notes ?? null}
+          reasoningTrace={portfolio.reasoning_trace ?? null}
+          reasoningType={portfolio.reasoning_type ?? null}
+          citedSources={portfolio.cited_sources ?? null}
+          searchQueries={portfolio.search_queries ?? null}
+        />
+
+        {/* Section B — Portfolio Composition */}
+        <PortfolioComposition
+          composition={effectiveComposition}
+          activeFilter={compositionFilter}
+          onFilterChange={setCompositionFilter}
+        />
+
+        {/* Active Cross-Filter Pill */}
+        {compositionFilter ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
+            <span>
+              Filtered by:{' '}
+              <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+                {compositionFilter.value}
+              </span>{' '}
+              <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                ({sortedHoldings.length} stock
+                {sortedHoldings.length === 1 ? '' : 's'})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setCompositionFilter(null)}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-950 sm:min-h-0 sm:py-0.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+            >
+              <X aria-hidden="true" className="h-3 w-3" />
+              <span>Clear</span>
+            </button>
+          </div>
+        ) : null}
+
         {/* Holdings Sheet */}
-        <section className="mt-6 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+        <section className={`${compositionFilter ? 'mt-3' : 'mt-6'} overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none`}>
           {/* Mobile Holdings Card List */}
           <div className="md:hidden">
             <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50/70 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/90">
               <span className="font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
-                {detail.holdings.length} Stocks · Total Weight{' '}
+                {sortedHoldings.length} Stocks ·{' '}
+                {compositionFilter ? 'Subset Weight ' : 'Total Weight '}
                 <span className="text-zinc-950 dark:text-zinc-50">
                   {totalWeightPct.toFixed(2)}%
                 </span>
@@ -479,6 +547,19 @@ export function PortfolioDetailClient({
                   <p className="mt-1 truncate text-xs text-zinc-500 dark:text-zinc-400">
                     {h.company_name}
                   </p>
+                  {h.market_cap_bucket || h.sector ? (
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                      {h.market_cap_bucket &&
+                      h.market_cap_bucket !== 'Unclassified' ? (
+                        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                          {h.market_cap_bucket}
+                        </span>
+                      ) : null}
+                      {h.sector && h.sector !== 'Unclassified' ? (
+                        <span>{h.sector}</span>
+                      ) : null}
+                    </p>
+                  ) : null}
 
                   <p className="mt-1.5 font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
                     Entry{' '}
@@ -581,10 +662,30 @@ export function PortfolioDetailClient({
                         {h.symbol}
                       </td>
                       <td
-                        title={h.company_name}
-                        className="max-w-[200px] truncate px-3 py-4 text-xs text-zinc-900 dark:text-zinc-200"
+                        title={[
+                          h.company_name,
+                          h.market_cap_bucket,
+                          h.sector,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        className="max-w-[220px] px-3 py-4 text-xs text-zinc-900 dark:text-zinc-200"
                       >
-                        {h.company_name}
+                        <div className="truncate">{h.company_name}</div>
+                        {(h.market_cap_bucket &&
+                          h.market_cap_bucket !== 'Unclassified') ||
+                        (h.sector && h.sector !== 'Unclassified') ? (
+                          <div className="mt-0.5 truncate text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                            {[
+                              h.market_cap_bucket !== 'Unclassified'
+                                ? h.market_cap_bucket
+                                : null,
+                              h.sector !== 'Unclassified' ? h.sector : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="whitespace-nowrap px-3 py-4 text-right">
                         <div className="inline-flex items-center justify-end gap-2.5">
@@ -628,7 +729,8 @@ export function PortfolioDetailClient({
                     Total
                   </td>
                   <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                    {detail.holdings.length} Stocks
+                    {sortedHoldings.length} Stocks
+                    {compositionFilter ? ` of ${detail.holdings.length}` : ''}
                   </td>
                   <td className="whitespace-nowrap px-3 py-3.5 text-right font-mono tabular-nums">
                     {totalWeightPct.toFixed(2)}%

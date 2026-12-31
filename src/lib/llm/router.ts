@@ -6,6 +6,17 @@ import {
 } from '@google/genai';
 import OpenAI from 'openai';
 import { z } from 'zod';
+import type { CitedSourceItem, ReasoningType } from '@/db/schema';
+import {
+  extractAnthropicCitations,
+  extractGoogleGroundingSources,
+  extractOpenRouterAnnotations,
+  normalizeCitedSources,
+  parseOpenRouterReasoningDetails,
+  sanitizeMethodologyNotes,
+  type OpenRouterAnnotationLike,
+  type OpenRouterReasoningDetailLike,
+} from '@/lib/llm/dossier';
 import {
   MODEL_PRESETS,
   type LlmProvider,
@@ -22,6 +33,10 @@ export const llmHoldingSchema = z.object({
 
 export const llmPortfolioSchema = z.object({
   title: z.string().trim().min(1).max(140),
+  methodology_notes: z
+    .unknown()
+    .optional()
+    .transform((v) => sanitizeMethodologyNotes(v)),
   holdings: z.array(llmHoldingSchema).min(1).max(250),
 });
 
@@ -114,6 +129,7 @@ export interface LlmGenerationRequest {
 
 export interface LlmGenerationResult {
   title: string;
+  methodology_notes?: string[];
   holdings: LlmHoldingOutput[];
   modelId: string;
   modelProvider: LlmProvider;
@@ -123,6 +139,10 @@ export interface LlmGenerationResult {
   conciseRationaleEnforced: boolean;
   attempts: number;
   note?: string;
+  reasoningTrace?: string | null;
+  reasoningType?: ReasoningType | null;
+  citedSources?: CitedSourceItem[];
+  searchQueries?: string[];
 }
 
 export interface LlmReplacementRequest {
@@ -168,6 +188,9 @@ export interface ProviderCallOutput {
   truncated?: boolean;
   actualWebSearchUsed?: boolean;
   searchQueries?: string[];
+  reasoningTrace?: string | null;
+  reasoningType?: ReasoningType | null;
+  citedSources?: CitedSourceItem[];
 }
 
 export type ProviderCaller = (
@@ -286,11 +309,11 @@ export function buildSystemPrompt(
     ? [
         'First write 2–3 concise bullet points summarizing what you found from your live web searches (dates, sectors, and leaders).',
         'Then output a single fenced ```json code block matching this exact schema:',
-        '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+        '{ "title": "Short descriptive portfolio title", "methodology_notes": ["3-5 concise bullets covering screening criteria, valuation/leverage filters, and sector/cap balance"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
       ]
     : [
         'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
-        '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+        '{ "title": "Short descriptive portfolio title", "methodology_notes": ["3-5 concise bullets covering screening criteria, valuation/leverage filters, and sector/cap balance"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
       ];
 
   return [
@@ -309,7 +332,7 @@ export function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
     'Do NOT perform web searches or add extra explanation.',
     `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum).`,
     'Return ONLY raw JSON matching this exact schema:',
-    '{ "title": "Short descriptive portfolio title", "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+    '{ "title": "Short descriptive portfolio title", "methodology_notes": ["Optional 3-5 concise construction bullets"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
   ].join('\n');
 }
 
@@ -397,6 +420,9 @@ export function parseAndValidateLlmJson(
 
   return {
     title: validated.title.trim(),
+    ...(validated.methodology_notes
+      ? { methodology_notes: validated.methodology_notes }
+      : {}),
     holdings: validated.holdings.map((h) => ({
       symbol: h.symbol.trim().toUpperCase().replace(/\.NS$/i, ''),
       weight_pct: Number(h.weight_pct),
@@ -411,7 +437,9 @@ export interface GoogleStreamChunkLike {
     finishReason?: unknown;
     groundingMetadata?: {
       webSearchQueries?: string[];
-      groundingChunks?: unknown[];
+      groundingChunks?: Array<{
+        web?: { uri?: string; title?: string; domain?: string };
+      }>;
       searchEntryPoint?: unknown;
     };
     content?: {
@@ -480,7 +508,7 @@ export function buildGoogleGenerateConfig(
   const timeoutMs = input.timeoutMs ?? LLM_REQUEST_TIMEOUT_MS;
   const isV34 = isGemini3Or4Model(input.apiModel);
   const isV25 = isGemini25Model(input.apiModel);
-  const includeThoughts = Boolean(input.includeThoughts);
+  const includeThoughts = input.includeThoughts ?? !input.disableThinking;
 
   let thinkingConfig: GenerateContentConfig['thinkingConfig'];
   if (includeThinkingConfig && !input.disableThinking) {
@@ -575,15 +603,19 @@ export async function collectGoogleStreamText(
   onChunkActivity?: () => void
 ): Promise<{
   text: string;
+  thoughtText: string;
   finishReason?: string;
   truncated: boolean;
   searchQueries: string[];
+  citedSources: CitedSourceItem[];
   hasGroundingMetadata: boolean;
 }> {
   let text = '';
+  const thoughtParts: string[] = [];
   let finishReason: string | undefined;
   let hasGroundingMetadata = false;
   const searchQueries = new Set<string>();
+  const rawSources: CitedSourceItem[] = [];
 
   for await (const chunk of stream) {
     onChunkActivity?.();
@@ -592,6 +624,9 @@ export async function collectGoogleStreamText(
     if (Array.isArray(parts)) {
       for (const part of parts) {
         if (part.thought) {
+          if (typeof part.text === 'string' && part.text.length > 0) {
+            thoughtParts.push(part.text);
+          }
           onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
           continue;
         }
@@ -621,14 +656,15 @@ export async function collectGoogleStreamText(
       ) {
         hasGroundingMetadata = true;
       }
-      if (Array.isArray(gm.webSearchQueries)) {
-        for (const q of gm.webSearchQueries) {
-          const trimmed = q.trim();
-          if (trimmed && !searchQueries.has(trimmed)) {
-            searchQueries.add(trimmed);
-            hasGroundingMetadata = true;
-            onTelemetry?.({ type: 'search_query', query: trimmed });
-          }
+      const extracted = extractGoogleGroundingSources(gm);
+      if (extracted.sources.length > 0) {
+        rawSources.push(...extracted.sources);
+      }
+      for (const q of extracted.queries) {
+        if (!searchQueries.has(q)) {
+          searchQueries.add(q);
+          hasGroundingMetadata = true;
+          onTelemetry?.({ type: 'search_query', query: q });
         }
       }
     }
@@ -640,9 +676,11 @@ export async function collectGoogleStreamText(
   }
   return {
     text,
+    thoughtText: thoughtParts.join('').trim(),
     finishReason,
     truncated: finishReason === 'MAX_TOKENS',
     searchQueries: Array.from(searchQueries),
+    citedSources: normalizeCitedSources(rawSources),
     hasGroundingMetadata,
   };
 }
@@ -653,6 +691,18 @@ export interface OpenAiStreamChunkLike {
       content?: string | null;
       reasoning?: string | null;
       reasoning_content?: string | null;
+      reasoning_details?: OpenRouterReasoningDetailLike[] | null;
+      annotations?: OpenRouterAnnotationLike[] | null;
+      tool_calls?: Array<{
+        function?: { name?: string; arguments?: string };
+      }> | null;
+    };
+    message?: {
+      content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+      reasoning_details?: OpenRouterReasoningDetailLike[] | null;
+      annotations?: OpenRouterAnnotationLike[] | null;
     };
     finish_reason?: string | null;
   }>;
@@ -662,33 +712,121 @@ export async function collectOpenAiStreamText(
   stream: AsyncIterable<OpenAiStreamChunkLike>,
   onTelemetry?: (event: ProviderTelemetryEvent) => void,
   onChunkActivity?: () => void
-): Promise<{ text: string; finishReason?: string; truncated: boolean }> {
+): Promise<{
+  text: string;
+  finishReason?: string;
+  truncated: boolean;
+  reasoningTrace: string | null;
+  reasoningType: ReasoningType | null;
+  citedSources: CitedSourceItem[];
+  searchQueries: string[];
+}> {
   let text = '';
   let rawFinishReason: string | undefined;
+  const reasoningDetailsAcc: OpenRouterReasoningDetailLike[] = [];
+  const plainReasoningParts: string[] = [];
+  const annotationsAcc: OpenRouterAnnotationLike[] = [];
+  const searchQueries = new Set<string>();
+  const toolArgBuffers = new Map<number, string>();
+
   for await (const chunk of stream) {
     onChunkActivity?.();
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
-    if (delta?.reasoning || delta?.reasoning_content) {
-      onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+    const message = choice?.message;
+
+    const chunkDetails = delta?.reasoning_details ?? message?.reasoning_details;
+    if (Array.isArray(chunkDetails) && chunkDetails.length > 0) {
+      reasoningDetailsAcc.push(...chunkDetails);
+      const hasVisible = chunkDetails.some(
+        (d) =>
+          (d.type === 'reasoning.text' && Boolean(d.text)) ||
+          (d.type === 'reasoning.summary' && Boolean(d.summary))
+      );
+      if (hasVisible) {
+        onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+      }
     }
-    if (delta?.content) {
-      text += delta.content;
+
+    const plainChunk =
+      delta?.reasoning ??
+      delta?.reasoning_content ??
+      message?.reasoning ??
+      message?.reasoning_content;
+    if (typeof plainChunk === 'string' && plainChunk.length > 0) {
+      plainReasoningParts.push(plainChunk);
+      if (!Array.isArray(chunkDetails) || chunkDetails.length === 0) {
+        onTelemetry?.({ type: 'chunk', isThought: true, textChars: 0 });
+      }
+    }
+
+    const chunkAnnotations = delta?.annotations ?? message?.annotations;
+    if (Array.isArray(chunkAnnotations) && chunkAnnotations.length > 0) {
+      annotationsAcc.push(...chunkAnnotations);
+    }
+
+    if (Array.isArray(delta?.tool_calls)) {
+      delta.tool_calls.forEach((tc, idx) => {
+        const argChunk = tc?.function?.arguments;
+        if (typeof argChunk === 'string' && argChunk.length > 0) {
+          toolArgBuffers.set(idx, (toolArgBuffers.get(idx) ?? '') + argChunk);
+        }
+      });
+    }
+
+    const contentChunk = delta?.content ?? message?.content;
+    if (typeof contentChunk === 'string' && contentChunk.length > 0) {
+      text += contentChunk;
       onTelemetry?.({
         type: 'chunk',
         isThought: false,
-        textChars: delta.content.length,
+        textChars: contentChunk.length,
       });
     }
     if (choice?.finish_reason) {
       rawFinishReason = choice.finish_reason;
     }
   }
+
+  for (const rawArgs of toolArgBuffers.values()) {
+    try {
+      const parsedArgs = JSON.parse(rawArgs) as {
+        query?: unknown;
+        queries?: unknown;
+      };
+      if (typeof parsedArgs.query === 'string' && parsedArgs.query.trim()) {
+        searchQueries.add(parsedArgs.query.trim());
+      }
+      if (Array.isArray(parsedArgs.queries)) {
+        for (const q of parsedArgs.queries) {
+          if (typeof q === 'string' && q.trim()) searchQueries.add(q.trim());
+        }
+      }
+    } catch {
+      // Ignore partial/non-JSON tool arguments
+    }
+  }
+
+  const parsedDetails = parseOpenRouterReasoningDetails(reasoningDetailsAcc);
+  let reasoningTrace = parsedDetails.reasoningTrace;
+  let reasoningType = parsedDetails.reasoningType;
+  if (!reasoningTrace && plainReasoningParts.length > 0) {
+    const joined = plainReasoningParts.join('').trim();
+    if (joined.length > 0) {
+      reasoningTrace = joined;
+      reasoningType = 'raw';
+    }
+  }
+
   const truncated = rawFinishReason === 'length';
   return {
     text,
     finishReason: truncated ? 'MAX_TOKENS' : rawFinishReason,
     truncated,
+    reasoningTrace,
+    reasoningType,
+    citedSources: extractOpenRouterAnnotations(annotationsAcc),
+    searchQueries: Array.from(searchQueries),
   };
 }
 
@@ -942,6 +1080,9 @@ export async function defaultProviderCaller(
         truncated: assembled.truncated,
         actualWebSearchUsed,
         searchQueries: assembled.searchQueries,
+        reasoningTrace: assembled.thoughtText || null,
+        reasoningType: assembled.thoughtText ? 'summary' : null,
+        citedSources: assembled.citedSources,
       };
     }
 
@@ -963,7 +1104,9 @@ export async function defaultProviderCaller(
           { role: 'user', content: input.userPrompt },
         ];
         const allTextChunks: string[] = [];
+        const thoughtParts: string[] = [];
         const searchQueries = new Set<string>();
+        const rawSources: CitedSourceItem[] = [];
         let actualWebSearchUsed = false;
         let finalStopReason: string | undefined;
         let truncated = false;
@@ -1010,6 +1153,13 @@ export async function defaultProviderCaller(
             watchdog.reset();
             if (event.type === 'content_block_delta') {
               if (event.delta.type === 'thinking_delta') {
+                if (
+                  'thinking' in event.delta &&
+                  typeof event.delta.thinking === 'string' &&
+                  event.delta.thinking.length > 0
+                ) {
+                  thoughtParts.push(event.delta.thinking);
+                }
                 input.onTelemetry?.({
                   type: 'chunk',
                   isThought: true,
@@ -1029,6 +1179,13 @@ export async function defaultProviderCaller(
           }
 
           const message = await stream.finalMessage();
+          rawSources.push(
+            ...extractAnthropicCitations(
+              message.content as unknown as Parameters<
+                typeof extractAnthropicCitations
+              >[0]
+            )
+          );
           for (const block of message.content) {
             if (block.type === 'server_tool_use' && block.name === 'web_search') {
               actualWebSearchUsed = true;
@@ -1064,12 +1221,16 @@ export async function defaultProviderCaller(
         }
 
         const combinedText = allTextChunks.join('\n').trim();
+        const combinedThought = thoughtParts.join('').trim();
         return {
           text: combinedText,
           finishReason: finalStopReason,
           truncated,
           actualWebSearchUsed,
           searchQueries: Array.from(searchQueries),
+          reasoningTrace: combinedThought || null,
+          reasoningType: combinedThought ? 'summary' : null,
+          citedSources: normalizeCitedSources(rawSources),
         };
       };
 
@@ -1149,25 +1310,27 @@ export async function defaultProviderCaller(
           'X-Title': 'AI Portfolio Benchmark',
         },
       });
-      const effectiveModel =
-        input.webSearchEnabled && !input.apiModel.endsWith(':online')
-          ? `${input.apiModel}:online`
-          : input.apiModel;
-
+      const baseModel = input.apiModel.replace(/:online$/i, '');
       const shouldSendOpenRouterReasoning =
-        !input.disableThinking && !/^amazon\/ergo/i.test(input.apiModel);
+        !input.disableThinking && !/^amazon\/ergo/i.test(baseModel);
 
       const runChatStream = async (
         modelName: string,
-        useReasoning: boolean
+        reasoningOption: 'detailed' | 'effort_only' | 'none',
+        useServerWebSearchTool: boolean
       ) => {
         const body: Record<string, unknown> = {
           model: modelName,
           stream: true,
           max_tokens: input.disableThinking ? LLM_OUTPUT_MAX_TOKENS : 32768,
-          ...(useReasoning
-            ? { reasoning: { effort: 'high' } }
-            : { temperature: 0.1 }),
+          ...(reasoningOption === 'detailed'
+            ? { reasoning: { effort: 'high', summary: 'detailed' } }
+            : reasoningOption === 'effort_only'
+              ? { reasoning: { effort: 'high' } }
+              : { temperature: 0.1 }),
+          ...(useServerWebSearchTool
+            ? { tools: [{ type: 'openrouter:web_search' }] }
+            : {}),
           messages: [
             { role: 'system', content: input.systemPrompt },
             { role: 'user', content: input.userPrompt },
@@ -1190,36 +1353,74 @@ export async function defaultProviderCaller(
       const isReasoningRejectedError = (err: unknown): boolean => {
         const status = getErrorHttpStatus(err);
         if (status !== 400) return false;
-        return /reasoning|effort/i.test(formatProviderErrorMessage(err));
+        return /reasoning|effort|summary/i.test(formatProviderErrorMessage(err));
+      };
+
+      const isWebSearchToolUnsupportedError = (err: unknown): boolean => {
+        const status = getErrorHttpStatus(err);
+        if (status !== 400 && status !== 404) return false;
+        return /openrouter:web_search|web_search|tools|server tool|not supported/i.test(
+          formatProviderErrorMessage(err)
+        );
       };
 
       let usedFallbackWithoutOnline = false;
+      let activeReasoning: 'detailed' | 'effort_only' | 'none' =
+        shouldSendOpenRouterReasoning ? 'detailed' : 'none';
       let assembled;
+
+      const runWithReasoningFallback = async (
+        modelName: string,
+        useServerTool: boolean
+      ) => {
+        try {
+          return await runChatStream(modelName, activeReasoning, useServerTool);
+        } catch (err) {
+          if (activeReasoning === 'detailed' && isReasoningRejectedError(err)) {
+            activeReasoning = 'effort_only';
+            try {
+              return await runChatStream(modelName, 'effort_only', useServerTool);
+            } catch (secondErr) {
+              if (isReasoningRejectedError(secondErr)) {
+                activeReasoning = 'none';
+                return runChatStream(modelName, 'none', useServerTool);
+              }
+              throw secondErr;
+            }
+          }
+          if (activeReasoning === 'effort_only' && isReasoningRejectedError(err)) {
+            activeReasoning = 'none';
+            return runChatStream(modelName, 'none', useServerTool);
+          }
+          throw err;
+        }
+      };
+
       try {
-        assembled = await runChatStream(
-          effectiveModel,
-          shouldSendOpenRouterReasoning
+        assembled = await runWithReasoningFallback(
+          baseModel,
+          Boolean(input.webSearchEnabled)
         );
       } catch (err) {
-        if (shouldSendOpenRouterReasoning && isReasoningRejectedError(err)) {
-          assembled = await runChatStream(effectiveModel, false);
-        } else if (
-          effectiveModel !== input.apiModel &&
-          isOnlineUnsupportedError(err)
-        ) {
+        if (input.webSearchEnabled && isWebSearchToolUnsupportedError(err)) {
           try {
-            assembled = await runChatStream(
-              input.apiModel,
-              shouldSendOpenRouterReasoning
+            assembled = await runWithReasoningFallback(
+              `${baseModel}:online`,
+              false
             );
-            usedFallbackWithoutOnline = true;
             input.onNotice?.(
-              `OpenRouter :online suffix unsupported for ${input.apiModel}; retried without :online.`
+              `openrouter:web_search unsupported for ${baseModel}; retried with :online.`
             );
-          } catch (retryErr) {
-            throw new Error(
-              `OpenRouter :online unsupported and fallback "${input.apiModel}" failed: ${formatProviderErrorMessage(retryErr)}`
-            );
+          } catch (onlineErr) {
+            if (isOnlineUnsupportedError(onlineErr)) {
+              assembled = await runWithReasoningFallback(baseModel, false);
+              usedFallbackWithoutOnline = true;
+              input.onNotice?.(
+                `OpenRouter web search unsupported for ${baseModel}; retried without web search.`
+              );
+            } else {
+              throw onlineErr;
+            }
           }
         } else {
           throw err;
@@ -1252,7 +1453,10 @@ export async function defaultProviderCaller(
         finishReason: assembled.finishReason,
         truncated: assembled.truncated,
         actualWebSearchUsed,
-        searchQueries: [],
+        searchQueries: assembled.searchQueries,
+        reasoningTrace: assembled.reasoningTrace,
+        reasoningType: assembled.reasoningType,
+        citedSources: assembled.citedSources,
       };
     }
 
@@ -1595,6 +1799,10 @@ async function executeLlmWithRepair<T>(params: {
   webSearchEnabled: boolean;
   attempts: number;
   note?: string;
+  reasoningTrace?: string | null;
+  reasoningType?: ReasoningType | null;
+  citedSources?: CitedSourceItem[];
+  searchQueries?: string[];
 }> {
   const { provider, apiModel } = resolveModelAndProvider(
     params.modelId,
@@ -1610,6 +1818,10 @@ async function executeLlmWithRepair<T>(params: {
   let lastError: Error | null = null;
   let lastFinishReason: string | undefined;
   let lastTruncated = false;
+  let capturedReasoningTrace: string | null = null;
+  let capturedReasoningType: ReasoningType | null = null;
+  let capturedSources: CitedSourceItem[] = [];
+  let capturedQueries: string[] = [];
 
   const invokeOnce = async (callInput: ProviderCallInput): Promise<string> => {
     lastFinishReason = undefined;
@@ -1676,6 +1888,29 @@ async function executeLlmWithRepair<T>(params: {
     if (normalized.actualWebSearchUsed !== undefined) {
       actualWebSearchUsed = normalized.actualWebSearchUsed;
     }
+    if (!callInput.disableThinking) {
+      if (normalized.reasoningTrace) {
+        capturedReasoningTrace = normalized.reasoningTrace;
+        capturedReasoningType = normalized.reasoningType ?? null;
+      }
+      if (
+        Array.isArray(normalized.citedSources) &&
+        normalized.citedSources.length > 0
+      ) {
+        capturedSources = normalizeCitedSources([
+          ...capturedSources,
+          ...normalized.citedSources,
+        ]);
+      }
+      if (
+        Array.isArray(normalized.searchQueries) &&
+        normalized.searchQueries.length > 0
+      ) {
+        capturedQueries = Array.from(
+          new Set([...capturedQueries, ...normalized.searchQueries])
+        );
+      }
+    }
     return normalized.text;
   };
 
@@ -1730,6 +1965,10 @@ async function executeLlmWithRepair<T>(params: {
             : (actualWebSearchUsed ?? params.webSearchEnabled),
         attempts: attempt,
         note: callNotice,
+        reasoningTrace: capturedReasoningTrace,
+        reasoningType: capturedReasoningType,
+        citedSources: capturedSources,
+        searchQueries: capturedQueries,
       };
     } catch (err) {
       lastError =
@@ -1789,6 +2028,9 @@ export async function generatePortfolioWithLlm(
 
   return {
     title: out.parsed.title,
+    ...(out.parsed.methodology_notes
+      ? { methodology_notes: out.parsed.methodology_notes }
+      : {}),
     holdings: out.parsed.holdings,
     modelId: req.modelId,
     modelProvider: out.provider,
@@ -1798,6 +2040,10 @@ export async function generatePortfolioWithLlm(
     conciseRationaleEnforced: true,
     attempts: out.attempts,
     ...(out.note ? { note: out.note } : {}),
+    reasoningTrace: out.reasoningTrace ?? null,
+    reasoningType: out.reasoningType ?? null,
+    citedSources: out.citedSources ?? [],
+    searchQueries: out.searchQueries ?? [],
   };
 }
 

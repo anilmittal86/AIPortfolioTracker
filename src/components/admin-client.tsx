@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
+import { AdminMetadataCard } from '@/components/admin-metadata-card';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
 import {
@@ -21,6 +22,7 @@ import {
   type AvailableModelsResult,
   type LlmProvider,
 } from '@/lib/llm/models';
+import type { AdminMetadataSummary } from '@/lib/market-data/metadata';
 import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
 import {
   applyAiReplacementsToPreview,
@@ -64,6 +66,7 @@ interface AdminClientProps {
   initialPendingSubmissionsCount?: number;
   initialJobs?: GenerationJobItem[];
   initialJobsError?: string | null;
+  initialMetadataSummary?: AdminMetadataSummary | null;
 }
 
 export function AdminClient({
@@ -77,6 +80,7 @@ export function AdminClient({
   initialPendingSubmissionsCount = 0,
   initialJobs = [],
   initialJobsError = null,
+  initialMetadataSummary = null,
 }: AdminClientProps) {
   const router = useRouter();
   const generatorCardRef = useRef<HTMLElement | null>(null);
@@ -906,12 +910,18 @@ export function AdminClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(lockIdempotencyKey ? { idempotency_key: lockIdempotencyKey } : {}),
+          ...(activeJobId ? { source_job_id: activeJobId } : {}),
           title: p.title,
           prompt_text: p.prompt_text,
           model_id: p.model_id,
           model_provider: p.model_provider,
           web_search_enabled: p.web_search_enabled,
           generation_mode: p.generation_mode,
+          methodology_notes: p.methodology_notes ?? null,
+          reasoning_trace: p.reasoning_trace ?? null,
+          reasoning_type: p.reasoning_type ?? null,
+          cited_sources: p.cited_sources ?? null,
+          search_queries: p.search_queries ?? null,
           prompt_group_id:
             lockGroupSelection !== 'NEW' ? lockGroupSelection : null,
           initialVisibility:
@@ -2769,6 +2779,11 @@ export function AdminClient({
               {visibilityNotice}
             </p>
           ) : null}
+
+          <AdminMetadataCard
+            initialSummary={initialMetadataSummary}
+            onUnauthorized={handleUnauthorizedResponse}
+          />
 
           {promptGroups.length > 0 ? (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">

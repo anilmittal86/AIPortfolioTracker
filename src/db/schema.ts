@@ -1,6 +1,7 @@
 import {
   boolean,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -50,6 +51,20 @@ export type PromptGroupPolarity = (typeof PROMPT_GROUP_POLARITIES)[number];
 
 export const PROMPT_GROUP_VISIBILITIES = ['public', 'hidden'] as const;
 export type PromptGroupVisibility = (typeof PROMPT_GROUP_VISIBILITIES)[number];
+
+export const AMFI_CATEGORIES = ['Large Cap', 'Mid Cap', 'Small Cap'] as const;
+export type AmfiCategory = (typeof AMFI_CATEGORIES)[number];
+
+export const REASONING_TYPES = ['raw', 'summary'] as const;
+export type ReasoningType = (typeof REASONING_TYPES)[number];
+
+export interface CitedSourceItem {
+  url: string;
+  title?: string;
+  domain: string;
+  excerpt?: string;
+  cited: boolean;
+}
 
 export interface RejectedSymbolAudit {
   symbol: string;
@@ -129,6 +144,11 @@ export const portfolios = pgTable(
       .default([]),
     is_demo_seed: boolean('is_demo_seed').notNull().default(false),
     is_hidden: boolean('is_hidden').notNull().default(false),
+    methodology_notes: jsonb('methodology_notes').$type<string[] | null>(),
+    reasoning_trace: text('reasoning_trace'),
+    reasoning_type: text('reasoning_type', { enum: REASONING_TYPES }),
+    cited_sources: jsonb('cited_sources').$type<CitedSourceItem[] | null>(),
+    search_queries: jsonb('search_queries').$type<string[] | null>(),
   },
   (table) => [
     index('idx_portfolios_model_id').on(table.model_id),
@@ -270,6 +290,11 @@ export const generationJobs = pgTable(
       .default([]),
     finish_reason: text('finish_reason'),
     raw_llm_output: text('raw_llm_output'),
+    methodology_notes: jsonb('methodology_notes').$type<string[] | null>(),
+    reasoning_trace: text('reasoning_trace'),
+    reasoning_type: text('reasoning_type', { enum: REASONING_TYPES }),
+    cited_sources: jsonb('cited_sources').$type<CitedSourceItem[] | null>(),
+    search_queries: jsonb('search_queries').$type<string[] | null>(),
     preview_json: jsonb('preview_json').$type<Record<string, unknown> | null>(),
     error_code: text('error_code'),
     error_message: text('error_message'),
@@ -287,6 +312,39 @@ export const generationJobs = pgTable(
   ]
 );
 
+export const tickerMetadata = pgTable(
+  'ticker_metadata',
+  {
+    symbol: text('symbol').primaryKey(),
+    sector: text('sector'),
+    industry: text('industry'),
+    market_cap_inr: doublePrecision('market_cap_inr'),
+    amfi_category: text('amfi_category', { enum: AMFI_CATEGORIES }),
+    amfi_rank: integer('amfi_rank'),
+    amfi_period: text('amfi_period'),
+    market_cap_updated_at: timestamp('market_cap_updated_at', {
+      withTimezone: true,
+    }),
+    profile_updated_at: timestamp('profile_updated_at', {
+      withTimezone: true,
+    }),
+  },
+  (table) => [
+    index('idx_ticker_metadata_sector').on(table.sector),
+    index('idx_ticker_metadata_amfi_category').on(table.amfi_category),
+  ]
+);
+
+export const benchmarkSettings = pgTable('benchmark_settings', {
+  id: integer('id').primaryKey(),
+  large_cap_cutoff_cr: integer('large_cap_cutoff_cr').notNull().default(106300),
+  mid_cap_cutoff_cr: integer('mid_cap_cutoff_cr').notNull().default(33500),
+  cutoffs_label: text('cutoffs_label').notNull().default('AMFI Jul 2026'),
+  updated_at: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
 export type NseSymbolRow = typeof nseSymbols.$inferSelect;
 export type PromptGroupRow = typeof promptGroups.$inferSelect;
 export type PortfolioRow = typeof portfolios.$inferSelect;
@@ -296,3 +354,5 @@ export type PortfolioNavHistoryRow = typeof portfolioNavHistory.$inferSelect;
 export type SyncLogRow = typeof syncLogs.$inferSelect;
 export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;
 export type GenerationJobRow = typeof generationJobs.$inferSelect;
+export type TickerMetadataRow = typeof tickerMetadata.$inferSelect;
+export type BenchmarkSettingsRow = typeof benchmarkSettings.$inferSelect;

@@ -1,4 +1,8 @@
-import type { RejectedSymbolAudit } from '@/db/schema';
+import type {
+  CitedSourceItem,
+  ReasoningType,
+  RejectedSymbolAudit,
+} from '@/db/schema';
 import {
   INITIAL_CAPITAL,
   allocateUnitsAtT0,
@@ -43,6 +47,11 @@ export interface PortfolioValidationPreview {
   can_lock: boolean;
   blocking_errors: string[];
   fetched_bars: PriceBar[];
+  methodology_notes?: string[] | null;
+  reasoning_trace?: string | null;
+  reasoning_type?: ReasoningType | null;
+  cited_sources?: CitedSourceItem[] | null;
+  search_queries?: string[] | null;
 }
 
 export interface VerifiedTickerPayload {

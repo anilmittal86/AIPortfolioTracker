@@ -4,7 +4,9 @@ import * as schema from '@/db/schema';
 import {
   dailyPrices,
   nseSymbols,
+  type CitedSourceItem,
   type GenerationMode,
+  type ReasoningType,
   type RejectedSymbolAudit,
   type RejectionReasonCode,
 } from '@/db/schema';
@@ -339,6 +341,11 @@ export async function validatePortfolioCandidate(
     web_search_enabled: boolean;
     generation_mode: GenerationMode;
     holdings: CandidateHoldingInput[];
+    methodology_notes?: string[] | null;
+    reasoning_trace?: string | null;
+    reasoning_type?: ReasoningType | null;
+    cited_sources?: CitedSourceItem[] | null;
+    search_queries?: string[] | null;
   },
   options?: {
     yahooClient?: YahooChartClient;
@@ -679,5 +686,10 @@ export async function validatePortfolioCandidate(
     can_lock: blockingErrors.length === 0,
     blocking_errors: blockingErrors,
     fetched_bars: fetchedBars,
+    methodology_notes: input.methodology_notes ?? null,
+    reasoning_trace: input.reasoning_trace ?? null,
+    reasoning_type: input.reasoning_type ?? null,
+    cited_sources: input.cited_sources ?? null,
+    search_queries: input.search_queries ?? null,
   };
 }

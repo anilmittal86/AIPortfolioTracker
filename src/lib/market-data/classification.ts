@@ -1,0 +1,272 @@
+import type { AmfiCategory } from '@/db/schema';
+
+export type MarketCapBucket = AmfiCategory | 'Unclassified';
+
+export const MARKET_CAP_BUCKET_ORDER: readonly MarketCapBucket[] = [
+  'Large Cap',
+  'Mid Cap',
+  'Small Cap',
+  'Unclassified',
+] as const;
+
+export interface MarketCapSettings {
+  large_cap_cutoff_cr: number;
+  mid_cap_cutoff_cr: number;
+  cutoffs_label: string;
+}
+
+export const DEFAULT_MARKET_CAP_SETTINGS: MarketCapSettings = {
+  large_cap_cutoff_cr: 106300,
+  mid_cap_cutoff_cr: 33500,
+  cutoffs_label: 'AMFI Jul 2026',
+};
+
+export interface TickerMetadataInput {
+  sector?: string | null;
+  industry?: string | null;
+  market_cap_inr?: number | null;
+  amfi_category?: AmfiCategory | string | null;
+  amfi_rank?: number | null;
+  amfi_period?: string | null;
+}
+
+export interface HoldingForComposition {
+  symbol: string;
+  weight_pct: number;
+  entry_price: number;
+  latest_price: number;
+  sector?: string | null;
+  industry?: string | null;
+  market_cap_inr?: number | null;
+  amfi_category?: AmfiCategory | string | null;
+  amfi_period?: string | null;
+  market_cap_bucket?: MarketCapBucket;
+}
+
+export interface DriftedWeightItem {
+  symbol: string;
+  entry_weight_pct: number;
+  current_weight_pct: number;
+}
+
+export interface CompositionBucket {
+  label: string;
+  weight_pct: number;
+  count: number;
+  symbols: string[];
+}
+
+export interface PortfolioCompositionSummary {
+  market_cap_buckets: CompositionBucket[];
+  sector_buckets: CompositionBucket[];
+  total_holdings: number;
+  classification_label: string;
+  amfi_backed_count: number;
+  unclassified_cap_count: number;
+  unclassified_sector_count: number;
+  drifted_weights: DriftedWeightItem[];
+}
+
+function isValidAmfiCategory(value: unknown): value is AmfiCategory {
+  return value === 'Large Cap' || value === 'Mid Cap' || value === 'Small Cap';
+}
+
+function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Classification precedence:
+ * 1. Official AMFI category (`amfi_category`) when present.
+ * 2. Dynamic Yahoo `market_cap_inr` (converted to INR Crores via / 1e7) vs DB cutoffs.
+ * 3. `'Unclassified'`.
+ */
+export function classifyMarketCap(
+  meta: TickerMetadataInput | null | undefined,
+  settings: MarketCapSettings = DEFAULT_MARKET_CAP_SETTINGS
+): MarketCapBucket {
+  if (meta && isValidAmfiCategory(meta.amfi_category)) {
+    return meta.amfi_category;
+  }
+
+  const mcapInr = meta?.market_cap_inr;
+  if (
+    typeof mcapInr === 'number' &&
+    Number.isFinite(mcapInr) &&
+    mcapInr > 0
+  ) {
+    const mcapCr = mcapInr / 1e7;
+    if (mcapCr >= settings.large_cap_cutoff_cr) return 'Large Cap';
+    if (mcapCr >= settings.mid_cap_cutoff_cr) return 'Mid Cap';
+    return 'Small Cap';
+  }
+
+  return 'Unclassified';
+}
+
+export function classifySector(
+  meta: Pick<TickerMetadataInput, 'sector'> | null | undefined
+): string {
+  const sector = meta?.sector?.trim();
+  return sector && sector.length > 0 ? sector : 'Unclassified';
+}
+
+export function computeCurrentDriftedWeights(
+  holdings: ReadonlyArray<{
+    symbol: string;
+    weight_pct: number;
+    entry_price: number;
+    latest_price: number;
+  }>
+): DriftedWeightItem[] {
+  if (holdings.length === 0) return [];
+
+  const rawItems = holdings.map((h) => {
+    const baseWeight =
+      Number.isFinite(h.weight_pct) && h.weight_pct > 0 ? h.weight_pct : 0;
+    const hasValidPrices =
+      Number.isFinite(h.entry_price) &&
+      h.entry_price > 0 &&
+      Number.isFinite(h.latest_price) &&
+      h.latest_price > 0;
+    const driftedRaw = hasValidPrices
+      ? baseWeight * (h.latest_price / h.entry_price)
+      : baseWeight;
+    return {
+      symbol: h.symbol,
+      entry_weight_pct: baseWeight,
+      drifted_raw: driftedRaw,
+    };
+  });
+
+  const rawTotal = rawItems.reduce((sum, item) => sum + item.drifted_raw, 0);
+  if (rawTotal > 0 && Number.isFinite(rawTotal)) {
+    return rawItems.map((item) => ({
+      symbol: item.symbol,
+      entry_weight_pct: item.entry_weight_pct,
+      current_weight_pct: (item.drifted_raw / rawTotal) * 100,
+    }));
+  }
+
+  const entryTotal = rawItems.reduce(
+    (sum, item) => sum + item.entry_weight_pct,
+    0
+  );
+  if (entryTotal > 0) {
+    return rawItems.map((item) => ({
+      symbol: item.symbol,
+      entry_weight_pct: item.entry_weight_pct,
+      current_weight_pct: (item.entry_weight_pct / entryTotal) * 100,
+    }));
+  }
+
+  const equal = 100 / rawItems.length;
+  return rawItems.map((item) => ({
+    symbol: item.symbol,
+    entry_weight_pct: item.entry_weight_pct,
+    current_weight_pct: equal,
+  }));
+}
+
+export function buildPortfolioComposition(
+  holdings: ReadonlyArray<HoldingForComposition>,
+  settings: MarketCapSettings = DEFAULT_MARKET_CAP_SETTINGS
+): PortfolioCompositionSummary {
+  const drifted = computeCurrentDriftedWeights(holdings);
+  const weightBySymbol = new Map<string, number>();
+  for (const d of drifted) {
+    weightBySymbol.set(d.symbol, d.current_weight_pct);
+  }
+
+  const capBuckets = new Map<
+    MarketCapBucket,
+    { weight: number; count: number; symbols: string[] }
+  >([
+    ['Large Cap', { weight: 0, count: 0, symbols: [] }],
+    ['Mid Cap', { weight: 0, count: 0, symbols: [] }],
+    ['Small Cap', { weight: 0, count: 0, symbols: [] }],
+    ['Unclassified', { weight: 0, count: 0, symbols: [] }],
+  ]);
+  const sectorBuckets = new Map<
+    string,
+    { weight: number; count: number; symbols: string[] }
+  >();
+
+  let amfiBackedCount = 0;
+  let amfiPeriod: string | null = null;
+  let unclassifiedCapCount = 0;
+  let unclassifiedSectorCount = 0;
+
+  for (const h of holdings) {
+    const w = weightBySymbol.get(h.symbol) ?? 0;
+    const isAmfi = isValidAmfiCategory(h.amfi_category);
+    if (isAmfi) {
+      amfiBackedCount++;
+      if (!amfiPeriod && h.amfi_period?.trim()) {
+        amfiPeriod = h.amfi_period.trim();
+      }
+    }
+
+    const cap = h.market_cap_bucket ?? classifyMarketCap(h, settings);
+    if (cap === 'Unclassified') unclassifiedCapCount++;
+    const capEntry = capBuckets.get(cap)!;
+    capEntry.weight += w;
+    capEntry.count += 1;
+    capEntry.symbols.push(h.symbol);
+
+    const sector = classifySector(h);
+    if (sector === 'Unclassified') unclassifiedSectorCount++;
+    const secEntry = sectorBuckets.get(sector) ?? {
+      weight: 0,
+      count: 0,
+      symbols: [],
+    };
+    secEntry.weight += w;
+    secEntry.count += 1;
+    secEntry.symbols.push(h.symbol);
+    sectorBuckets.set(sector, secEntry);
+  }
+
+  const marketCapList: CompositionBucket[] = [];
+  for (const label of MARKET_CAP_BUCKET_ORDER) {
+    const entry = capBuckets.get(label)!;
+    if (label === 'Unclassified' && entry.count === 0) continue;
+    marketCapList.push({
+      label,
+      weight_pct: round2(entry.weight),
+      count: entry.count,
+      symbols: entry.symbols,
+    });
+  }
+
+  const sectorList: CompositionBucket[] = Array.from(sectorBuckets.entries())
+    .map(([label, entry]) => ({
+      label,
+      weight_pct: round2(entry.weight),
+      count: entry.count,
+      symbols: entry.symbols,
+    }))
+    .sort((a, b) => {
+      if (b.weight_pct !== a.weight_pct) return b.weight_pct - a.weight_pct;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.label.localeCompare(b.label);
+    });
+
+  const classificationLabel =
+    amfiBackedCount > 0 && amfiBackedCount === holdings.length && amfiPeriod
+      ? `AMFI ${amfiPeriod}`
+      : amfiBackedCount > 0 && amfiPeriod
+        ? `AMFI ${amfiPeriod} + ${settings.cutoffs_label} fallback`
+        : settings.cutoffs_label;
+
+  return {
+    market_cap_buckets: marketCapList,
+    sector_buckets: sectorList,
+    total_holdings: holdings.length,
+    classification_label: classificationLabel,
+    amfi_backed_count: amfiBackedCount,
+    unclassified_cap_count: unclassifiedCapCount,
+    unclassified_sector_count: unclassifiedSectorCount,
+    drifted_weights: drifted,
+  };
+}

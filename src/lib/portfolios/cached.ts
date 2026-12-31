@@ -17,13 +17,13 @@ export function portfolioDetailCacheTag(slug: string): string {
 
 export const getCachedPortfoliosSummary = unstable_cache(
   async (): Promise<ListPortfoliosResult> => listPortfoliosSummary(getDb()),
-  ['portfolios-summary-v3'],
+  ['portfolios-summary-v4'],
   { tags: [PORTFOLIOS_CACHE_TAG], revalidate: 3600 }
 );
 
 export const getCachedAdminPortfolios = unstable_cache(
   async (): Promise<AdminPortfoliosResult> => listAdminPortfolios(getDb()),
-  ['admin-portfolios-v3'],
+  ['admin-portfolios-v4'],
   { tags: [PORTFOLIOS_CACHE_TAG], revalidate: 3600 }
 );
 
@@ -33,7 +33,7 @@ export function getCachedPortfolioDetail(
   return unstable_cache(
     async (): Promise<PortfolioDetailResponse | null> =>
       getPortfolioDetail(getDb(), slug, { includeHidden: false }),
-    ['portfolio-detail-v3', slug],
+    ['portfolio-detail-v4', slug],
     {
       tags: [PORTFOLIOS_CACHE_TAG, portfolioDetailCacheTag(slug)],
       revalidate: 3600,

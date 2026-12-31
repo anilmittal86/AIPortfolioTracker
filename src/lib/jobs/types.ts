@@ -31,6 +31,10 @@ export interface GenerationJobItem {
   output_chars: number;
   search_queries_count: number;
   search_queries: string[];
+  methodology_notes?: string[] | null;
+  has_reasoning_trace?: boolean;
+  reasoning_type?: 'raw' | 'summary' | null;
+  cited_sources_count?: number;
   finish_reason: string | null;
   has_raw_llm_output: boolean;
   preview_json: PortfolioValidationPreview | null;

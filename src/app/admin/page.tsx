@@ -15,6 +15,10 @@ import {
   getCachedAvailableModels,
   getConfiguredProviders,
 } from '@/lib/llm/discovery';
+import {
+  getAdminMetadataSummary,
+  type AdminMetadataSummary,
+} from '@/lib/market-data/metadata';
 import { getCachedAdminPortfolios } from '@/lib/portfolios/cached';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 import type { AdminPromptGroupItem } from '@/lib/prompt-groups/server';
@@ -39,26 +43,36 @@ export default async function AdminPage() {
   const hasDb = Boolean(process.env.DATABASE_URL?.trim());
 
   let initialJobsError: string | null = null;
-  const [summaryResult, submissionsResult, jobsResult, discoveredModels] =
-    await Promise.all([
-      hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
-      hasDb
-        ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
-        : Promise.resolve(null),
-      hasDb
-        ? listAdminGenerationJobs(getDb(), 20).catch((err) => {
-            console.error('Failed to load generation jobs on /admin:', err);
-            initialJobsError =
-              err instanceof Error
-                ? err.message
-                : 'Failed to load generation jobs.';
-            return null;
-          })
-        : Promise.resolve(null),
-      !cachedModels && configuredProviders.length > 0
-        ? discoverAvailableModels().catch(() => null)
-        : Promise.resolve(cachedModels),
-    ]);
+  const [
+    summaryResult,
+    submissionsResult,
+    jobsResult,
+    metadataSummary,
+    discoveredModels,
+  ] = await Promise.all([
+    hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
+    hasDb
+      ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
+      : Promise.resolve(null),
+    hasDb
+      ? listAdminGenerationJobs(getDb(), 20).catch((err) => {
+          console.error('Failed to load generation jobs on /admin:', err);
+          initialJobsError =
+            err instanceof Error
+              ? err.message
+              : 'Failed to load generation jobs.';
+          return null;
+        })
+      : Promise.resolve(null),
+    hasDb
+      ? getAdminMetadataSummary(getDb()).catch(() => null)
+      : Promise.resolve(null),
+    !cachedModels && configuredProviders.length > 0
+      ? discoverAvailableModels().catch(() => null)
+      : Promise.resolve(cachedModels),
+  ]);
+
+  const initialMetadataSummary: AdminMetadataSummary | null = metadataSummary;
 
   const initialAvailableModels = discoveredModels;
   const portfolios: AdminPortfolioListItem[] = summaryResult?.portfolios ?? [];
@@ -82,6 +96,7 @@ export default async function AdminPage() {
       initialPendingSubmissionsCount={initialPendingSubmissionsCount}
       initialJobs={initialJobs}
       initialJobsError={initialJobsError}
+      initialMetadataSummary={initialMetadataSummary}
     />
   );
 }

@@ -5,7 +5,13 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import * as schema from '../src/db/schema';
-import { generationJobs, type GenerationJobRow } from '../src/db/schema';
+import {
+  generationJobs,
+  type CitedSourceItem,
+  type GenerationJobRow,
+  type ReasoningType,
+} from '../src/db/schema';
+import { normalizeCitedSources } from '../src/lib/llm/dossier';
 import type { LlmProvider } from '../src/lib/llm/models';
 import {
   LLM_WORKER_HARD_TIMEOUT_MS,
@@ -158,6 +164,20 @@ async function runGenerationJobPipeline(
   let rawLlmOutput: string | null = startFromSavedRaw
     ? job.raw_llm_output
     : null;
+  let reasoningTrace: string | null = startFromSavedRaw
+    ? job.reasoning_trace
+    : null;
+  let reasoningType: ReasoningType | null = startFromSavedRaw
+    ? job.reasoning_type
+    : null;
+  let citedSources: CitedSourceItem[] =
+    startFromSavedRaw && Array.isArray(job.cited_sources)
+      ? normalizeCitedSources(job.cited_sources)
+      : [];
+  let methodologyNotes: string[] | null =
+    startFromSavedRaw && Array.isArray(job.methodology_notes)
+      ? job.methodology_notes
+      : null;
 
   let currentProgressStage = startFromSavedRaw
     ? 'Parsing & validating JSON...'
@@ -286,6 +306,16 @@ async function runGenerationJobPipeline(
 
       rawLlmOutput = llmOut.text;
       finishReason = llmOut.finishReason ?? finishReason;
+      if (llmOut.reasoningTrace) {
+        reasoningTrace = llmOut.reasoningTrace;
+        reasoningType = llmOut.reasoningType ?? null;
+      }
+      if (Array.isArray(llmOut.citedSources) && llmOut.citedSources.length > 0) {
+        citedSources = normalizeCitedSources([
+          ...citedSources,
+          ...llmOut.citedSources,
+        ]);
+      }
       if (Array.isArray(llmOut.searchQueries)) {
         for (const q of llmOut.searchQueries) {
           if (q.trim()) searchQueries.add(q.trim());
@@ -295,15 +325,20 @@ async function runGenerationJobPipeline(
         actualWebSearchUsed = llmOut.actualWebSearchUsed;
       }
 
-      // Persist raw_llm_output durably BEFORE parsing JSON.
+      // Persist raw_llm_output + dossier artifacts durably BEFORE parsing JSON.
+      const normalizedQueries = Array.from(searchQueries);
       await db
         .update(generationJobs)
         .set({
           raw_llm_output: rawLlmOutput,
+          reasoning_trace: reasoningTrace,
+          reasoning_type: reasoningType,
+          cited_sources: citedSources.length > 0 ? citedSources : null,
+          search_queries: normalizedQueries.length > 0 ? normalizedQueries : null,
           finish_reason: finishReason,
           actual_web_search_used: actualWebSearchUsed,
-          search_queries_count: searchQueries.size,
-          search_queries_json: Array.from(searchQueries),
+          search_queries_count: normalizedQueries.length,
+          search_queries_json: normalizedQueries,
           thought_chunks_count: thoughtChunksCount,
           output_chars: outputChars,
           ttft_ms: ttftMs,
@@ -379,6 +414,12 @@ async function runGenerationJobPipeline(
 
       parsedOutput = parseAndValidateLlmJson(rawLlmOutput, maxRationaleWords);
     }
+    if (
+      Array.isArray(parsedOutput.methodology_notes) &&
+      parsedOutput.methodology_notes.length > 0
+    ) {
+      methodologyNotes = parsedOutput.methodology_notes;
+    }
 
     if (await checkCancelFlag()) {
       throw new Error('Generation cancelled by admin.');
@@ -396,6 +437,7 @@ async function runGenerationJobPipeline(
       })
       .where(eq(generationJobs.id, jobId));
 
+    const normalizedQueries = Array.from(searchQueries);
     const preview = await validatePortfolioCandidate(
       db,
       {
@@ -406,6 +448,11 @@ async function runGenerationJobPipeline(
         web_search_enabled: actualWebSearchUsed ?? job.web_search_enabled,
         generation_mode: 'api_web_search',
         holdings: parsedOutput.holdings,
+        methodology_notes: methodologyNotes,
+        reasoning_trace: reasoningTrace,
+        reasoning_type: reasoningType,
+        cited_sources: citedSources.length > 0 ? citedSources : null,
+        search_queries: normalizedQueries.length > 0 ? normalizedQueries : null,
       },
       {
         signal: abortController.signal,
@@ -437,10 +484,15 @@ async function runGenerationJobPipeline(
         progress_stage: 'Ready to lock',
         preview_json: previewWithoutBars,
         raw_llm_output: rawLlmOutput,
+        methodology_notes: methodologyNotes,
+        reasoning_trace: reasoningTrace,
+        reasoning_type: reasoningType,
+        cited_sources: citedSources.length > 0 ? citedSources : null,
+        search_queries: normalizedQueries.length > 0 ? normalizedQueries : null,
         finish_reason: finishReason,
         actual_web_search_used: actualWebSearchUsed,
-        search_queries_count: searchQueries.size,
-        search_queries_json: Array.from(searchQueries),
+        search_queries_count: normalizedQueries.length,
+        search_queries_json: normalizedQueries,
         thought_chunks_count: thoughtChunksCount,
         output_chars: outputChars,
         ttft_ms: ttftMs,
@@ -473,6 +525,11 @@ async function runGenerationJobPipeline(
         status: wasCancelled ? 'cancelled' : 'failed',
         progress_stage: wasCancelled ? 'Cancelled' : 'Failed',
         raw_llm_output: rawLlmOutput,
+        methodology_notes: methodologyNotes,
+        reasoning_trace: reasoningTrace,
+        reasoning_type: reasoningType,
+        cited_sources: citedSources.length > 0 ? citedSources : null,
+        search_queries: searchQueries.size > 0 ? Array.from(searchQueries) : null,
         finish_reason: finishReason,
         actual_web_search_used: actualWebSearchUsed,
         search_queries_count: searchQueries.size,

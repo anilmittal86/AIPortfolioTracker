@@ -151,6 +151,17 @@ async function runApiModelPreview(
         web_search_enabled: llmRes.webSearchEnabled,
         generation_mode: 'api_web_search',
         holdings: llmRes.holdings,
+        methodology_notes: llmRes.methodology_notes ?? null,
+        reasoning_trace: llmRes.reasoningTrace ?? null,
+        reasoning_type: llmRes.reasoningType ?? null,
+        cited_sources:
+          llmRes.citedSources && llmRes.citedSources.length > 0
+            ? llmRes.citedSources
+            : null,
+        search_queries:
+          llmRes.searchQueries && llmRes.searchQueries.length > 0
+            ? llmRes.searchQueries
+            : null,
       },
       {
         signal,

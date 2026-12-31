@@ -45,9 +45,19 @@ export function serializeGenerationJob(
     thought_chunks_count: row.thought_chunks_count,
     output_chars: row.output_chars,
     search_queries_count: row.search_queries_count,
-    search_queries: Array.isArray(row.search_queries_json)
-      ? row.search_queries_json
-      : [],
+    search_queries: Array.isArray(row.search_queries) && row.search_queries.length > 0
+      ? row.search_queries
+      : Array.isArray(row.search_queries_json)
+        ? row.search_queries_json
+        : [],
+    methodology_notes: Array.isArray(row.methodology_notes)
+      ? row.methodology_notes
+      : null,
+    has_reasoning_trace: Boolean(row.reasoning_trace?.trim()),
+    reasoning_type: row.reasoning_type ?? null,
+    cited_sources_count: Array.isArray(row.cited_sources)
+      ? row.cited_sources.length
+      : 0,
     finish_reason: row.finish_reason,
     has_raw_llm_output: Boolean(row.raw_llm_output?.trim()),
     preview_json: row.preview_json
