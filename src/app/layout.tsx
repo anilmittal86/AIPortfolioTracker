@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
 const inter = Inter({
@@ -47,6 +48,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 antialiased dark:bg-zinc-950 dark:text-zinc-50">
         {children}
+        <Analytics />
       </body>
     </html>
   );
