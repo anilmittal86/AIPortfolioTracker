@@ -6,11 +6,15 @@ import type { AdminMetadataSummary } from '@/lib/market-data/metadata';
 interface AdminMetadataCardProps {
   initialSummary: AdminMetadataSummary | null;
   onUnauthorized?: (res: Response) => boolean;
+  onSummaryChange?: (summary: AdminMetadataSummary) => void;
+  variant?: 'card' | 'nested';
 }
 
 export function AdminMetadataCard({
   initialSummary,
   onUnauthorized,
+  onSummaryChange,
+  variant = 'card',
 }: AdminMetadataCardProps) {
   const [summary, setSummary] = useState<AdminMetadataSummary | null>(
     initialSummary
@@ -64,6 +68,7 @@ export function AdminMetadataCard({
         return;
       }
       setSummary(body);
+      onSummaryChange?.(body);
       setLargeCutoff(String(body.settings.large_cap_cutoff_cr));
       setMidCutoff(String(body.settings.mid_cap_cutoff_cr));
       setLabel(body.settings.cutoffs_label);
@@ -108,6 +113,7 @@ export function AdminMetadataCard({
       if (freshRes.ok) {
         const fresh = (await freshRes.json()) as AdminMetadataSummary;
         setSummary(fresh);
+        onSummaryChange?.(fresh);
       }
     } catch {
       setError('Network error while refreshing metadata.');
@@ -149,6 +155,7 @@ export function AdminMetadataCard({
       }
       if (body.summary) {
         setSummary(body.summary);
+        onSummaryChange?.(body.summary);
         setLargeCutoff(String(body.summary.settings.large_cap_cutoff_cr));
         setMidCutoff(String(body.summary.settings.mid_cap_cutoff_cr));
         setLabel(body.summary.settings.cutoffs_label);
@@ -179,18 +186,32 @@ export function AdminMetadataCard({
     ? summary.total_symbols - summary.unclassified_cap_count
     : 0;
 
+  const containerClass =
+    variant === 'nested'
+      ? 'mt-5 rounded-lg border border-zinc-200/80 bg-zinc-50/50 p-3.5 sm:p-4 dark:border-zinc-800 dark:bg-zinc-950/50'
+      : 'rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none';
+
   return (
-    <div className="mt-5 rounded-lg border border-zinc-200/80 bg-zinc-50/50 p-3.5 sm:p-4 dark:border-zinc-800 dark:bg-zinc-950/50">
+    <section className={containerClass}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-            Market-Cap Classification
-          </p>
+          {variant === 'nested' ? (
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+              Market-Cap &amp; AMFI Classification
+            </p>
+          ) : (
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
+              Market-Cap &amp; AMFI Classification
+            </h2>
+          )}
           {summary ? (
             <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
               {classifiedCount}/{summary.total_symbols} cap-classified ·{' '}
               {summary.with_sector_count} with sector ·{' '}
               {summary.amfi_backed_count} AMFI-backed
+              {summary.unclassified_cap_count > 0
+                ? ` · ${summary.unclassified_cap_count} unclassified`
+                : ''}
             </p>
           ) : (
             <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -332,6 +353,6 @@ export function AdminMetadataCard({
           <span>Apply suggested market-cap cutoffs from uploaded file</span>
         </label>
       </form>
-    </div>
+    </section>
   );
 }

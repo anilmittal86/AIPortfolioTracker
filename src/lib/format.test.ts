@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatModelLabel,
   formatPortfolioDisplayTitle,
+  formatTimestampCompact,
   returnColorClass,
 } from './format';
 
@@ -43,5 +44,15 @@ describe('formatters', () => {
       true
     );
     expect(longSmallcap.length).toBeLessThanOrEqual(68);
+  });
+
+  it('formats IST timestamps deterministically without locale ICU drift', () => {
+    expect(formatTimestampCompact('2026-12-31T05:51:00.000Z')).toBe(
+      '31 Dec 2026, 11:21 IST'
+    );
+    expect(formatTimestampCompact('2026-12-31T20:05:00.000Z')).toBe(
+      '01 Jan 2027, 01:35 IST'
+    );
+    expect(formatTimestampCompact(null)).toBe('Never synced');
   });
 });

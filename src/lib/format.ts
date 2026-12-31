@@ -89,19 +89,19 @@ export function formatPortfolioDisplayTitle(title: string): string {
   return `${prefix}…`;
 }
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
 export function formatTimestampCompact(iso: string | null): string {
   if (!iso) return 'Never synced';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  return (
-    dt.toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }) + ' IST'
-  );
+  // Deterministic UTC+05:30 math (India has no DST) avoids Node vs browser ICU
+  // formatting differences that cause React hydration mismatches.
+  const ist = new Date(dt.getTime() + IST_OFFSET_MS);
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  const month = MONTH_SHORT[ist.getUTCMonth()] ?? 'Jan';
+  const year = ist.getUTCFullYear();
+  const hour = String(ist.getUTCHours()).padStart(2, '0');
+  const minute = String(ist.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year}, ${hour}:${minute} IST`;
 }
