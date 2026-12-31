@@ -1,13 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
-  Search,
   ShieldAlert,
-  X,
 } from 'lucide-react';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
@@ -17,11 +15,7 @@ import {
   formatReturnText,
   returnColorClass,
 } from '@/lib/format';
-import {
-  formatDisplayModelName,
-  getModelProviderMeta,
-  normalizeModelFilterKey,
-} from '@/lib/llm/display';
+import { getModelProviderMeta } from '@/lib/llm/display';
 import type {
   ListPortfoliosResult,
   PortfolioSummaryItem,
@@ -32,9 +26,7 @@ import {
   isLockedRecently,
 } from '@/lib/prompt-groups/helpers';
 
-type ReturnMode = 'absolute' | 'alpha';
 type GroupSortOption = 'best_return' | 'most_models' | 'newest';
-type MobileWindowKey = 'itd' | '3m' | '6m' | '1y';
 
 interface DashboardClientProps {
   initialData: ListPortfoliosResult;
@@ -60,14 +52,6 @@ const BENCHMARK_STEPS = [
     description:
       'Updated daily at market close; 3M, 6M, and 1Y returns fill in as portfolios age.',
   },
-] as const;
-
-const STANDARD_UNIVERSE_ORDER = [
-  'Nifty 500',
-  'Nifty Smallcap 250',
-  'Nifty Midcap 150',
-  'Nifty 100',
-  'Multi-Cap',
 ] as const;
 
 // Shared fixed-width CSS Grid template applied identically to column header and every model row
@@ -103,47 +87,11 @@ function cellColorClass(
   return returnColorClass(value);
 }
 
-function getPortfolioMetric(
-  p: PortfolioSummaryItem,
-  windowKey: MobileWindowKey,
-  mode: ReturnMode
-): number | null {
-  if (mode === 'alpha') {
-    switch (windowKey) {
-      case '3m':
-        return p.alpha3mPct;
-      case '6m':
-        return p.alpha6mPct;
-      case '1y':
-        return p.alpha1yPct;
-      case 'itd':
-      default:
-        return p.alphaSinceInceptionPct;
-    }
-  }
-  switch (windowKey) {
-    case '3m':
-      return p.return3mPct;
-    case '6m':
-      return p.return6mPct;
-    case '1y':
-      return p.return1yPct;
-    case 'itd':
-    default:
-      return p.sinceInceptionPct;
-  }
-}
-
 export function DashboardClient({
   initialData,
   initialDbWarning = null,
 }: DashboardClientProps) {
-  const [selectedModel, setSelectedModel] = useState<string>('ALL');
-  const [selectedUniverse, setSelectedUniverse] = useState<string>('ALL');
-  const [returnMode, setReturnMode] = useState<ReturnMode>('absolute');
   const [groupSort, setGroupSort] = useState<GroupSortOption>('most_models');
-  const [mobileWindow, setMobileWindow] = useState<MobileWindowKey>('itd');
-  const [searchQuery, setSearchQuery] = useState<string>('');
   const [pendingNavSlug, setPendingNavSlug] = useState<string | null>(null);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -155,8 +103,6 @@ export function DashboardClient({
   );
   const [clientNowMs, setClientNowMs] = useState<number | null>(null);
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-
   const data = initialData;
   const errorMsg = initialDbWarning;
 
@@ -164,69 +110,7 @@ export function DashboardClient({
     setClientNowMs(Date.now());
   }, []);
 
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== '/') return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      e.preventDefault();
-      searchInputRef.current?.focus();
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
-
-  const universeOptions = useMemo(() => {
-    const present = new Set<string>(data.available_universes ?? []);
-    const ordered: string[] = [];
-    for (const u of STANDARD_UNIVERSE_ORDER) {
-      if (present.has(u)) {
-        ordered.push(u);
-        present.delete(u);
-      }
-    }
-    for (const extra of Array.from(present).sort()) {
-      ordered.push(extra);
-    }
-    return ordered;
-  }, [data.available_universes]);
-
-  const modelOptions = useMemo(() => {
-    if (data.available_model_options && data.available_model_options.length > 0) {
-      return data.available_model_options;
-    }
-    const map = new Map<string, { id: string; label: string; count: number }>();
-    for (const p of data.portfolios) {
-      const id = normalizeModelFilterKey(p.model_id);
-      if (!id) continue;
-      const hit = map.get(id);
-      if (hit) hit.count += 1;
-      else {
-        map.set(id, {
-          id,
-          label: p.display_model_name ?? formatDisplayModelName(p.model_id),
-          count: 1,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) =>
-      (a.label ?? '').localeCompare(b.label ?? '')
-    );
-  }, [data.available_model_options, data.portfolios]);
-
   const visibleGroups = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     const out: Array<{
       group: PromptGroupSummaryItem;
       rows: PortfolioSummaryItem[];
@@ -236,43 +120,12 @@ export function DashboardClient({
     }> = [];
 
     for (const group of data.prompt_groups ?? []) {
-      if (
-        selectedUniverse !== 'ALL' &&
-        (group.universe_label ?? '') !== selectedUniverse
-      ) {
-        continue;
-      }
-
-      const groupTextMatch =
-        q.length === 0 ||
-        group.display_title.toLowerCase().includes(q) ||
-        group.canonical_prompt.toLowerCase().includes(q) ||
-        (group.universe_label ?? '').toLowerCase().includes(q);
-
-      const rows = group.portfolios.filter((p) => {
-        if (selectedModel !== 'ALL') {
-          const modelKey = normalizeModelFilterKey(p.model_id);
-          if (modelKey !== selectedModel) return false;
-        }
-        if (q.length === 0 || groupTextMatch) return true;
-        return (
-          p.title.toLowerCase().includes(q) ||
-          p.prompt_text.toLowerCase().includes(q) ||
-          (p.display_model_name ?? formatDisplayModelName(p.model_id))
-            .toLowerCase()
-            .includes(q) ||
-          p.model_id.toLowerCase().includes(q) ||
-          (p.holding_symbols ?? []).some((sym) =>
-            sym.toLowerCase().includes(q)
-          )
-        );
-      });
-
+      const rows = group.portfolios;
       if (rows.length === 0) continue;
 
       const sortedRows = [...rows].sort((a, b) => {
-        const av = getPortfolioMetric(a, 'itd', returnMode);
-        const bv = getPortfolioMetric(b, 'itd', returnMode);
+        const av = a.sinceInceptionPct;
+        const bv = b.sinceInceptionPct;
         if (av === null && bv === null) {
           if (a.t0_price_date !== b.t0_price_date) {
             return b.t0_price_date.localeCompare(a.t0_price_date);
@@ -289,7 +142,7 @@ export function DashboardClient({
       });
 
       const bestMetric = sortedRows.reduce<number | null>((best, r) => {
-        const v = getPortfolioMetric(r, 'itd', returnMode);
+        const v = r.sinceInceptionPct;
         if (v === null) return best;
         if (best === null || v > best) return v;
         return best;
@@ -346,14 +199,7 @@ export function DashboardClient({
     });
 
     return out;
-  }, [
-    data.prompt_groups,
-    selectedUniverse,
-    selectedModel,
-    searchQuery,
-    returnMode,
-    groupSort,
-  ]);
+  }, [data.prompt_groups, groupSort]);
 
   const allExpanded =
     visibleGroups.length > 0 &&
@@ -388,28 +234,6 @@ export function DashboardClient({
   function beginNavigation(slug: string) {
     setPendingNavSlug(slug);
     dispatchNavStart();
-  }
-
-  const totalVisiblePortfolios = visibleGroups.reduce(
-    (sum, g) => sum + g.rows.length,
-    0
-  );
-
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
-    selectedModel !== 'ALL' ||
-    selectedUniverse !== 'ALL';
-
-  const activeModelLabel =
-    selectedModel === 'ALL'
-      ? null
-      : (modelOptions.find((m) => m.id === selectedModel)?.label ??
-        formatDisplayModelName(selectedModel));
-
-  function clearAllFilters() {
-    setSearchQuery('');
-    setSelectedModel('ALL');
-    setSelectedUniverse('ALL');
   }
 
   return (
@@ -564,280 +388,44 @@ export function DashboardClient({
           </div>
         ) : null}
 
-        {/* Two-Tier Quiet Filter & View Control Bar */}
-        <section aria-label="Leaderboard filters" className="mt-5">
-          {/* Tier 1 — Primary Data Filters (uniform h-9 desktop / h-11 mobile) */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative min-w-0 flex-1 sm:min-w-[260px]">
-              <Search
+        {/* Minimal Sort & Collapse Controls */}
+        <section
+          aria-label="Leaderboard controls"
+          className="mt-5 flex items-center justify-end gap-2 border-b border-zinc-200/80 pb-3 dark:border-zinc-800/80"
+        >
+          <div className="relative">
+            <select
+              aria-label="Sort prompt groups"
+              value={groupSort}
+              onChange={(e) =>
+                setGroupSort(e.target.value as GroupSortOption)
+              }
+              className="h-8 appearance-none rounded-lg border border-transparent bg-transparent pr-6 pl-2 text-base font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-50 dark:focus:border-zinc-700 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
+            >
+              <option value="most_models">Sort: Most Models</option>
+              <option value="best_return">Sort: Best Return</option>
+              <option value="newest">Sort: Newest</option>
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 right-1.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+            />
+          </div>
+
+          {visibleGroups.length > 0 ? (
+            <>
+              <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                className="h-3.5 w-px bg-zinc-200 dark:bg-zinc-800"
               />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    if (searchQuery) {
-                      setSearchQuery('');
-                    } else {
-                      e.currentTarget.blur();
-                    }
-                  }
-                }}
-                placeholder="Search prompts, models, or tickers..."
-                aria-label="Search prompts, models, or tickers"
-                className="h-11 w-full rounded-lg border border-zinc-200 bg-white pr-9 pl-9 text-base text-zinc-950 placeholder:text-zinc-400 transition-colors focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:text-[13px] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15 [&::-webkit-search-cancel-button]:hidden"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                  aria-label="Clear search"
-                  className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 sm:h-6 sm:w-6 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                >
-                  <X aria-hidden="true" className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <kbd
-                  aria-hidden="true"
-                  className="pointer-events-none hidden rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 sm:absolute sm:top-1/2 sm:right-2.5 sm:inline-flex sm:-translate-y-1/2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-500"
-                >
-                  /
-                </kbd>
-              )}
-            </div>
-
-            <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:items-center">
-              <div className="relative min-w-0">
-                <select
-                  aria-label="Filter by model"
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className={`h-11 w-full appearance-none truncate rounded-lg border pr-8 pl-3 text-base transition-colors focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:w-auto sm:max-w-[240px] sm:text-xs dark:focus:ring-zinc-400/15 ${
-                    selectedModel !== 'ALL'
-                      ? 'border-zinc-400 bg-zinc-50 font-medium text-zinc-950 focus:border-zinc-900 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:bg-zinc-800'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900'
-                  }`}
-                >
-                  <option value="ALL">Model: All</option>
-                  {modelOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label} ({opt.count})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
-                />
-              </div>
-
-              <div className="relative min-w-0">
-                <select
-                  aria-label="Filter by universe"
-                  value={selectedUniverse}
-                  onChange={(e) => setSelectedUniverse(e.target.value)}
-                  className={`h-11 w-full appearance-none truncate rounded-lg border pr-8 pl-3 text-base transition-colors focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:h-9 sm:w-auto sm:max-w-[210px] sm:text-xs dark:focus:ring-zinc-400/15 ${
-                    selectedUniverse !== 'ALL'
-                      ? 'border-zinc-400 bg-zinc-50 font-medium text-zinc-950 focus:border-zinc-900 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-50 dark:focus:border-zinc-400 dark:focus:bg-zinc-800'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900'
-                  }`}
-                >
-                  <option value="ALL">Universe: All</option>
-                  {universeOptions.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Tier 2 — Status & View-Mode Sub-Bar (secondary controls + hairline divider) */}
-          <div className="mt-2.5 flex flex-col gap-2.5 border-b border-zinc-200/80 pb-3 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800/80">
-            {/* Left: Result count + active filter chips + Reset */}
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-              <p className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                {visibleGroups.length} prompt group
-                {visibleGroups.length === 1 ? '' : 's'} ·{' '}
-                {totalVisiblePortfolios} portfolio
-                {totalVisiblePortfolios === 1 ? '' : 's'}
-              </p>
-
-              {activeModelLabel ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedModel('ALL')}
-                  aria-label={`Remove model filter ${activeModelLabel}`}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
-                >
-                  <span className="max-w-[140px] truncate">
-                    {activeModelLabel}
-                  </span>
-                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
-                </button>
-              ) : null}
-
-              {selectedUniverse !== 'ALL' ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedUniverse('ALL')}
-                  aria-label={`Remove universe filter ${selectedUniverse}`}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
-                >
-                  <span>{selectedUniverse}</span>
-                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
-                </button>
-              ) : null}
-
-              {searchQuery.trim().length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Remove search filter"
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-zinc-600"
-                >
-                  <span className="max-w-[120px] truncate">
-                    &ldquo;{searchQuery.trim()}&rdquo;
-                  </span>
-                  <X aria-hidden="true" className="h-3 w-3 shrink-0" />
-                </button>
-              ) : null}
-
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  onClick={clearAllFilters}
-                  className="inline-flex h-6 items-center px-1 text-xs font-medium text-zinc-500 underline underline-offset-4 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
-                >
-                  Reset
-                </button>
-              ) : null}
-            </div>
-
-            {/* Right: Pure view-mode controls (stable right edge — no horizontal shift) */}
-            <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
-              {/* Row A on mobile: Return Mode + Mobile Window switcher */}
-              <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-                <div
-                  role="group"
-                  aria-label="Return display mode"
-                  className="inline-flex h-9 items-center rounded-lg bg-zinc-100 p-0.5 sm:h-8 dark:bg-zinc-800/80"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={returnMode === 'absolute'}
-                    onClick={() => setReturnMode('absolute')}
-                    className={`inline-flex h-8 items-center whitespace-nowrap rounded-md px-2.5 text-xs transition-all sm:h-7 ${
-                      returnMode === 'absolute'
-                        ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    Absolute
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={returnMode === 'alpha'}
-                    onClick={() => setReturnMode('alpha')}
-                    className={`inline-flex h-8 items-center whitespace-nowrap rounded-md px-2.5 text-xs transition-all sm:h-7 ${
-                      returnMode === 'alpha'
-                        ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    vs. Nifty 500
-                  </button>
-                </div>
-
-                {/* Mobile Window Switcher (< 640px) */}
-                <div
-                  role="group"
-                  aria-label="Return window"
-                  className="inline-flex h-9 items-center rounded-lg bg-zinc-100 p-0.5 sm:hidden dark:bg-zinc-800/80"
-                >
-                  {(
-                    [
-                      { key: 'itd', label: 'ITD' },
-                      { key: '3m', label: '3M' },
-                      { key: '6m', label: '6M' },
-                      { key: '1y', label: '1Y' },
-                    ] as const
-                  ).map((w) => (
-                    <button
-                      key={w.key}
-                      type="button"
-                      aria-label={w.key === 'itd' ? 'Inception' : w.label}
-                      aria-pressed={mobileWindow === w.key}
-                      onClick={() => setMobileWindow(w.key)}
-                      className={`inline-flex h-8 items-center rounded-md px-2 text-xs transition-all ${
-                        mobileWindow === w.key
-                          ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
-                          : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
-                      }`}
-                    >
-                      {w.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Row B on mobile / inline on desktop: Ghost Sort + divider + Collapse/Expand */}
-              <div className="flex items-center justify-between gap-2 sm:justify-end sm:gap-2">
-                <div className="relative">
-                  <select
-                    aria-label="Sort prompt groups"
-                    value={groupSort}
-                    onChange={(e) =>
-                      setGroupSort(e.target.value as GroupSortOption)
-                    }
-                    className="h-8 appearance-none rounded-lg border border-transparent bg-transparent pr-6 pl-2 text-base font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-50 dark:focus:border-zinc-700 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
-                  >
-                    <option value="most_models">Sort: Most Models</option>
-                    <option value="best_return">Sort: Best Return</option>
-                    <option value="newest">Sort: Newest</option>
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-1.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
-                  />
-                </div>
-
-                {visibleGroups.length > 0 ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="hidden h-3.5 w-px bg-zinc-200 sm:block dark:bg-zinc-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={toggleAllGroups}
-                      className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
-                    >
-                      {allExpanded ? 'Collapse all' : 'Expand all'}
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          {returnMode === 'alpha' ? (
-            <p className="mt-2 px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              Excess return vs. Nifty 500 (^CRSLDX) over each portfolio&apos;s
-              exact window
-            </p>
+              <button
+                type="button"
+                onClick={toggleAllGroups}
+                className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+              >
+                {allExpanded ? 'Collapse all' : 'Expand all'}
+              </button>
+            </>
           ) : null}
         </section>
 
@@ -849,42 +437,10 @@ export function DashboardClient({
           >
             <div className={DESKTOP_GRID_COLS}>
               <div>Model &amp; Start Date</div>
-              <div className="text-right">
-                {returnMode === 'alpha' ? (
-                  <>
-                    Inception <span className="normal-case">α</span>
-                  </>
-                ) : (
-                  'Since Inception'
-                )}
-              </div>
-              <div className="text-right">
-                {returnMode === 'alpha' ? (
-                  <>
-                    3M <span className="normal-case">α</span>
-                  </>
-                ) : (
-                  '3M'
-                )}
-              </div>
-              <div className="text-right">
-                {returnMode === 'alpha' ? (
-                  <>
-                    6M <span className="normal-case">α</span>
-                  </>
-                ) : (
-                  '6M'
-                )}
-              </div>
-              <div className="text-right">
-                {returnMode === 'alpha' ? (
-                  <>
-                    1Y <span className="normal-case">α</span>
-                  </>
-                ) : (
-                  '1Y'
-                )}
-              </div>
+              <div className="text-right">Since Inception</div>
+              <div className="text-right">3M</div>
+              <div className="text-right">6M</div>
+              <div className="text-right">1Y</div>
               <div />
             </div>
           </div>
@@ -893,7 +449,7 @@ export function DashboardClient({
         {/* Grouped Prompt Cards */}
         {visibleGroups.length === 0 ? (
           <div className="mt-3 rounded-xl border border-zinc-200/80 bg-white px-5 py-12 text-center text-xs text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:text-zinc-400 dark:shadow-none">
-            No prompt groups match the current filters.{' '}
+            No prompt groups yet.{' '}
             <Link
               href="/admin"
               className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
@@ -909,10 +465,7 @@ export function DashboardClient({
                 const isCollapsed = collapsedGroupIds.has(group.id);
                 const isPromptOpen = openPromptGroupIds.has(group.id);
                 const isBearish = group.polarity === 'bearish_watchlist';
-                const modelCountLabel =
-                  selectedModel === 'ALL'
-                    ? `${rows.length} model${rows.length === 1 ? '' : 's'}`
-                    : `${rows.length} of ${group.model_count} model${group.model_count === 1 ? '' : 's'}`;
+                const modelCountLabel = `${rows.length} model${rows.length === 1 ? '' : 's'}`;
                 const metaParts = [
                   modelCountLabel,
                   group.universe_label,
@@ -1012,11 +565,7 @@ export function DashboardClient({
                               p.model_id,
                               p.model_provider
                             );
-                            const metricVal = getPortfolioMetric(
-                              p,
-                              mobileWindow,
-                              returnMode
-                            );
+                            const metricVal = p.sinceInceptionPct;
                             const isNew =
                               clientNowMs !== null &&
                               isLockedRecently(p.created_at, clientNowMs);
@@ -1088,26 +637,10 @@ export function DashboardClient({
                               p.model_id,
                               p.model_provider
                             );
-                            const vItd = getPortfolioMetric(
-                              p,
-                              'itd',
-                              returnMode
-                            );
-                            const v3m = getPortfolioMetric(
-                              p,
-                              '3m',
-                              returnMode
-                            );
-                            const v6m = getPortfolioMetric(
-                              p,
-                              '6m',
-                              returnMode
-                            );
-                            const v1y = getPortfolioMetric(
-                              p,
-                              '1y',
-                              returnMode
-                            );
+                            const vItd = p.sinceInceptionPct;
+                            const v3m = p.return3mPct;
+                            const v6m = p.return6mPct;
+                            const v1y = p.return1yPct;
                             const isNew =
                               clientNowMs !== null &&
                               isLockedRecently(p.created_at, clientNowMs);
@@ -1157,11 +690,7 @@ export function DashboardClient({
                                       title={
                                         isBearish
                                           ? 'Bearish Watchlist: negative returns indicate flagged stocks declined.'
-                                          : returnMode === 'alpha' &&
-                                              p.benchmarkSinceInceptionPct !==
-                                                null
-                                            ? `Portfolio ${formatReturnText(p.sinceInceptionPct)} vs Nifty 500 ${formatReturnText(p.benchmarkSinceInceptionPct)}`
-                                            : undefined
+                                          : undefined
                                       }
                                       className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[13px] font-medium tabular-nums ${returnPillClass(
                                         vItd,
