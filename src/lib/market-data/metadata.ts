@@ -6,6 +6,7 @@ import * as schema from '@/db/schema';
 import {
   benchmarkSettings,
   portfolioHoldings,
+  portfolios,
   tickerMetadata,
   type AmfiCategory,
 } from '@/db/schema';
@@ -17,6 +18,12 @@ import {
   pickMostFrequentAmfiPeriod,
   type MarketCapSettings,
 } from '@/lib/market-data/classification';
+import {
+  getMarketConfig,
+  inferMarketFromYfTicker,
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import { toNseSymbol, toYfTicker } from '@/lib/market-data/yahoo';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -39,6 +46,8 @@ export interface YahooQuoteLike {
   symbol?: string;
   marketCap?: number;
   currency?: string;
+  longName?: string;
+  shortName?: string;
 }
 
 export interface YahooAssetProfileLike {
@@ -102,6 +111,17 @@ export async function getBenchmarkMarketCapSettings(
       large_cap_cutoff_cr: Number(row.large_cap_cutoff_cr),
       mid_cap_cutoff_cr: Number(row.mid_cap_cutoff_cr),
       cutoffs_label: row.cutoffs_label,
+      us_large_cap_cutoff_bn: Number(
+        row.us_large_cap_cutoff_bn ??
+          DEFAULT_MARKET_CAP_SETTINGS.us_large_cap_cutoff_bn
+      ),
+      us_mid_cap_cutoff_bn: Number(
+        row.us_mid_cap_cutoff_bn ??
+          DEFAULT_MARKET_CAP_SETTINGS.us_mid_cap_cutoff_bn
+      ),
+      us_cutoffs_label:
+        row.us_cutoffs_label?.trim() ||
+        DEFAULT_MARKET_CAP_SETTINGS.us_cutoffs_label!,
     };
   } catch {
     return { ...DEFAULT_MARKET_CAP_SETTINGS };
@@ -110,11 +130,29 @@ export async function getBenchmarkMarketCapSettings(
 
 export async function upsertBenchmarkMarketCapSettings(
   db: AnyPgDb,
-  input: MarketCapSettings
+  input: Partial<MarketCapSettings> &
+    Pick<
+      MarketCapSettings,
+      'large_cap_cutoff_cr' | 'mid_cap_cutoff_cr' | 'cutoffs_label'
+    >
 ): Promise<MarketCapSettings> {
+  const existing = await getBenchmarkMarketCapSettings(db);
   const large = Math.round(input.large_cap_cutoff_cr);
   const mid = Math.round(input.mid_cap_cutoff_cr);
   const label = input.cutoffs_label.trim();
+  const usLarge =
+    input.us_large_cap_cutoff_bn ??
+    existing.us_large_cap_cutoff_bn ??
+    DEFAULT_MARKET_CAP_SETTINGS.us_large_cap_cutoff_bn!;
+  const usMid =
+    input.us_mid_cap_cutoff_bn ??
+    existing.us_mid_cap_cutoff_bn ??
+    DEFAULT_MARKET_CAP_SETTINGS.us_mid_cap_cutoff_bn!;
+  const usLabel = (
+    input.us_cutoffs_label ??
+    existing.us_cutoffs_label ??
+    DEFAULT_MARKET_CAP_SETTINGS.us_cutoffs_label!
+  ).trim();
 
   if (!Number.isFinite(large) || !Number.isFinite(mid) || mid <= 0 || large <= mid) {
     throw new Error(
@@ -123,6 +161,19 @@ export async function upsertBenchmarkMarketCapSettings(
   }
   if (!label) {
     throw new Error('Cutoffs label is required.');
+  }
+  if (
+    !Number.isFinite(usLarge) ||
+    !Number.isFinite(usMid) ||
+    usMid <= 0 ||
+    usLarge <= usMid
+  ) {
+    throw new Error(
+      'US Large Cap cutoff must be greater than Mid Cap cutoff, and both must be positive USD billion values.'
+    );
+  }
+  if (!usLabel) {
+    throw new Error('US cutoffs label is required.');
   }
 
   const now = new Date();
@@ -133,6 +184,9 @@ export async function upsertBenchmarkMarketCapSettings(
       large_cap_cutoff_cr: large,
       mid_cap_cutoff_cr: mid,
       cutoffs_label: label,
+      us_large_cap_cutoff_bn: usLarge,
+      us_mid_cap_cutoff_bn: usMid,
+      us_cutoffs_label: usLabel,
       updated_at: now,
     })
     .onConflictDoUpdate({
@@ -141,6 +195,9 @@ export async function upsertBenchmarkMarketCapSettings(
         large_cap_cutoff_cr: large,
         mid_cap_cutoff_cr: mid,
         cutoffs_label: label,
+        us_large_cap_cutoff_bn: usLarge,
+        us_mid_cap_cutoff_bn: usMid,
+        us_cutoffs_label: usLabel,
         updated_at: now,
       },
     });
@@ -149,6 +206,9 @@ export async function upsertBenchmarkMarketCapSettings(
     large_cap_cutoff_cr: large,
     mid_cap_cutoff_cr: mid,
     cutoffs_label: label,
+    us_large_cap_cutoff_bn: usLarge,
+    us_mid_cap_cutoff_bn: usMid,
+    us_cutoffs_label: usLabel,
   };
 }
 
@@ -171,8 +231,10 @@ export interface AdminMetadataSummary extends MetadataCoverageStats {
 export function computeCoverageStats(
   rows: ReadonlyArray<{
     symbol: string;
+    market?: MarketCode | string | null;
     sector?: string | null;
     market_cap_inr?: number | null;
+    market_cap_local?: number | null;
     amfi_category?: AmfiCategory | null;
     amfi_period?: string | null;
     market_cap_updated_at?: Date | null;
@@ -189,14 +251,17 @@ export function computeCoverageStats(
   let latestMcapSync: Date | null = null;
 
   for (const r of rows) {
-    const cap = classifyMarketCap(r, settings);
+    const market = r.market
+      ? normalizeMarketCode(r.market)
+      : inferMarketFromYfTicker(r.symbol);
+    const cap = classifyMarketCap(r, settings, market);
     if (cap === 'Large Cap') large++;
     else if (cap === 'Mid Cap') mid++;
     else if (cap === 'Small Cap') small++;
     else unclassifiedCap++;
 
     if (classifySector(r) !== 'Unclassified') withSector++;
-    if (r.amfi_category) {
+    if (market === 'IN' && r.amfi_category) {
       amfiBacked++;
       if (r.amfi_period?.trim()) {
         amfiPeriods.push(r.amfi_period);
@@ -229,18 +294,31 @@ export async function getAdminMetadataSummary(
   const [settings, holdingTickers, metaRows] = await Promise.all([
     getBenchmarkMarketCapSettings(db),
     db
-      .selectDistinct({ yf_ticker: portfolioHoldings.yf_ticker })
-      .from(portfolioHoldings),
+      .select({
+        yf_ticker: portfolioHoldings.yf_ticker,
+        market: portfolios.market,
+      })
+      .from(portfolioHoldings)
+      .innerJoin(portfolios, eq(portfolioHoldings.portfolio_id, portfolios.id)),
     db.select().from(tickerMetadata),
   ]);
 
+  const marketByTicker = new Map<string, MarketCode>();
+  for (const h of holdingTickers) {
+    if (h.yf_ticker && !marketByTicker.has(h.yf_ticker)) {
+      marketByTicker.set(h.yf_ticker, normalizeMarketCode(h.market));
+    }
+  }
+
   const metaBySym = new Map(metaRows.map((m) => [m.symbol, m]));
-  const combined = holdingTickers.map((h) => {
-    const meta = metaBySym.get(h.yf_ticker);
+  const combined = Array.from(marketByTicker.entries()).map(([yfTicker, market]) => {
+    const meta = metaBySym.get(yfTicker);
     return {
-      symbol: h.yf_ticker,
+      symbol: yfTicker,
+      market,
       sector: meta?.sector ?? null,
       market_cap_inr: meta?.market_cap_inr ?? null,
+      market_cap_local: meta?.market_cap_local ?? null,
       amfi_category: meta?.amfi_category ?? null,
       amfi_period: meta?.amfi_period ?? null,
       market_cap_updated_at: meta?.market_cap_updated_at ?? null,
@@ -274,6 +352,7 @@ export async function syncTickerMetadata(
     profileChunkSize?: number;
     chunkDelayMs?: number;
     timeoutMs?: number;
+    market?: MarketCode;
   }
 ): Promise<SyncTickerMetadataResult> {
   const now = options?.now ?? new Date();
@@ -286,28 +365,42 @@ export async function syncTickerMetadata(
   const chunkDelayMs = options?.chunkDelayMs ?? DEFAULT_PROFILE_DELAY_MS;
   const timeoutMs = options?.timeoutMs ?? 8_000;
 
+  const marketByTicker = new Map<string, MarketCode>();
   let targetSymbols: string[];
   if (symbols && symbols.length > 0) {
-    targetSymbols = Array.from(
+    const cleaned = Array.from(
       new Set(
         symbols
           .map((s) => s.trim())
           .filter(Boolean)
           .filter((s) => !s.startsWith('^'))
-          .map((s) => toYfTicker(s))
+      )
+    );
+    targetSymbols = Array.from(
+      new Set(
+        cleaned.map((s) => {
+          const m = options?.market ?? inferMarketFromYfTicker(s);
+          const yf = toYfTicker(s, m);
+          marketByTicker.set(yf, m);
+          return yf;
+        })
       )
     );
   } else {
-    const distinctRows = await db
-      .selectDistinct({ yf_ticker: portfolioHoldings.yf_ticker })
-      .from(portfolioHoldings);
-    targetSymbols = Array.from(
-      new Set(
-        distinctRows
-          .map((r) => r.yf_ticker)
-          .filter((s) => s && !s.startsWith('^'))
-      )
-    ).sort();
+    const holdingRows = await db
+      .select({
+        yf_ticker: portfolioHoldings.yf_ticker,
+        market: portfolios.market,
+      })
+      .from(portfolioHoldings)
+      .innerJoin(portfolios, eq(portfolioHoldings.portfolio_id, portfolios.id));
+    for (const r of holdingRows) {
+      if (!r.yf_ticker || r.yf_ticker.startsWith('^')) continue;
+      if (!marketByTicker.has(r.yf_ticker)) {
+        marketByTicker.set(r.yf_ticker, normalizeMarketCode(r.market));
+      }
+    }
+    targetSymbols = Array.from(marketByTicker.keys()).sort();
   }
 
   const settings = await getBenchmarkMarketCapSettings(db);
@@ -331,13 +424,18 @@ export async function syncTickerMetadata(
   const workingRows = new Map(
     targetSymbols.map((sym) => {
       const prev = existingMap.get(sym);
+      const market = marketByTicker.get(sym) ?? inferMarketFromYfTicker(sym);
       return [
         sym,
         {
           symbol: sym,
+          market,
+          currency: prev?.currency ?? getMarketConfig(market).currency,
+          company_name: prev?.company_name ?? null,
           sector: prev?.sector ?? null,
           industry: prev?.industry ?? null,
           market_cap_inr: prev?.market_cap_inr ?? null,
+          market_cap_local: prev?.market_cap_local ?? prev?.market_cap_inr ?? null,
           amfi_category: prev?.amfi_category ?? null,
           amfi_period: prev?.amfi_period ?? null,
           market_cap_updated_at: prev?.market_cap_updated_at ?? null,
@@ -350,7 +448,10 @@ export async function syncTickerMetadata(
   const needsMcap = targetSymbols.filter((sym) => {
     if (force) return true;
     const prev = existingMap.get(sym);
-    if (!prev || !prev.market_cap_updated_at || prev.market_cap_inr === null) {
+    const hasCap =
+      prev !== undefined &&
+      (prev.market_cap_local !== null || prev.market_cap_inr !== null);
+    if (!prev || !prev.market_cap_updated_at || !hasCap) {
       return true;
     }
     return now.getTime() - prev.market_cap_updated_at.getTime() > MARKET_CAP_STALE_MS;
@@ -370,8 +471,18 @@ export async function syncTickerMetadata(
   let marketCapsUpdated = 0;
   let profilesUpdated = 0;
 
-  // 1. Batched quote() calls for marketCap (deduped via Map before upsert)
-  const mcapUpdatesMap = new Map<string, { symbol: string; marketCapInr: number }>();
+  // 1. Batched quote() calls for marketCap + company_name (deduped via Map before upsert)
+  const mcapUpdatesMap = new Map<
+    string,
+    {
+      symbol: string;
+      market: MarketCode;
+      currency: string;
+      companyName: string | null;
+      marketCapLocal: number;
+      marketCapInr: number | null;
+    }
+  >();
   for (let i = 0; i < needsMcap.length; i += quoteBatchSize) {
     const batch = needsMcap.slice(i, i + quoteBatchSize);
     let results: YahooQuoteLike[] = [];
@@ -408,12 +519,17 @@ export async function syncTickerMetadata(
 
     const foundInBatch = new Set<string>();
     for (const q of results) {
-      const sym = q?.symbol?.trim().toUpperCase();
-      if (!sym) continue;
-      const yfSym = toYfTicker(sym);
+      const rawSym = q?.symbol?.trim().toUpperCase();
+      if (!rawSym) continue;
+      const tickerMarket =
+        marketByTicker.get(rawSym) ??
+        options?.market ??
+        inferMarketFromYfTicker(rawSym);
+      const yfSym = toYfTicker(rawSym, tickerMarket);
       foundInBatch.add(yfSym);
+      const expectedCurrency = getMarketConfig(tickerMarket).currency;
       const currency = q.currency?.trim().toUpperCase();
-      if (currency && currency !== 'INR') {
+      if (currency && currency !== expectedCurrency) {
         failedSet.add(yfSym);
         continue;
       }
@@ -422,10 +538,22 @@ export async function syncTickerMetadata(
         Number.isFinite(q.marketCap) &&
         q.marketCap > 0
       ) {
-        mcapUpdatesMap.set(yfSym, { symbol: yfSym, marketCapInr: q.marketCap });
+        const companyName = q.longName?.trim() || q.shortName?.trim() || null;
+        mcapUpdatesMap.set(yfSym, {
+          symbol: yfSym,
+          market: tickerMarket,
+          currency: expectedCurrency,
+          companyName,
+          marketCapLocal: q.marketCap,
+          marketCapInr: tickerMarket === 'IN' ? q.marketCap : null,
+        });
         const cur = workingRows.get(yfSym);
         if (cur) {
-          cur.market_cap_inr = q.marketCap;
+          cur.market = tickerMarket;
+          cur.currency = expectedCurrency;
+          if (companyName) cur.company_name = companyName;
+          cur.market_cap_local = q.marketCap;
+          if (tickerMarket === 'IN') cur.market_cap_inr = q.marketCap;
           cur.market_cap_updated_at = now;
         }
       } else {
@@ -449,14 +577,22 @@ export async function syncTickerMetadata(
         .values(
           chunk.map((u) => ({
             symbol: u.symbol,
+            market: u.market,
+            currency: u.currency,
+            company_name: u.companyName,
             market_cap_inr: u.marketCapInr,
+            market_cap_local: u.marketCapLocal,
             market_cap_updated_at: now,
           }))
         )
         .onConflictDoUpdate({
           target: tickerMetadata.symbol,
           set: {
-            market_cap_inr: sql`excluded.market_cap_inr`,
+            market: sql`excluded.market`,
+            currency: sql`excluded.currency`,
+            company_name: sql`COALESCE(excluded.company_name, ${tickerMetadata.company_name})`,
+            market_cap_inr: sql`COALESCE(excluded.market_cap_inr, ${tickerMetadata.market_cap_inr})`,
+            market_cap_local: sql`excluded.market_cap_local`,
             market_cap_updated_at: sql`excluded.market_cap_updated_at`,
           },
         });

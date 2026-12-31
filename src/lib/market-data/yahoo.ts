@@ -8,6 +8,11 @@ import {
   syncLogs,
   type RejectionReasonCode,
 } from '@/db/schema';
+import {
+  getMarketConfig,
+  inferMarketFromYfTicker,
+  type MarketCode,
+} from '@/lib/markets/registry';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -85,33 +90,75 @@ export function getYahooClient(): YahooChartClient {
   return sharedYahooClient;
 }
 
-export function toYfTicker(symbolOrTicker: string): string {
+export function toYfTicker(
+  symbolOrTicker: string,
+  market: MarketCode = 'IN'
+): string {
   const cleaned = symbolOrTicker.trim().toUpperCase();
-  if (
-    cleaned.startsWith('^') ||
-    cleaned.endsWith('.NS') ||
-    cleaned.endsWith('.BO')
-  ) {
+  if (!cleaned) return '';
+  if (cleaned.startsWith('^')) {
     return cleaned;
   }
-  return `${cleaned}.NS`;
+  if (market === 'US') {
+    return cleaned
+      .replace(/\.(?:US|NS)$/i, '')
+      .replace(/[./]/g, '-');
+  }
+  if (cleaned.endsWith('.BO')) {
+    return cleaned;
+  }
+  return `${cleaned.replace(/\.NS$/i, '')}.NS`;
 }
 
-export function toNseSymbol(symbolOrTicker: string): string {
+export function normalizeMarketTicker(
+  symbolOrTicker: string,
+  market: MarketCode = 'IN'
+): string {
   const cleaned = symbolOrTicker.trim().toUpperCase();
+  if (!cleaned) return '';
+  if (cleaned.startsWith('^')) return cleaned;
+  if (market === 'US') {
+    return cleaned
+      .replace(/\.(?:US|NS)$/i, '')
+      .replace(/[./]/g, '-');
+  }
   if (cleaned.endsWith('.NS') || cleaned.endsWith('.BO')) {
     return cleaned.slice(0, -3);
   }
   return cleaned;
 }
 
-export function formatIstDate(d: Date): string {
-  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+export function toNseSymbol(symbolOrTicker: string): string {
+  return normalizeMarketTicker(symbolOrTicker, 'IN');
 }
 
-export function getLatestFinalizedNseDateIso(now: Date = new Date()): string {
+export function formatDateInTimezone(d: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  if (year && month && day) {
+    return `${year}-${month}-${day}`;
+  }
+  return d.toLocaleDateString('en-CA', { timeZone });
+}
+
+export function formatIstDate(d: Date): string {
+  return formatDateInTimezone(d, 'Asia/Kolkata');
+}
+
+export function getLatestFinalizedDateIso(
+  market: MarketCode = 'IN',
+  now: Date = new Date()
+): string {
+  const config = getMarketConfig(market);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: config.timezone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -124,18 +171,31 @@ export function getLatestFinalizedNseDateIso(now: Date = new Date()): string {
   const month = parts.find((p) => p.type === 'month')?.value;
   const day = parts.find((p) => p.type === 'day')?.value;
   const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
-  const todayIst =
-    year && month && day ? `${year}-${month}-${day}` : formatIstDate(now);
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const todayLocal =
+    year && month && day
+      ? `${year}-${month}-${day}`
+      : formatDateInTimezone(now, config.timezone);
 
-  if (hour >= 16) {
-    return todayIst;
+  const nowMinutes = hour * 60 + minute;
+  const cutoffMinutes = config.eodCutoffHour * 60 + config.eodCutoffMinute;
+  if (nowMinutes >= cutoffMinutes) {
+    return todayLocal;
   }
-  return addCalendarDays(todayIst, -1);
+  return addCalendarDays(todayLocal, -1);
 }
 
-export function isNseIntradayNow(now: Date = new Date()): boolean {
+export function getLatestFinalizedNseDateIso(now: Date = new Date()): string {
+  return getLatestFinalizedDateIso('IN', now);
+}
+
+export function isMarketIntradayNow(
+  market: MarketCode = 'IN',
+  now: Date = new Date()
+): boolean {
+  const config = getMarketConfig(market);
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
+    timeZone: config.timezone,
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
@@ -147,15 +207,28 @@ export function isNseIntradayNow(now: Date = new Date()): boolean {
 
   const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
   const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-  return hour * 60 + minute < 15 * 60 + 30;
+  const cutoffMinutes =
+    market === 'US'
+      ? config.eodCutoffHour * 60 + config.eodCutoffMinute
+      : 15 * 60 + 30;
+  return hour * 60 + minute < cutoffMinutes;
+}
+
+export function isNseIntradayNow(now: Date = new Date()): boolean {
+  return isMarketIntradayNow('IN', now);
 }
 
 export function getLastCompletedTradingDateIso(
   todayIso: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  market: MarketCode = 'IN'
 ): string {
+  const config = getMarketConfig(market);
   let cursor = todayIso.slice(0, 10);
-  if (cursor === formatIstDate(now) && isNseIntradayNow(now)) {
+  if (
+    cursor === formatDateInTimezone(now, config.timezone) &&
+    isMarketIntradayNow(market, now)
+  ) {
     cursor = addCalendarDays(cursor, -1);
   }
   for (let i = 0; i < 7; i++) {
@@ -172,18 +245,25 @@ export function getLastCompletedTradingDateIso(
 function shouldExcludeIntradayBar(
   todayIso: string,
   excludeIntraday: boolean,
-  now: Date
+  now: Date,
+  market: MarketCode = 'IN'
 ): boolean {
-  return excludeIntraday && todayIso === formatIstDate(now) && isNseIntradayNow(now);
+  const config = getMarketConfig(market);
+  return (
+    excludeIntraday &&
+    todayIso === formatDateInTimezone(now, config.timezone) &&
+    isMarketIntradayNow(market, now)
+  );
 }
 
 function filterIntradayBars(
   bars: PriceBar[],
   todayIso: string,
   excludeIntraday: boolean,
-  now: Date
+  now: Date,
+  market: MarketCode = 'IN'
 ): PriceBar[] {
-  if (!shouldExcludeIntradayBar(todayIso, excludeIntraday, now)) {
+  if (!shouldExcludeIntradayBar(todayIso, excludeIntraday, now, market)) {
     return bars;
   }
   if (bars.length <= 1) return bars;
@@ -301,6 +381,7 @@ export async function fetchChartWithRetry(
     todayIso?: string;
     signal?: AbortSignal;
     now?: Date;
+    market?: MarketCode;
   }
 ): Promise<{ bars: PriceBar[]; companyName: string }> {
   const client = options?.client ?? getYahooClient();
@@ -308,13 +389,17 @@ export async function fetchChartWithRetry(
   const retryDelayMs = options?.retryDelayMs ?? 500;
   const timeoutMs = options?.timeoutMs ?? YAHOO_REQUEST_TIMEOUT_MS;
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
-  const maxFinalizedDate = getLatestFinalizedNseDateIso(now);
+  const market = options?.market ?? inferMarketFromYfTicker(yfTicker);
+  const marketConfig = getMarketConfig(market);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketConfig.timezone);
+  const maxFinalizedDate = getLatestFinalizedDateIso(market, now);
   const excludeIntraday = options?.excludeIntraday ?? false;
   const skipTodayIntraday = shouldExcludeIntradayBar(
     todayIso,
     excludeIntraday,
-    now
+    now,
+    market
   );
 
   let lastError: unknown;
@@ -342,7 +427,7 @@ export async function fetchChartWithRetry(
         const quoteDate =
           q.date instanceof Date ? q.date : new Date(q.date as unknown as string);
         if (Number.isNaN(quoteDate.getTime())) continue;
-        const tradeDate = formatIstDate(quoteDate);
+        const tradeDate = formatDateInTimezone(quoteDate, marketConfig.timezone);
         if (tradeDate > maxFinalizedDate) {
           continue;
         }
@@ -373,7 +458,7 @@ export async function fetchChartWithRetry(
             ? metaTime
             : new Date(metaTime as unknown as string);
         if (!Number.isNaN(metaDt.getTime())) {
-          const metaDate = formatIstDate(metaDt);
+          const metaDate = formatDateInTimezone(metaDt, marketConfig.timezone);
           const skipMetaForIntraday =
             skipTodayIntraday && metaDate === todayIso && deduped.size > 0;
           if (
@@ -394,14 +479,14 @@ export async function fetchChartWithRetry(
       const rawName =
         result.meta?.longName?.trim() ||
         result.meta?.shortName?.trim() ||
-        toNseSymbol(yfTicker);
+        normalizeMarketTicker(yfTicker, market);
 
       const sortedBars = Array.from(deduped.values()).sort((a, b) =>
         a.tradeDate.localeCompare(b.tradeDate)
       );
 
       return {
-        bars: filterIntradayBars(sortedBars, todayIso, excludeIntraday, now),
+        bars: filterIntradayBars(sortedBars, todayIso, excludeIntraday, now, market),
         companyName: rawName,
       };
     } catch (err) {
@@ -438,6 +523,7 @@ export async function fetchChartBarsWithRetry(
     todayIso?: string;
     signal?: AbortSignal;
     now?: Date;
+    market?: MarketCode;
   }
 ): Promise<PriceBar[]> {
   const { bars } = await fetchChartWithRetry(yfTicker, period1, period2, options);
@@ -460,17 +546,25 @@ export async function verifyAndFetchLatestEod(
     benchmarkTicker?: string;
     benchmarkTradeDate?: string;
     maxStaleDays?: number;
+    market?: MarketCode;
   }
 ): Promise<{
   verified: Map<string, VerifiedTickerEod>;
   failed: string[];
   failures: Map<string, TickerVerificationFailure>;
 }> {
+  const defaultMarket = options?.market ?? 'IN';
+  const marketConfig = getMarketConfig(defaultMarket);
   const uniqueTickers = Array.from(
-    new Set(tickersOrSymbols.map((t) => toYfTicker(t)))
+    new Set(
+      tickersOrSymbols.map((t) =>
+        options?.market ? toYfTicker(t, defaultMarket) : toYfTicker(t, inferMarketFromYfTicker(t))
+      )
+    )
   );
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketConfig.timezone);
   const period1 = addCalendarDays(todayIso, -EOD_FRESHNESS_LOOKBACK_DAYS);
   const period2 = addCalendarDays(todayIso, 1);
   const batchSize = options?.batchSize ?? YAHOO_BATCH_SIZE;
@@ -478,7 +572,7 @@ export async function verifyAndFetchLatestEod(
   const maxRetries = options?.maxRetries ?? 2;
   const timeoutMs = options?.timeoutMs ?? 6_000;
   const excludeIntraday = options?.excludeIntraday ?? true;
-  const benchmarkTicker = options?.benchmarkTicker ?? '^CRSLDX';
+  const benchmarkTicker = options?.benchmarkTicker ?? marketConfig.benchmarkSymbol;
   const maxStaleDays = options?.maxStaleDays ?? EOD_STALE_GAP_DAYS;
 
   const verified = new Map<string, VerifiedTickerEod>();
@@ -495,6 +589,7 @@ export async function verifyAndFetchLatestEod(
     const batch = uniqueTickers.slice(i, i + batchSize);
     const settled = await Promise.allSettled(
       batch.map(async (yfTicker) => {
+        const tickerMarket = options?.market ?? inferMarketFromYfTicker(yfTicker);
         const { bars, companyName } = await fetchChartWithRetry(
           yfTicker,
           period1,
@@ -508,6 +603,7 @@ export async function verifyAndFetchLatestEod(
             todayIso,
             signal: options?.signal,
             now,
+            market: tickerMarket,
           }
         );
         if (bars.length === 0) {
@@ -516,7 +612,7 @@ export async function verifyAndFetchLatestEod(
         const latest = bars[bars.length - 1];
         return {
           yfTicker,
-          symbol: toNseSymbol(yfTicker),
+          symbol: normalizeMarketTicker(yfTicker, tickerMarket),
           companyName,
           tradeDate: latest.tradeDate,
           adjClose: latest.adjClose,
@@ -611,6 +707,7 @@ export async function rebackfillBenchmarkPrices(
     todayIso?: string;
     retryDelayMs?: number;
     now?: Date;
+    market?: MarketCode;
   }
 ): Promise<{
   ticker: string;
@@ -618,7 +715,10 @@ export async function rebackfillBenchmarkPrices(
   latestTradeDate: string | null;
 }> {
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const market = options?.market ?? inferMarketFromYfTicker(ticker);
+  const marketConfig = getMarketConfig(market);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketConfig.timezone);
   const period1 = addCalendarDays(todayIso, -lookbackDays);
   const period2 = addCalendarDays(todayIso, 1);
 
@@ -627,6 +727,7 @@ export async function rebackfillBenchmarkPrices(
     retryDelayMs: options?.retryDelayMs,
     todayIso,
     now,
+    market,
   });
   if (bars.length === 0) {
     throw new Error(`Yahoo Finance returned 0 historical bars for ${ticker}`);
@@ -665,13 +766,23 @@ export async function syncIncrementalPrices(
     retryDelayMs?: number;
     excludeIntraday?: boolean;
     now?: Date;
+    market?: MarketCode;
   }
 ): Promise<SyncPricesResult> {
+  const defaultMarket = options?.market ?? 'IN';
+  const marketConfig = getMarketConfig(defaultMarket);
   const uniqueTickers = Array.from(
-    new Set(tickersOrSymbols.map((t) => toYfTicker(t)))
+    new Set(
+      tickersOrSymbols.map((t) =>
+        options?.market
+          ? toYfTicker(t, defaultMarket)
+          : toYfTicker(t, inferMarketFromYfTicker(t))
+      )
+    )
   );
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketConfig.timezone);
   const excludeIntraday = options?.excludeIntraday ?? true;
   const lookbackDays = options?.lookbackDays ?? DEFAULT_HISTORY_LOOKBACK_DAYS;
   const batchSize = options?.batchSize ?? YAHOO_BATCH_SIZE;
@@ -713,6 +824,7 @@ export async function syncIncrementalPrices(
     const batch = uniqueTickers.slice(i, i + batchSize);
     const settled = await Promise.allSettled(
       batch.map(async (yfTicker) => {
+        const tickerMarket = options?.market ?? inferMarketFromYfTicker(yfTicker);
         const lastCached = latestByTicker.get(yfTicker);
         const period1 = lastCached
           ? addCalendarDays(lastCached, -INCREMENTAL_SYNC_OVERLAP_DAYS)
@@ -726,6 +838,7 @@ export async function syncIncrementalPrices(
           excludeIntraday,
           todayIso,
           now,
+          market: tickerMarket,
         });
 
         return lastCached ? bars.filter((b) => b.tradeDate >= period1) : bars;

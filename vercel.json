@@ -2,8 +2,12 @@
   "regions": ["sin1"],
   "crons": [
     {
-      "path": "/api/cron/update-nav",
+      "path": "/api/cron/update-nav?market=IN",
       "schedule": "0 12 * * 1-5"
+    },
+    {
+      "path": "/api/cron/update-nav?market=US",
+      "schedule": "0 22 * * 1-5"
     }
   ]
 }

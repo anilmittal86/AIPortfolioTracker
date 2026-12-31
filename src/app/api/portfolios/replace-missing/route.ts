@@ -6,6 +6,7 @@ import {
   formatProviderErrorMessage,
   generateReplacementHoldingsWithLlm,
 } from '@/lib/llm/router';
+import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { verifyReplacementCandidates } from '@/lib/portfolios/validator';
 
 export const runtime = 'nodejs';
@@ -25,6 +26,7 @@ const replaceMissingSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+  market: z.enum(SUPPORTED_MARKETS).default('IN'),
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -54,6 +56,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const llmRes = await generateReplacementHoldingsWithLlm({
       promptText: payload.prompt_text,
       modelId: payload.model_id,
+      market: payload.market,
       provider: payload.provider,
       apiModel: payload.api_model,
       webSearchEnabled: payload.web_search_enabled,
@@ -65,6 +68,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       candidates: llmRes.holdings,
       excludeSymbols: payload.exclude_symbols,
       benchmarkDate: payload.benchmark_date,
+      market: payload.market,
     });
 
     return NextResponse.json({

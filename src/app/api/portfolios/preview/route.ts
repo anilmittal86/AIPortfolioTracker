@@ -7,6 +7,7 @@ import {
   formatProviderErrorMessage,
   generatePortfolioWithLlm,
 } from '@/lib/llm/router';
+import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { cachePreviewMarketData } from '@/lib/portfolios/service';
 import {
   validatePortfolioCandidate,
@@ -32,6 +33,7 @@ const apiPreviewSchema = z.object({
     .optional(),
   api_models: z.record(z.string().trim().min(1)).optional(),
   web_search_enabled: z.boolean().default(true),
+  market: z.enum(SUPPORTED_MARKETS).default('IN'),
 });
 
 const manualPreviewSchema = z.object({
@@ -40,6 +42,7 @@ const manualPreviewSchema = z.object({
   prompt_text: z.string().trim().min(1),
   model_id: z.string().trim().min(1),
   model_provider: z.string().trim().default('manual'),
+  market: z.enum(SUPPORTED_MARKETS).default('IN'),
   holdings: z.array(holdingInputSchema).min(1).max(250),
 });
 
@@ -119,6 +122,7 @@ async function runApiModelPreview(
     const llmRes = await generatePortfolioWithLlm({
       promptText: payload.prompt_text,
       modelId,
+      market: payload.market,
       provider: payload.providers?.[modelId],
       apiModel: payload.api_models?.[modelId],
       webSearchEnabled: payload.web_search_enabled,
@@ -150,6 +154,7 @@ async function runApiModelPreview(
         model_provider: llmRes.modelProvider,
         web_search_enabled: llmRes.webSearchEnabled,
         generation_mode: 'api_web_search',
+        market: payload.market,
         holdings: llmRes.holdings,
         methodology_notes: llmRes.methodology_notes ?? null,
         reasoning_trace: llmRes.reasoningTrace ?? null,
@@ -280,6 +285,7 @@ export async function POST(request: NextRequest): Promise<Response> {
           model_provider: payload.model_provider,
           web_search_enabled: true,
           generation_mode: 'manual_import',
+          market: payload.market,
           holdings: payload.holdings,
         },
         { signal: request.signal }

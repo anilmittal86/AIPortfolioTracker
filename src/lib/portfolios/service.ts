@@ -18,7 +18,6 @@ import {
   type RejectedSymbolAudit,
 } from '@/db/schema';
 import {
-  INITIAL_CAPITAL,
   allocateUnitsAtT0,
   computeBenchmarkAlphaForWindows,
   computeDailyNavSeries,
@@ -32,7 +31,6 @@ import {
   type HorizonMetrics,
   type NavHistoryPoint,
 } from '@/lib/analytics/nav';
-import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import {
   formatDisplayModelName,
   normalizeModelFilterKey,
@@ -54,15 +52,22 @@ import {
   EOD_STALE_GAP_DAYS,
   addCalendarDays,
   calendarDaysBetween,
-  formatIstDate,
+  formatDateInTimezone,
   hasBenchmarkJumpContamination,
+  normalizeMarketTicker,
   rebackfillBenchmarkPrices,
   syncIncrementalPrices,
-  toNseSymbol,
   toYfTicker,
   type SyncPricesResult,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
+import {
+  getMarketConfig,
+  getMarketConfigByBenchmark,
+  normalizeMarketCode,
+  type MarketCode,
+  type MarketCurrency,
+} from '@/lib/markets/registry';
 import { computeMaxWeightPct } from '@/lib/portfolios/preview-helpers';
 import {
   validatePortfolioCandidate,
@@ -106,6 +111,7 @@ export interface PortfolioHoldingItem {
   sector?: string;
   industry?: string | null;
   market_cap_inr?: number | null;
+  market_cap_local?: number | null;
   market_cap_bucket?: MarketCapBucket;
   amfi_category?: string | null;
   amfi_period?: string | null;
@@ -117,6 +123,10 @@ export interface PortfolioSummaryItem {
   title: string;
   prompt_text: string;
   prompt_group_id: string | null;
+  market: MarketCode;
+  currency: MarketCurrency;
+  benchmark_symbol: string;
+  benchmark_name: string;
   model_id: string;
   display_model_name: string;
   model_provider: string;
@@ -150,6 +160,7 @@ export interface PromptGroupSummaryItem {
   canonical_prompt: string;
   prompt_hash: string;
   universe_label: string | null;
+  market: MarketCode;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
   visibility: PromptGroupVisibility;
@@ -174,6 +185,7 @@ export interface AdminPortfolioListItem {
   title: string;
   prompt_group_id: string | null;
   prompt_group_title: string | null;
+  market: MarketCode;
   model_id: string;
   t0_price_date: string;
   created_at: string;
@@ -207,6 +219,7 @@ export interface PortfolioPromptGroupDetail {
   display_title: string;
   canonical_prompt: string;
   universe_label: string | null;
+  market: MarketCode;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
   visibility: PromptGroupVisibility;
@@ -220,6 +233,9 @@ export interface PortfolioDetailResponse {
     title: string;
     prompt_text: string;
     prompt_group_id: string | null;
+    market: MarketCode;
+    currency: MarketCurrency;
+    benchmark_name: string;
     model_id: string;
     display_model_name: string;
     model_provider: string;
@@ -357,25 +373,48 @@ async function upsertMarketData(
   executor: DbExecutor,
   preview: PortfolioValidationPreview
 ): Promise<void> {
+  const market = normalizeMarketCode(preview.market);
+  const marketCfg = getMarketConfig(market);
   if (preview.valid_holdings.length > 0) {
-    await executor
-      .insert(nseSymbols)
-      .values(
-        preview.valid_holdings.map((h) => ({
-          symbol: h.symbol,
-          yf_ticker: h.yf_ticker,
-          company_name: h.company_name,
-          is_active: true,
-        }))
-      )
-      .onConflictDoUpdate({
-        target: nseSymbols.symbol,
-        set: {
-          yf_ticker: sql`excluded.yf_ticker`,
-          company_name: sql`excluded.company_name`,
-          is_active: true,
-        },
-      });
+    if (market === 'IN') {
+      await executor
+        .insert(nseSymbols)
+        .values(
+          preview.valid_holdings.map((h) => ({
+            symbol: h.symbol,
+            yf_ticker: h.yf_ticker,
+            company_name: h.company_name,
+            is_active: true,
+          }))
+        )
+        .onConflictDoUpdate({
+          target: nseSymbols.symbol,
+          set: {
+            yf_ticker: sql`excluded.yf_ticker`,
+            company_name: sql`excluded.company_name`,
+            is_active: true,
+          },
+        });
+    } else {
+      await executor
+        .insert(tickerMetadata)
+        .values(
+          preview.valid_holdings.map((h) => ({
+            symbol: h.yf_ticker,
+            company_name: h.company_name,
+            market: marketCfg.code,
+            currency: marketCfg.currency,
+          }))
+        )
+        .onConflictDoUpdate({
+          target: tickerMetadata.symbol,
+          set: {
+            company_name: sql`COALESCE(excluded.company_name, ${tickerMetadata.company_name})`,
+            market: sql`excluded.market`,
+            currency: sql`excluded.currency`,
+          },
+        });
+    }
   }
 
   for (let i = 0; i < preview.fetched_bars.length; i += 1000) {
@@ -413,6 +452,7 @@ export interface LockSnapshotInput {
   model_provider: string;
   web_search_enabled: boolean;
   generation_mode: GenerationMode;
+  market?: MarketCode;
   t0_price_date?: string | null;
   benchmark_symbol?: string;
   benchmark_entry_price?: number | null;
@@ -438,17 +478,26 @@ export async function prepareLockPreviewFromSnapshot(
   input: LockSnapshotInput,
   options?: { yahooClient?: YahooChartClient; todayIso?: string; now?: Date }
 ): Promise<PortfolioValidationPreview> {
-  const benchmarkTicker = input.benchmark_symbol || NIFTY_500_BENCHMARK.yfTicker;
+  const market = input.market
+    ? normalizeMarketCode(input.market)
+    : input.benchmark_symbol
+      ? getMarketConfigByBenchmark(input.benchmark_symbol).code
+      : 'IN';
+  const marketCfg = getMarketConfig(market);
+  const benchmarkTicker = input.benchmark_symbol || marketCfg.benchmarkSymbol;
+  const initialCapital = marketCfg.initialCapital;
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketCfg.timezone);
 
   if (input.t0_price_date) {
     const t0Date = input.t0_price_date.slice(0, 10);
     const normalizedHoldings = input.holdings.map((h) => {
-      const symbol = toNseSymbol(h.symbol);
+      const symbol = normalizeMarketTicker(h.symbol, market);
       return {
         symbol,
-        yf_ticker: h.yf_ticker?.trim().toUpperCase() || toYfTicker(symbol),
+        yf_ticker:
+          h.yf_ticker?.trim().toUpperCase() || toYfTicker(symbol, market),
         company_name: h.company_name?.trim() || '',
         weight_pct: roundTo(h.weight_pct, 4),
         rationale: h.rationale.trim() || 'Model selection',
@@ -462,7 +511,7 @@ export async function prepareLockPreviewFromSnapshot(
     ];
     const windowStart = addCalendarDays(t0Date, -14);
 
-    const [cachedPrices, cachedNames] = await Promise.all([
+    const [cachedPrices, nameMap] = await Promise.all([
       db
         .select({
           yf_ticker: dailyPrices.yf_ticker,
@@ -478,15 +527,36 @@ export async function prepareLockPreviewFromSnapshot(
           )
         )
         .orderBy(desc(dailyPrices.trade_date)),
-      db
-        .select()
-        .from(nseSymbols)
-        .where(
-          inArray(
-            nseSymbols.symbol,
-            normalizedHoldings.map((h) => h.symbol)
-          )
-        ),
+      market === 'IN'
+        ? db
+            .select()
+            .from(nseSymbols)
+            .where(
+              inArray(
+                nseSymbols.symbol,
+                normalizedHoldings.map((h) => h.symbol)
+              )
+            )
+            .then((rows) => new Map(rows.map((n) => [n.symbol, n.company_name])))
+        : db
+            .select({
+              symbol: tickerMetadata.symbol,
+              company_name: tickerMetadata.company_name,
+            })
+            .from(tickerMetadata)
+            .where(
+              inArray(
+                tickerMetadata.symbol,
+                normalizedHoldings.map((h) => h.yf_ticker)
+              )
+            )
+            .then((rows) => {
+              const map = new Map<string, string>();
+              for (const r of rows) {
+                if (r.company_name) map.set(r.symbol, r.company_name);
+              }
+              return map;
+            }),
     ]);
 
     const latestCachedByTicker = new Map<
@@ -503,7 +573,6 @@ export async function prepareLockPreviewFromSnapshot(
         });
       }
     }
-    const nameMap = new Map(cachedNames.map((n) => [n.symbol, n.company_name]));
 
     const benchmarkCached = latestCachedByTicker.get(benchmarkTicker);
     const benchmarkIsFresh =
@@ -536,7 +605,7 @@ export async function prepareLockPreviewFromSnapshot(
       });
       const allocated = allocateUnitsAtT0(
         holdingsWithAuthoritativePrices,
-        INITIAL_CAPITAL
+        initialCapital
       );
       const unitsMap = new Map(allocated.map((a) => [a.symbol, a.units]));
       const validHoldings: ValidatedHoldingPreview[] =
@@ -559,10 +628,12 @@ export async function prepareLockPreviewFromSnapshot(
         model_provider: input.model_provider.trim(),
         web_search_enabled: input.web_search_enabled,
         generation_mode: input.generation_mode,
+        market: marketCfg.code,
+        currency: marketCfg.currency,
         benchmark_symbol: benchmarkTicker,
         benchmark_entry_price: benchmarkCached.adjClose,
         t0_price_date: benchmarkCached.tradeDate,
-        initial_capital: INITIAL_CAPITAL,
+        initial_capital: initialCapital,
         requested_count:
           detectRequestedStockCount(input.prompt_text) ??
           validHoldings.length + (input.rejected_symbols?.length ?? 0),
@@ -594,6 +665,7 @@ export async function prepareLockPreviewFromSnapshot(
       model_provider: input.model_provider,
       web_search_enabled: input.web_search_enabled,
       generation_mode: input.generation_mode,
+      market: marketCfg.code,
       holdings: input.holdings.map((h) => ({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
@@ -690,10 +762,14 @@ export async function lockValidatedPortfolio(
     const slug = await generateUniqueSlug(tx, preview.title);
     await upsertMarketData(tx, preview);
 
+    const marketCfg = getMarketConfig(
+      preview.market ?? getMarketConfigByBenchmark(preview.benchmark_symbol).code
+    );
     const promptGroupId = await resolveOrCreatePromptGroupForLock(tx, {
       prompt_text: preview.prompt_text,
       portfolio_title: preview.title,
       holdings_count: preview.valid_holdings.length,
+      market: marketCfg.code,
       explicit_group_id: groupOptions?.prompt_group_id ?? null,
       new_group: groupOptions?.new_prompt_group ?? null,
     });
@@ -709,6 +785,8 @@ export async function lockValidatedPortfolio(
         model_provider: preview.model_provider,
         web_search_enabled: preview.web_search_enabled,
         generation_mode: preview.generation_mode,
+        market: marketCfg.code,
+        currency: marketCfg.currency,
         benchmark_symbol: preview.benchmark_symbol,
         t0_price_date: t0Date,
         initial_capital: preview.initial_capital.toFixed(2),
@@ -824,6 +902,7 @@ export async function listAdminPortfolios(
           slug: portfolios.slug,
           title: portfolios.title,
           prompt_group_id: portfolios.prompt_group_id,
+          market: portfolios.market,
           model_id: portfolios.model_id,
           t0_price_date: portfolios.t0_price_date,
           is_demo_seed: portfolios.is_demo_seed,
@@ -874,6 +953,7 @@ export async function listAdminPortfolios(
       prompt_group_title: p.prompt_group_id
         ? (groupTitleMap.get(p.prompt_group_id) ?? null)
         : null,
+      market: normalizeMarketCode(p.market),
       model_id: p.model_id,
       t0_price_date: String(p.t0_price_date).slice(0, 10),
       created_at: p.created_at.toISOString(),
@@ -889,109 +969,34 @@ export async function listAdminPortfolios(
 export async function refreshAllPortfoliosAndPrices(
   db: AnyPgDb,
   options?: {
+    market?: MarketCode;
     yahooClient?: YahooChartClient;
     todayIso?: string;
     batchDelayMs?: number;
     retryDelayMs?: number;
     forceBenchmarkRebackfill?: boolean;
+    now?: Date;
   }
 ): Promise<{
   sync: SyncPricesResult;
   portfoliosUpdated: number;
   benchmarkRebackfilled: boolean;
 }> {
-  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
-  const allPortfolios = await db.select().from(portfolios);
+  const rawPortfolios = await db.select().from(portfolios);
   const allHoldings = await db.select().from(portfolioHoldings);
+  const targetPortfolios = options?.market
+    ? rawPortfolios.filter((p) => normalizeMarketCode(p.market) === options.market)
+    : rawPortfolios;
 
-  const equityTickers = new Set<string>();
-  for (const h of allHoldings) {
-    equityTickers.add(h.yf_ticker);
+  const marketsToSync: MarketCode[] = options?.market
+    ? [options.market]
+    : Array.from(
+        new Set(targetPortfolios.map((p) => normalizeMarketCode(p.market)))
+      );
+  if (marketsToSync.length === 0) {
+    marketsToSync.push('IN');
   }
 
-  const shouldRebackfill =
-    Boolean(options?.forceBenchmarkRebackfill) ||
-    (await hasBenchmarkJumpContamination(db, benchmarkTicker, 12));
-
-  let benchmarkRebackfilled = false;
-  let benchmarkRowsUpserted = 0;
-  let benchmarkLatestDate: string | null = null;
-
-  if (shouldRebackfill) {
-    const backfill = await rebackfillBenchmarkPrices(db, benchmarkTicker, 430, {
-      client: options?.yahooClient,
-      todayIso: options?.todayIso,
-      retryDelayMs: options?.retryDelayMs,
-    });
-    benchmarkRebackfilled = true;
-    benchmarkRowsUpserted = backfill.rowsInserted;
-    benchmarkLatestDate = backfill.latestTradeDate;
-  }
-
-  const syncTickers = shouldRebackfill
-    ? Array.from(equityTickers)
-    : Array.from(new Set<string>([benchmarkTicker, ...equityTickers]));
-
-  let sync: SyncPricesResult;
-  if (syncTickers.length > 0) {
-    const incremental = await syncIncrementalPrices(db, syncTickers, {
-      client: options?.yahooClient,
-      todayIso: options?.todayIso,
-      batchDelayMs: options?.batchDelayMs ?? 150,
-      retryDelayMs: options?.retryDelayMs,
-    });
-    sync = benchmarkRebackfilled
-      ? {
-          ...incremental,
-          tickersRequested: incremental.tickersRequested + 1,
-          tickersSucceeded: incremental.tickersSucceeded + 1,
-          rowsUpserted: incremental.rowsUpserted + benchmarkRowsUpserted,
-          latestTradeDate:
-            benchmarkLatestDate &&
-            (!incremental.latestTradeDate ||
-              benchmarkLatestDate > incremental.latestTradeDate)
-              ? benchmarkLatestDate
-              : incremental.latestTradeDate,
-        }
-      : incremental;
-  } else {
-    const now = new Date();
-    const [logRow] = await db
-      .insert(syncLogs)
-      .values({
-        started_at: now,
-        finished_at: now,
-        tickers_requested: 1,
-        tickers_failed_json: [],
-        status: 'SUCCESS',
-      })
-      .returning({ id: syncLogs.id });
-    sync = {
-      syncLogId: logRow.id,
-      tickersRequested: 1,
-      tickersSucceeded: 1,
-      tickersFailed: [],
-      rowsUpserted: benchmarkRowsUpserted,
-      latestTradeDate: benchmarkLatestDate,
-    };
-  }
-
-  if (allPortfolios.length === 0) {
-    return { sync, portfoliosUpdated: 0, benchmarkRebackfilled };
-  }
-
-  const allNeededTickers = Array.from(
-    new Set<string>([benchmarkTicker, ...equityTickers])
-  );
-  const minT0 = allPortfolios
-    .map((p) => String(p.t0_price_date).slice(0, 10))
-    .sort()[0];
-
-  const pricesMap = await loadPricesMap(
-    db,
-    allNeededTickers,
-    addCalendarDays(minT0, -14)
-  );
   const holdingsByPortfolio = new Map<string, typeof allHoldings>();
   for (const h of allHoldings) {
     const arr = holdingsByPortfolio.get(h.portfolio_id) ?? [];
@@ -999,68 +1004,189 @@ export async function refreshAllPortfoliosAndPrices(
     holdingsByPortfolio.set(h.portfolio_id, arr);
   }
 
+  let benchmarkRebackfilled = false;
+  let totalRowsUpserted = 0;
+  let totalRequested = 0;
+  let totalSucceeded = 0;
+  const allFailed: string[] = [];
+  let latestTradeDate: string | null = null;
+  let lastSyncLogId = 0;
   let updated = 0;
-  for (const p of allPortfolios) {
-    const pHoldings = holdingsByPortfolio.get(p.id) ?? [];
-    if (pHoldings.length === 0) continue;
-    const t0Date = String(p.t0_price_date).slice(0, 10);
 
-    const allocated: AllocatedHolding[] = pHoldings.map((h) => ({
-      symbol: h.symbol,
-      yf_ticker: h.yf_ticker,
-      weight_pct: Number(h.weight_pct),
-      entry_price: Number(h.entry_price),
-      units: Number(h.units),
-    }));
-
-    const navRes = computeDailyNavSeries({
-      t0Date,
-      holdings: allocated,
-      benchmarkTicker: p.benchmark_symbol || NIFTY_500_BENCHMARK.yfTicker,
-      pricesByTicker: pricesMap,
-    });
-
-    if (navRes.series.length > 0) {
-      for (let i = 0; i < navRes.series.length; i += 500) {
-        const chunk = navRes.series.slice(i, i + 500);
-        await db
-          .insert(portfolioNavHistory)
-          .values(
-            chunk.map((pt) => ({
-              portfolio_id: p.id,
-              trade_date: pt.trade_date,
-              nav: pt.nav.toFixed(4),
-              benchmark_nav: pt.benchmark_nav.toFixed(4),
-            }))
-          )
-          .onConflictDoUpdate({
-            target: [
-              portfolioNavHistory.portfolio_id,
-              portfolioNavHistory.trade_date,
-            ],
-            set: {
-              nav: sql`excluded.nav`,
-              benchmark_nav: sql`excluded.benchmark_nav`,
-            },
-          });
+  for (const market of marketsToSync) {
+    const marketCfg = getMarketConfig(market);
+    const benchmarkTicker = marketCfg.benchmarkSymbol;
+    const marketPortfolios = targetPortfolios.filter(
+      (p) => normalizeMarketCode(p.market) === market
+    );
+    const equityTickers = new Set<string>();
+    for (const p of marketPortfolios) {
+      for (const h of holdingsByPortfolio.get(p.id) ?? []) {
+        equityTickers.add(h.yf_ticker);
       }
-      updated++;
+    }
+
+    const shouldRebackfill =
+      Boolean(options?.forceBenchmarkRebackfill) ||
+      (await hasBenchmarkJumpContamination(db, benchmarkTicker, 12));
+
+    let marketBenchmarkRows = 0;
+    let marketBenchmarkLatest: string | null = null;
+
+    if (shouldRebackfill) {
+      const backfill = await rebackfillBenchmarkPrices(db, benchmarkTicker, 430, {
+        client: options?.yahooClient,
+        todayIso: options?.todayIso,
+        retryDelayMs: options?.retryDelayMs,
+        now: options?.now,
+        market,
+      });
+      benchmarkRebackfilled = true;
+      marketBenchmarkRows = backfill.rowsInserted;
+      marketBenchmarkLatest = backfill.latestTradeDate;
+    }
+
+    const syncTickers = shouldRebackfill
+      ? Array.from(equityTickers)
+      : Array.from(new Set<string>([benchmarkTicker, ...equityTickers]));
+
+    if (syncTickers.length > 0) {
+      const incremental = await syncIncrementalPrices(db, syncTickers, {
+        client: options?.yahooClient,
+        todayIso: options?.todayIso,
+        batchDelayMs: options?.batchDelayMs ?? 150,
+        retryDelayMs: options?.retryDelayMs,
+        now: options?.now,
+        market,
+      });
+      lastSyncLogId = incremental.syncLogId;
+      totalRequested += incremental.tickersRequested + (shouldRebackfill ? 1 : 0);
+      totalSucceeded += incremental.tickersSucceeded + (shouldRebackfill ? 1 : 0);
+      allFailed.push(...incremental.tickersFailed);
+      totalRowsUpserted += incremental.rowsUpserted + marketBenchmarkRows;
+      const bestDate =
+        marketBenchmarkLatest &&
+        (!incremental.latestTradeDate ||
+          marketBenchmarkLatest > incremental.latestTradeDate)
+          ? marketBenchmarkLatest
+          : incremental.latestTradeDate;
+      if (bestDate && (!latestTradeDate || bestDate > latestTradeDate)) {
+        latestTradeDate = bestDate;
+      }
+    } else {
+      const now = new Date();
+      const [logRow] = await db
+        .insert(syncLogs)
+        .values({
+          started_at: now,
+          finished_at: now,
+          tickers_requested: 1,
+          tickers_failed_json: [],
+          status: 'SUCCESS',
+        })
+        .returning({ id: syncLogs.id });
+      lastSyncLogId = logRow.id;
+      totalRequested += 1;
+      totalSucceeded += 1;
+      totalRowsUpserted += marketBenchmarkRows;
+      if (
+        marketBenchmarkLatest &&
+        (!latestTradeDate || marketBenchmarkLatest > latestTradeDate)
+      ) {
+        latestTradeDate = marketBenchmarkLatest;
+      }
+    }
+
+    if (marketPortfolios.length > 0) {
+      const neededTickers = Array.from(
+        new Set<string>([benchmarkTicker, ...equityTickers])
+      );
+      const minT0 = marketPortfolios
+        .map((p) => String(p.t0_price_date).slice(0, 10))
+        .sort()[0];
+      const pricesMap = await loadPricesMap(
+        db,
+        neededTickers,
+        addCalendarDays(minT0, -14)
+      );
+
+      for (const p of marketPortfolios) {
+        const pHoldings = holdingsByPortfolio.get(p.id) ?? [];
+        if (pHoldings.length === 0) continue;
+        const t0Date = String(p.t0_price_date).slice(0, 10);
+
+        const allocated: AllocatedHolding[] = pHoldings.map((h) => ({
+          symbol: h.symbol,
+          yf_ticker: h.yf_ticker,
+          weight_pct: Number(h.weight_pct),
+          entry_price: Number(h.entry_price),
+          units: Number(h.units),
+        }));
+
+        const navRes = computeDailyNavSeries({
+          t0Date,
+          holdings: allocated,
+          benchmarkTicker: p.benchmark_symbol || benchmarkTicker,
+          pricesByTicker: pricesMap,
+        });
+
+        if (navRes.series.length > 0) {
+          for (let i = 0; i < navRes.series.length; i += 500) {
+            const chunk = navRes.series.slice(i, i + 500);
+            await db
+              .insert(portfolioNavHistory)
+              .values(
+                chunk.map((pt) => ({
+                  portfolio_id: p.id,
+                  trade_date: pt.trade_date,
+                  nav: pt.nav.toFixed(4),
+                  benchmark_nav: pt.benchmark_nav.toFixed(4),
+                }))
+              )
+              .onConflictDoUpdate({
+                target: [
+                  portfolioNavHistory.portfolio_id,
+                  portfolioNavHistory.trade_date,
+                ],
+                set: {
+                  nav: sql`excluded.nav`,
+                  benchmark_nav: sql`excluded.benchmark_nav`,
+                },
+              });
+          }
+          updated++;
+        }
+      }
+    }
+
+    // Non-blocking stale-only metadata pass scoped per market
+    if (!options?.yahooClient && equityTickers.size > 0) {
+      await syncTickerMetadata(db, Array.from(equityTickers), { market }).catch(
+        (err) => {
+          console.warn(
+            JSON.stringify({
+              event: 'post_sync_metadata_error',
+              market,
+              error: err instanceof Error ? err.message : String(err ?? ''),
+            })
+          );
+        }
+      );
     }
   }
 
-  // Non-blocking stale-only metadata pass (7d market cap, 90d asset profile)
-  if (!options?.yahooClient && equityTickers.size > 0) {
-    await syncTickerMetadata(db, Array.from(equityTickers)).catch((err) => {
-      console.warn(
-        JSON.stringify({
-          event: 'post_sync_metadata_error',
-          error: err instanceof Error ? err.message : String(err ?? ''),
-        })
-      );
-    });
-  }
-
-  return { sync, portfoliosUpdated: updated, benchmarkRebackfilled };
+  return {
+    sync: {
+      syncLogId: lastSyncLogId,
+      tickersRequested: totalRequested,
+      tickersSucceeded: totalSucceeded,
+      tickersFailed: allFailed,
+      rowsUpserted: totalRowsUpserted,
+      latestTradeDate,
+    },
+    portfoliosUpdated: updated,
+    benchmarkRebackfilled,
+  };
 }
 
 export async function listPortfoliosSummary(
@@ -1134,6 +1260,14 @@ export async function listPortfoliosSummary(
     .sort()[0];
   const benchmarkMinDate = addCalendarDays(minT0, -14);
 
+  const benchmarkTickersNeeded = Array.from(
+    new Set(
+      allPortfolios.map(
+        (p) => p.benchmark_symbol || getMarketConfig(p.market).benchmarkSymbol
+      )
+    )
+  );
+
   const [allHoldings, allNavRows, benchmarkPricesMap] = await Promise.all([
     db
       .select({
@@ -1148,12 +1282,8 @@ export async function listPortfoliosSummary(
       .from(portfolioNavHistory)
       .where(inArray(portfolioNavHistory.portfolio_id, portfolioIds))
       .orderBy(asc(portfolioNavHistory.trade_date)),
-    loadPricesMap(db, [NIFTY_500_BENCHMARK.yfTicker], benchmarkMinDate),
+    loadPricesMap(db, benchmarkTickersNeeded, benchmarkMinDate),
   ]);
-
-  const niftySeriesMap =
-    benchmarkPricesMap.get(NIFTY_500_BENCHMARK.yfTicker) ??
-    new Map<string, number>();
 
   const holdingsByPortfolio = new Map<
     string,
@@ -1207,6 +1337,11 @@ export async function listPortfoliosSummary(
     item: PortfolioSummaryItem;
     holdingTokens: Array<{ symbol: string; company_name: string }>;
   }> = allPortfolios.map((p) => {
+    const market = normalizeMarketCode(p.market);
+    const marketCfg = getMarketConfig(market);
+    const benchmarkSym = p.benchmark_symbol || marketCfg.benchmarkSymbol;
+    const benchSeriesMap =
+      benchmarkPricesMap.get(benchmarkSym) ?? new Map<string, number>();
     const pHoldings = holdingsByPortfolio.get(p.id) ?? [];
     const t0Date = String(p.t0_price_date).slice(0, 10);
     const navSeries = navByPortfolio.get(p.id) ?? [];
@@ -1221,7 +1356,7 @@ export async function listPortfoliosSummary(
         r6m: metrics.return_6m,
         r1y: metrics.return_1y,
       },
-      benchmarkPrices: niftySeriesMap,
+      benchmarkPrices: benchSeriesMap,
     });
 
     return {
@@ -1231,6 +1366,11 @@ export async function listPortfoliosSummary(
         title: p.title,
         prompt_text: p.prompt_text,
         prompt_group_id: p.prompt_group_id ?? null,
+        market,
+        currency:
+          (p.currency?.toUpperCase() === 'USD' ? 'USD' : marketCfg.currency) as MarketCurrency,
+        benchmark_symbol: benchmarkSym,
+        benchmark_name: marketCfg.benchmarkName,
         model_id: p.model_id,
         display_model_name: formatDisplayModelName(p.model_id),
         model_provider: p.model_provider,
@@ -1377,6 +1517,7 @@ export async function listPortfoliosSummary(
         canonical_prompt: persisted.canonical_prompt,
         prompt_hash: persisted.prompt_hash,
         universe_label: persisted.universe_label,
+        market: normalizeMarketCode(persisted.market),
         target_stock_count: persisted.target_stock_count,
         polarity: persisted.polarity,
         visibility: persisted.visibility,
@@ -1397,8 +1538,9 @@ export async function listPortfoliosSummary(
       slug: solo.slug,
       display_title: cleanTitle,
       canonical_prompt: solo.prompt_text,
-      prompt_hash: sha256PromptHash(solo.prompt_text),
+      prompt_hash: sha256PromptHash(solo.prompt_text, solo.market),
       universe_label: inferUniverseLabel(solo.prompt_text, solo.title),
+      market: solo.market,
       target_stock_count:
         detectRequestedStockCount(solo.prompt_text) ?? solo.stocks_count,
       polarity: inferPromptPolarity(solo.prompt_text, solo.title),
@@ -1518,6 +1660,10 @@ export async function getPortfolioDetail(
     ...siblingRows.map((s) => String(s.t0_price_date).slice(0, 10)),
   ].sort()[0];
 
+  const market = normalizeMarketCode(p.market);
+  const marketCfg = getMarketConfig(market);
+  const portfolioBenchmarkSym = p.benchmark_symbol || marketCfg.benchmarkSymbol;
+
   const [pricesMap, benchmarkPricesMap, peerNavRows, metaRows, marketCapSettings] =
     await Promise.all([
       loadLatestPricesMap(
@@ -1527,7 +1673,7 @@ export async function getPortfolioDetail(
       ),
       loadPricesMap(
         db,
-        [NIFTY_500_BENCHMARK.yfTicker],
+        [portfolioBenchmarkSym],
         addCalendarDays(minBenchT0, -14)
       ),
       siblingIds.length > 0
@@ -1553,8 +1699,8 @@ export async function getPortfolioDetail(
 
   const metaByTicker = new Map(metaRows.map((m) => [m.symbol, m]));
 
-  const niftySeriesMap =
-    benchmarkPricesMap.get(NIFTY_500_BENCHMARK.yfTicker) ??
+  const benchSeriesMap =
+    benchmarkPricesMap.get(portfolioBenchmarkSym) ??
     new Map<string, number>();
 
   const alphaMetrics = computeBenchmarkAlphaForWindows({
@@ -1567,7 +1713,7 @@ export async function getPortfolioDetail(
       r6m: metrics.return_6m,
       r1y: metrics.return_1y,
     },
-    benchmarkPrices: niftySeriesMap,
+    benchmarkPrices: benchSeriesMap,
   });
 
   const peerNavByPortfolio = new Map<string, NavHistoryPoint[]>();
@@ -1603,7 +1749,7 @@ export async function getPortfolioDetail(
                   r6m: sMetrics.return_6m,
                   r1y: sMetrics.return_1y,
                 },
-                benchmarkPrices: niftySeriesMap,
+                benchmarkPrices: benchSeriesMap,
               });
         return {
           id: s.id,
@@ -1634,6 +1780,7 @@ export async function getPortfolioDetail(
       display_title: groupRow.display_title,
       canonical_prompt: groupRow.canonical_prompt,
       universe_label: groupRow.universe_label,
+      market: normalizeMarketCode(groupRow.market),
       target_stock_count: groupRow.target_stock_count,
       polarity: groupRow.polarity,
       visibility: groupRow.visibility,
@@ -1670,14 +1817,19 @@ export async function getPortfolioDetail(
         sector: classifySector(meta),
         industry: meta?.industry ?? null,
         market_cap_inr: meta?.market_cap_inr ?? null,
-        market_cap_bucket: classifyMarketCap(meta, marketCapSettings),
+        market_cap_local: meta?.market_cap_local ?? meta?.market_cap_inr ?? null,
+        market_cap_bucket: classifyMarketCap(meta, marketCapSettings, market),
         amfi_category: meta?.amfi_category ?? null,
         amfi_period: meta?.amfi_period ?? null,
       };
     })
     .sort((a, b) => b.weight_pct - a.weight_pct);
 
-  const composition = buildPortfolioComposition(holdings, marketCapSettings);
+  const composition = buildPortfolioComposition(
+    holdings,
+    marketCapSettings,
+    market
+  );
 
   return {
     portfolio: {
@@ -1686,6 +1838,10 @@ export async function getPortfolioDetail(
       title: p.title,
       prompt_text: p.prompt_text,
       prompt_group_id: p.prompt_group_id ?? null,
+      market,
+      currency:
+        (p.currency?.toUpperCase() === 'USD' ? 'USD' : marketCfg.currency) as MarketCurrency,
+      benchmark_name: marketCfg.benchmarkName,
       model_id: p.model_id,
       display_model_name: formatDisplayModelName(p.model_id),
       model_provider: p.model_provider,

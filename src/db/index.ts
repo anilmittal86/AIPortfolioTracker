@@ -55,6 +55,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     canonical_prompt TEXT NOT NULL,
     prompt_hash TEXT NOT NULL UNIQUE,
     universe_label TEXT,
+    market TEXT NOT NULL DEFAULT 'IN',
     target_stock_count INTEGER,
     polarity TEXT NOT NULL DEFAULT 'long',
     visibility TEXT NOT NULL DEFAULT 'public',
@@ -62,6 +63,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_universe ON prompt_groups (universe_label)`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_market ON prompt_groups (market)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_polarity ON prompt_groups (polarity)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_visibility ON prompt_groups (visibility)`,
   `CREATE TABLE IF NOT EXISTS portfolios (
@@ -74,6 +76,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     model_provider TEXT NOT NULL,
     web_search_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     generation_mode TEXT NOT NULL,
+    market TEXT NOT NULL DEFAULT 'IN',
+    currency TEXT NOT NULL DEFAULT 'INR',
     benchmark_symbol TEXT NOT NULL DEFAULT '^CRSLDX',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     t0_price_date DATE NOT NULL,
@@ -90,6 +94,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_prompt_group_id ON portfolios (prompt_group_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_market ON portfolios (market)`,
   `CREATE TABLE IF NOT EXISTS portfolio_holdings (
     id SERIAL PRIMARY KEY,
     portfolio_id UUID NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
@@ -143,6 +148,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     idempotency_key TEXT UNIQUE,
     submission_id UUID,
     prompt_group_id UUID REFERENCES prompt_groups(id) ON DELETE SET NULL,
+    market TEXT NOT NULL DEFAULT 'IN',
     prompt_text TEXT NOT NULL,
     model_id TEXT NOT NULL,
     provider TEXT NOT NULL,
@@ -177,11 +183,16 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_status_created ON generation_jobs (status, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_heartbeat ON generation_jobs (heartbeat_at)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_prompt_group_id ON generation_jobs (prompt_group_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_generation_jobs_market ON generation_jobs (market)`,
   `CREATE TABLE IF NOT EXISTS ticker_metadata (
     symbol TEXT PRIMARY KEY,
+    company_name TEXT,
+    market TEXT NOT NULL DEFAULT 'IN',
+    currency TEXT NOT NULL DEFAULT 'INR',
     sector TEXT,
     industry TEXT,
     market_cap_inr DOUBLE PRECISION,
+    market_cap_local DOUBLE PRECISION,
     amfi_category TEXT,
     amfi_rank INTEGER,
     amfi_period TEXT,
@@ -190,11 +201,15 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ticker_metadata_sector ON ticker_metadata (sector)`,
   `CREATE INDEX IF NOT EXISTS idx_ticker_metadata_amfi_category ON ticker_metadata (amfi_category)`,
+  `CREATE INDEX IF NOT EXISTS idx_ticker_metadata_market ON ticker_metadata (market)`,
   `CREATE TABLE IF NOT EXISTS benchmark_settings (
     id INTEGER PRIMARY KEY,
     large_cap_cutoff_cr INTEGER NOT NULL DEFAULT 106300,
     mid_cap_cutoff_cr INTEGER NOT NULL DEFAULT 33500,
     cutoffs_label TEXT NOT NULL DEFAULT 'AMFI Jul 2026',
+    us_large_cap_cutoff_bn DOUBLE PRECISION NOT NULL DEFAULT 22.7,
+    us_mid_cap_cutoff_bn DOUBLE PRECISION NOT NULL DEFAULT 8.0,
+    us_cutoffs_label TEXT NOT NULL DEFAULT 'S&P 1500 Cutoffs',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
 ];

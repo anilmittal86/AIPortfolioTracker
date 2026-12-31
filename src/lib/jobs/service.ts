@@ -11,6 +11,10 @@ import {
   type GenerationJobItem,
 } from '@/lib/jobs/types';
 import { sanitizeSecretText } from '@/lib/llm/router';
+import {
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import type { PortfolioValidationPreview } from '@/lib/portfolios/preview-helpers';
 
 export { ACTIVE_JOB_STATUSES, isActiveJobStatus, type GenerationJobItem };
@@ -27,6 +31,7 @@ export function serializeGenerationJob(
     id: row.id,
     submission_id: row.submission_id,
     prompt_group_id: row.prompt_group_id ?? null,
+    market: normalizeMarketCode(row.market),
     prompt_text: row.prompt_text,
     model_id: row.model_id,
     provider: row.provider,
@@ -137,7 +142,8 @@ export async function listAdminGenerationJobs(
 export async function findActiveDuplicateJob(
   db: AnyPgDb,
   promptText: string,
-  modelId: string
+  modelId: string,
+  market: MarketCode = 'IN'
 ): Promise<GenerationJobRow | null> {
   const [row] = await db
     .select()
@@ -146,6 +152,7 @@ export async function findActiveDuplicateJob(
       and(
         eq(generationJobs.prompt_text, promptText.trim()),
         eq(generationJobs.model_id, modelId.trim()),
+        eq(generationJobs.market, market),
         inArray(generationJobs.status, [...ACTIVE_JOB_STATUSES])
       )
     )

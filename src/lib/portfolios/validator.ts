@@ -4,6 +4,7 @@ import * as schema from '@/db/schema';
 import {
   dailyPrices,
   nseSymbols,
+  tickerMetadata,
   type CitedSourceItem,
   type GenerationMode,
   type ReasoningType,
@@ -11,13 +12,11 @@ import {
   type RejectionReasonCode,
 } from '@/db/schema';
 import {
-  INITIAL_CAPITAL,
   allocateUnitsAtT0,
   normalizeWeightsProRata,
   roundTo,
   validateWeights,
 } from '@/lib/analytics/nav';
-import { NIFTY_500_BENCHMARK } from '@/lib/benchmarks';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
   EOD_FRESHNESS_LOOKBACK_DAYS,
@@ -25,10 +24,10 @@ import {
   REJECTION_REASONS,
   addCalendarDays,
   calendarDaysBetween,
-  formatIstDate,
+  formatDateInTimezone,
   getLastCompletedTradingDateIso,
-  isNseIntradayNow,
-  toNseSymbol,
+  isMarketIntradayNow,
+  normalizeMarketTicker,
   toYfTicker,
   verifyAndFetchLatestEod,
   type PriceBar,
@@ -36,6 +35,11 @@ import {
   type VerifiedTickerEod,
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
+import {
+  getMarketConfig,
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import {
   computeMaxWeightPct,
   computeStaleSurvivalWarning,
@@ -74,27 +78,50 @@ export type SingleTickerVerifyResult =
 export async function upsertTickerCache(
   db: AnyPgDb,
   symbols: Array<{ symbol: string; yf_ticker: string; company_name: string }>,
-  bars: PriceBar[]
+  bars: PriceBar[],
+  market: MarketCode = 'IN'
 ): Promise<void> {
   if (symbols.length > 0) {
-    await db
-      .insert(nseSymbols)
-      .values(
-        symbols.map((s) => ({
-          symbol: s.symbol,
-          yf_ticker: s.yf_ticker,
-          company_name: s.company_name,
-          is_active: true,
-        }))
-      )
-      .onConflictDoUpdate({
-        target: nseSymbols.symbol,
-        set: {
-          yf_ticker: sql`excluded.yf_ticker`,
-          company_name: sql`excluded.company_name`,
-          is_active: true,
-        },
-      });
+    if (market === 'IN') {
+      await db
+        .insert(nseSymbols)
+        .values(
+          symbols.map((s) => ({
+            symbol: s.symbol,
+            yf_ticker: s.yf_ticker,
+            company_name: s.company_name,
+            is_active: true,
+          }))
+        )
+        .onConflictDoUpdate({
+          target: nseSymbols.symbol,
+          set: {
+            yf_ticker: sql`excluded.yf_ticker`,
+            company_name: sql`excluded.company_name`,
+            is_active: true,
+          },
+        });
+    } else {
+      const cfg = getMarketConfig(market);
+      await db
+        .insert(tickerMetadata)
+        .values(
+          symbols.map((s) => ({
+            symbol: s.yf_ticker,
+            company_name: s.company_name,
+            market: cfg.code,
+            currency: cfg.currency,
+          }))
+        )
+        .onConflictDoUpdate({
+          target: tickerMetadata.symbol,
+          set: {
+            company_name: sql`COALESCE(excluded.company_name, ${tickerMetadata.company_name})`,
+            market: sql`excluded.market`,
+            currency: sql`excluded.currency`,
+          },
+        });
+    }
   }
 
   for (let i = 0; i < bars.length; i += 1000) {
@@ -117,15 +144,18 @@ export async function upsertTickerCache(
 
 export async function verifySingleTicker(
   db: AnyPgDb,
-  input: { symbol: string; benchmark_date?: string },
+  input: { symbol: string; benchmark_date?: string; market?: MarketCode },
   options?: {
     yahooClient?: YahooChartClient;
     todayIso?: string;
     retryDelayMs?: number;
+    now?: Date;
   }
 ): Promise<SingleTickerVerifyResult> {
-  const sym = toNseSymbol(input.symbol);
-  const yfTicker = sym ? toYfTicker(sym) : input.symbol.trim().toUpperCase();
+  const market = normalizeMarketCode(input.market);
+  const marketCfg = getMarketConfig(market);
+  const sym = normalizeMarketTicker(input.symbol, market);
+  const yfTicker = sym ? toYfTicker(sym, market) : input.symbol.trim().toUpperCase();
 
   if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
     return {
@@ -133,11 +163,14 @@ export async function verifySingleTicker(
       symbol: sym || input.symbol.trim().toUpperCase(),
       yf_ticker: yfTicker,
       reason_code: 'INVALID_FORMAT',
-      reason: REJECTION_REASONS.INVALID_FORMAT,
+      reason:
+        market === 'US'
+          ? 'Invalid US ticker symbol format.'
+          : REJECTION_REASONS.INVALID_FORMAT,
     };
   }
 
-  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
+  const benchmarkTicker = marketCfg.benchmarkSymbol;
   const tickers = input.benchmark_date
     ? [yfTicker]
     : [yfTicker, benchmarkTicker];
@@ -147,6 +180,8 @@ export async function verifySingleTicker(
     todayIso: options?.todayIso,
     batchDelayMs: 0,
     retryDelayMs: options?.retryDelayMs,
+    now: options?.now,
+    market,
     benchmarkTicker,
     benchmarkTradeDate: input.benchmark_date,
   });
@@ -159,21 +194,36 @@ export async function verifySingleTicker(
       symbol: sym,
       yf_ticker: yfTicker,
       reason_code: failure?.reasonCode ?? 'NOT_FOUND',
-      reason: failure?.reason ?? REJECTION_REASONS.NOT_FOUND,
+      reason:
+        failure?.reason ??
+        (market === 'US'
+          ? 'Ticker not found on Yahoo Finance (NYSE/NASDAQ).'
+          : REJECTION_REASONS.NOT_FOUND),
     };
   }
 
-  const cachedRows = await db
-    .select()
-    .from(nseSymbols)
-    .where(inArray(nseSymbols.symbol, [sym]));
-  const companyName = cachedRows[0]?.company_name ?? eod.companyName;
+  let cachedName: string | undefined;
+  if (market === 'IN') {
+    const cachedRows = await db
+      .select()
+      .from(nseSymbols)
+      .where(inArray(nseSymbols.symbol, [sym]));
+    cachedName = cachedRows[0]?.company_name;
+  } else {
+    const cachedRows = await db
+      .select({ company_name: tickerMetadata.company_name })
+      .from(tickerMetadata)
+      .where(inArray(tickerMetadata.symbol, [yfTicker]));
+    cachedName = cachedRows[0]?.company_name ?? undefined;
+  }
+  const companyName = cachedName ?? eod.companyName;
 
   const benchmarkBars = verified.get(benchmarkTicker)?.bars ?? [];
   await upsertTickerCache(
     db,
     [{ symbol: sym, yf_ticker: yfTicker, company_name: companyName }],
-    [...eod.bars, ...benchmarkBars]
+    [...eod.bars, ...benchmarkBars],
+    market
   );
 
   return {
@@ -206,15 +256,19 @@ export async function verifyReplacementCandidates(
     candidates: CandidateHoldingInput[];
     excludeSymbols: string[];
     benchmarkDate?: string;
+    market?: MarketCode;
   },
   options?: {
     yahooClient?: YahooChartClient;
     todayIso?: string;
     retryDelayMs?: number;
+    now?: Date;
   }
 ): Promise<ReplacementVerifyResult> {
+  const market = normalizeMarketCode(input.market);
+  const marketCfg = getMarketConfig(market);
   const excludedSet = new Set(
-    input.excludeSymbols.map((s) => toNseSymbol(s)).filter(Boolean)
+    input.excludeSymbols.map((s) => normalizeMarketTicker(s, market)).filter(Boolean)
   );
   const deduped: Array<{
     symbol: string;
@@ -225,13 +279,16 @@ export async function verifyReplacementCandidates(
   const rejectedSymbols: RejectedSymbolAudit[] = [];
 
   for (const h of input.candidates) {
-    const sym = toNseSymbol(h.symbol);
+    const sym = normalizeMarketTicker(h.symbol, market);
     if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
       rejectedSymbols.push({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
         reason_code: 'INVALID_FORMAT',
-        reason: REJECTION_REASONS.INVALID_FORMAT,
+        reason:
+          market === 'US'
+            ? 'Invalid US ticker symbol format.'
+            : REJECTION_REASONS.INVALID_FORMAT,
       });
       continue;
     }
@@ -247,7 +304,7 @@ export async function verifyReplacementCandidates(
     excludedSet.add(sym);
     deduped.push({
       symbol: sym,
-      yf_ticker: toYfTicker(sym),
+      yf_ticker: toYfTicker(sym, market),
       weight_pct: h.weight_pct,
       rationale: h.rationale.trim() || 'AI replacement selection',
     });
@@ -257,19 +314,36 @@ export async function verifyReplacementCandidates(
     return { verified_holdings: [], rejected_symbols: rejectedSymbols };
   }
 
-  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
-  const cachedRows = await db
-    .select()
-    .from(nseSymbols)
-    .where(
-      inArray(
-        nseSymbols.symbol,
-        deduped.map((c) => c.symbol)
-      )
-    );
-  const cachedNames = new Map(
-    cachedRows.map((r) => [r.symbol, r.company_name])
-  );
+  const benchmarkTicker = marketCfg.benchmarkSymbol;
+  const cachedNames = new Map<string, string>();
+  if (market === 'IN') {
+    const cachedRows = await db
+      .select()
+      .from(nseSymbols)
+      .where(
+        inArray(
+          nseSymbols.symbol,
+          deduped.map((c) => c.symbol)
+        )
+      );
+    for (const r of cachedRows) cachedNames.set(r.symbol, r.company_name);
+  } else {
+    const cachedRows = await db
+      .select({
+        symbol: tickerMetadata.symbol,
+        company_name: tickerMetadata.company_name,
+      })
+      .from(tickerMetadata)
+      .where(
+        inArray(
+          tickerMetadata.symbol,
+          deduped.map((c) => c.yf_ticker)
+        )
+      );
+    for (const r of cachedRows) {
+      if (r.company_name) cachedNames.set(r.symbol, r.company_name);
+    }
+  }
 
   const tickers = input.benchmarkDate
     ? deduped.map((c) => c.yf_ticker)
@@ -280,6 +354,8 @@ export async function verifyReplacementCandidates(
     todayIso: options?.todayIso,
     batchDelayMs: 0,
     retryDelayMs: options?.retryDelayMs,
+    now: options?.now,
+    market,
     benchmarkTicker,
     benchmarkTradeDate: input.benchmarkDate,
   });
@@ -324,7 +400,7 @@ export async function verifyReplacementCandidates(
     });
   }
 
-  await upsertTickerCache(db, symbolsToCache, barsToCache);
+  await upsertTickerCache(db, symbolsToCache, barsToCache, market);
   return {
     verified_holdings: verifiedHoldings,
     rejected_symbols: rejectedSymbols,
@@ -340,6 +416,7 @@ export async function validatePortfolioCandidate(
     model_provider: string;
     web_search_enabled: boolean;
     generation_mode: GenerationMode;
+    market?: MarketCode;
     holdings: CandidateHoldingInput[];
     methodology_notes?: string[] | null;
     reasoning_trace?: string | null;
@@ -362,7 +439,10 @@ export async function validatePortfolioCandidate(
     }) => void;
   }
 ): Promise<PortfolioValidationPreview> {
-  const benchmarkTicker = NIFTY_500_BENCHMARK.yfTicker;
+  const market = normalizeMarketCode(input.market);
+  const marketCfg = getMarketConfig(market);
+  const benchmarkTicker = marketCfg.benchmarkSymbol;
+  const initialCapital = marketCfg.initialCapital;
   const rawCandidateCount = input.holdings.length;
   const requestedCount =
     detectRequestedStockCount(input.prompt_text) ?? rawCandidateCount;
@@ -377,13 +457,16 @@ export async function validatePortfolioCandidate(
   const seenSymbols = new Set<string>();
 
   for (const h of input.holdings) {
-    const sym = toNseSymbol(h.symbol);
+    const sym = normalizeMarketTicker(h.symbol, market);
     if (!sym || !/^[A-Z0-9&-]{1,24}$/.test(sym) || sym.startsWith('^')) {
       rejectedSymbols.push({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
         reason_code: 'INVALID_FORMAT',
-        reason: REJECTION_REASONS.INVALID_FORMAT,
+        reason:
+          market === 'US'
+            ? 'Invalid US ticker symbol format.'
+            : REJECTION_REASONS.INVALID_FORMAT,
       });
       continue;
     }
@@ -399,33 +482,53 @@ export async function validatePortfolioCandidate(
     seenSymbols.add(sym);
     dedupedCandidates.push({
       symbol: sym,
-      yf_ticker: toYfTicker(sym),
+      yf_ticker: toYfTicker(sym, market),
       weight_pct: h.weight_pct,
       rationale: h.rationale.trim() || 'Model selection',
     });
   }
 
   const now = options?.now ?? new Date();
-  const todayIso = options?.todayIso ?? formatIstDate(now);
-  const expectedTradingDate = getLastCompletedTradingDateIso(todayIso, now);
+  const todayIso =
+    options?.todayIso ?? formatDateInTimezone(now, marketCfg.timezone);
+  const expectedTradingDate = getLastCompletedTradingDateIso(
+    todayIso,
+    now,
+    market
+  );
   const skipTodayIntraday =
-    todayIso === formatIstDate(now) && isNseIntradayNow(now);
+    todayIso === formatDateInTimezone(now, marketCfg.timezone) &&
+    isMarketIntradayNow(market, now);
 
-  // Optional cache lookup in nse_symbols for clean company names (never blocks valid .NS tickers)
+  // Optional cache lookup: nse_symbols for IN, ticker_metadata for US (never pollutes nse_symbols with US stocks)
   const candidateSymbols = dedupedCandidates.map((c) => c.symbol);
-  const allTickers = [
-    ...dedupedCandidates.map((c) => c.yf_ticker),
-    benchmarkTicker,
-  ];
+  const candidateYfTickers = dedupedCandidates.map((c) => c.yf_ticker);
+  const allTickers = [...candidateYfTickers, benchmarkTicker];
   const windowStart = addCalendarDays(todayIso, -EOD_FRESHNESS_LOOKBACK_DAYS);
 
-  const [cachedRows, cachedPriceRows] = await Promise.all([
-    candidateSymbols.length > 0
-      ? db
-          .select()
-          .from(nseSymbols)
-          .where(inArray(nseSymbols.symbol, candidateSymbols))
-      : Promise.resolve([]),
+  const [cachedNameMap, cachedPriceRows] = await Promise.all([
+    candidateSymbols.length === 0
+      ? Promise.resolve(new Map<string, string>())
+      : market === 'IN'
+        ? db
+            .select()
+            .from(nseSymbols)
+            .where(inArray(nseSymbols.symbol, candidateSymbols))
+            .then((rows) => new Map(rows.map((r) => [r.symbol, r.company_name])))
+        : db
+            .select({
+              symbol: tickerMetadata.symbol,
+              company_name: tickerMetadata.company_name,
+            })
+            .from(tickerMetadata)
+            .where(inArray(tickerMetadata.symbol, candidateYfTickers))
+            .then((rows) => {
+              const map = new Map<string, string>();
+              for (const r of rows) {
+                if (r.company_name) map.set(r.symbol, r.company_name);
+              }
+              return map;
+            }),
     options?.skipDbCache
       ? Promise.resolve([])
       : db
@@ -444,10 +547,6 @@ export async function validatePortfolioCandidate(
           )
           .orderBy(desc(dailyPrices.trade_date)),
   ]);
-
-  const cachedNameMap = new Map(
-    cachedRows.map((r) => [r.symbol, r.company_name])
-  );
 
   // Build latest settled cached bar per ticker (ignoring today's incomplete intraday bar when NSE is open).
   const latestCachedByTicker = new Map<
@@ -480,8 +579,8 @@ export async function validatePortfolioCandidate(
   if (benchmarkCacheFresh && cachedBenchmark) {
     verified.set(benchmarkTicker, {
       yfTicker: benchmarkTicker,
-      symbol: toNseSymbol(benchmarkTicker),
-      companyName: NIFTY_500_BENCHMARK.name,
+      symbol: normalizeMarketTicker(benchmarkTicker, market),
+      companyName: marketCfg.benchmarkName,
       tradeDate: cachedBenchmark.tradeDate,
       adjClose: cachedBenchmark.adjClose,
       bars: [],
@@ -532,6 +631,7 @@ export async function validatePortfolioCandidate(
       retryDelayMs: options?.retryDelayMs,
       signal: options?.signal,
       now,
+      market,
       benchmarkTicker,
       benchmarkTradeDate: benchmarkCacheFresh
         ? cachedBenchmark?.tradeDate
@@ -622,7 +722,7 @@ export async function validatePortfolioCandidate(
   const weightValidation = validateWeights(workingHoldings);
   const allocated =
     workingHoldings.length > 0
-      ? allocateUnitsAtT0(workingHoldings, INITIAL_CAPITAL)
+      ? allocateUnitsAtT0(workingHoldings, initialCapital)
       : [];
 
   const unitsBySymbol = new Map(allocated.map((a) => [a.symbol, a.units]));
@@ -636,12 +736,12 @@ export async function validatePortfolioCandidate(
   const blockingErrors: string[] = [];
   if (validHoldings.length === 0) {
     blockingErrors.push(
-      'Zero holdings returned valid .NS EOD prices from Yahoo Finance.'
+      `Zero holdings returned valid ${marketCfg.exchangeLabel} EOD prices from Yahoo Finance.`
     );
   }
   if (!benchmarkEod) {
     blockingErrors.push(
-      `Unable to fetch latest EOD close for Nifty 500 (${benchmarkTicker}).`
+      `Unable to fetch latest EOD close for ${marketCfg.benchmarkName} (${benchmarkTicker}).`
     );
   }
   if (!weightValidation.valid) {
@@ -661,7 +761,8 @@ export async function validatePortfolioCandidate(
   const staleWarning = computeStaleSurvivalWarning(
     validHoldings.length,
     rawCandidateCount,
-    requestedCount
+    requestedCount,
+    market
   );
 
   return {
@@ -671,10 +772,12 @@ export async function validatePortfolioCandidate(
     model_provider: input.model_provider.trim(),
     web_search_enabled: input.web_search_enabled,
     generation_mode: input.generation_mode,
+    market: marketCfg.code,
+    currency: marketCfg.currency,
     benchmark_symbol: benchmarkTicker,
     benchmark_entry_price: benchmarkEod?.adjClose ?? null,
     t0_price_date: t0PriceDate,
-    initial_capital: INITIAL_CAPITAL,
+    initial_capital: initialCapital,
     requested_count: requestedCount,
     max_weight_pct: maxWeightPct,
     stale_warning: staleWarning,

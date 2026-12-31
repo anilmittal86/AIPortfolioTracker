@@ -45,4 +45,24 @@ describe('GET /api/cron/update-nav', () => {
     const body = (await res.json()) as { portfoliosUpdated: number };
     expect(body.portfoliosUpdated).toBe(3);
   });
+
+  it('validates ?market query parameter (401 without bearer, 400 on invalid market, 200 on US)', async () => {
+    process.env.CRON_SECRET = 'top-secret';
+    const unauth = new NextRequest(
+      'http://localhost:3000/api/cron/update-nav?market=US'
+    );
+    expect((await GET(unauth)).status).toBe(401);
+
+    const invalid = new NextRequest(
+      'http://localhost:3000/api/cron/update-nav?market=JP',
+      { headers: { Authorization: 'Bearer top-secret' } }
+    );
+    expect((await GET(invalid)).status).toBe(400);
+
+    const validUs = new NextRequest(
+      'http://localhost:3000/api/cron/update-nav?market=US',
+      { headers: { Authorization: 'Bearer top-secret' } }
+    );
+    expect((await GET(validUs)).status).toBe(200);
+  });
 });

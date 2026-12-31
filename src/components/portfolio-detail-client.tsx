@@ -19,6 +19,10 @@ import {
   getModelProviderMeta,
 } from '@/lib/llm/display';
 import { buildPortfolioComposition } from '@/lib/market-data/classification';
+import {
+  formatCurrencyAmount,
+  getMarketConfig,
+} from '@/lib/markets/registry';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 type HoldingSortKey =
@@ -110,8 +114,17 @@ export function PortfolioDetailClient({
   const effectiveComposition = useMemo(
     () =>
       detail.composition ??
-      buildPortfolioComposition(detail.holdings, detail.classification_settings),
-    [detail.composition, detail.holdings, detail.classification_settings]
+      buildPortfolioComposition(
+        detail.holdings,
+        detail.classification_settings,
+        detail.portfolio.market
+      ),
+    [
+      detail.composition,
+      detail.holdings,
+      detail.classification_settings,
+      detail.portfolio.market,
+    ]
   );
 
   const filteredHoldings = useMemo(() => {
@@ -149,6 +162,9 @@ export function PortfolioDetailClient({
   };
 
   const { portfolio, metrics, alpha_metrics, prompt_group } = detail;
+  const marketCfg = getMarketConfig(portfolio.market);
+  const portfolioCurrency = portfolio.currency || marketCfg.currency;
+  const benchmarkName = portfolio.benchmark_name || marketCfg.benchmarkName;
   const displayModelName =
     portfolio.display_model_name ?? formatDisplayModelName(portfolio.model_id);
   const headingTitle = prompt_group?.display_title ?? portfolio.title;
@@ -278,6 +294,9 @@ export function PortfolioDetailClient({
               <span className="font-medium text-zinc-900 dark:text-zinc-100">
                 {displayModelName}
               </span>
+            </span>
+            <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              {marketCfg.label}
             </span>
             {prompt_group?.universe_label ? (
               <span className="rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
@@ -447,7 +466,7 @@ export function PortfolioDetailClient({
                 </p>
                 <div className="mt-2 space-y-0.5 font-mono text-[11px] tabular-nums sm:text-xs">
                   <p className="truncate text-zinc-500 dark:text-zinc-400">
-                    Nifty 500: {formatReturnText(stat.benchmarkValue)}
+                    {benchmarkName}: {formatReturnText(stat.benchmarkValue)}
                   </p>
                   <p className="truncate text-zinc-400 dark:text-zinc-500">
                     <span
@@ -461,7 +480,7 @@ export function PortfolioDetailClient({
                     >
                       {formatReturnText(spread)}
                     </span>{' '}
-                    vs. Nifty 500
+                    vs. {benchmarkName}
                   </p>
                 </div>
               </div>
@@ -565,15 +584,9 @@ export function PortfolioDetailClient({
 
                   <p className="mt-1.5 font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
                     Entry{' '}
-                    {h.entry_price.toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
+                    {formatCurrencyAmount(h.entry_price, portfolioCurrency)}{' '}
                     · Latest{' '}
-                    {h.latest_price.toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {formatCurrencyAmount(h.latest_price, portfolioCurrency)}
                   </p>
 
                   {h.rationale ? (
@@ -706,10 +719,10 @@ export function PortfolioDetailClient({
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {h.entry_price.toFixed(2)}
+                        {formatCurrencyAmount(h.entry_price, portfolioCurrency)}
                       </td>
                       <td className="whitespace-nowrap px-3 py-4 text-right font-mono text-xs tabular-nums text-zinc-950 dark:text-zinc-100">
-                        {h.latest_price.toFixed(2)}
+                        {formatCurrencyAmount(h.latest_price, portfolioCurrency)}
                       </td>
                       <td
                         className={`whitespace-nowrap px-3 py-4 text-right font-mono text-xs font-medium tabular-nums ${returnColorClass(

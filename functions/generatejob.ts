@@ -14,6 +14,10 @@ import {
 import { normalizeCitedSources } from '../src/lib/llm/dossier';
 import type { LlmProvider } from '../src/lib/llm/models';
 import {
+  getMarketConfig,
+  normalizeMarketCode,
+} from '../src/lib/markets/registry';
+import {
   LLM_WORKER_HARD_TIMEOUT_MS,
   LLM_WORKER_IDLE_TIMEOUT_MS,
   LLM_WORKER_REPAIR_TIMEOUT_MS,
@@ -27,7 +31,7 @@ import {
   detectRequestedStockCount,
   formatElapsedTimeoutMessage,
   formatProviderErrorMessage,
-  getCurrentIstDateIso,
+  getCurrentDateIsoForMarket,
   getMaxRationaleWords,
   isTimeoutError,
   isUpstreamGatewayTimeoutError,
@@ -278,6 +282,8 @@ async function runGenerationJobPipeline(
   const requestedCount = detectRequestedStockCount(job.prompt_text);
   const maxRationaleWords = getMaxRationaleWords(requestedCount);
   const provider = job.provider as LlmProvider;
+  const market = normalizeMarketCode(job.market);
+  const marketCfg = getMarketConfig(market);
 
   try {
     // Stage 1: running_llm (skipped on retry_from_stage when raw_llm_output is already saved)
@@ -288,12 +294,13 @@ async function runGenerationJobPipeline(
         apiModel: job.api_model,
         systemPrompt: buildSystemPrompt(
           maxRationaleWords,
-          getCurrentIstDateIso(),
-          job.web_search_enabled
+          getCurrentDateIsoForMarket(market),
+          job.web_search_enabled,
+          market
         ),
         userPrompt: [
           `Investment Prompt: ${job.prompt_text.trim()}`,
-          'Benchmark Index: Nifty 500 (^CRSLDX)',
+          `Benchmark Index: ${marketCfg.benchmarkName} (${marketCfg.benchmarkSymbol})`,
           ...(job.web_search_enabled
             ? [
                 'First perform 2–4 broad live web searches and write 2–3 short bullet lines summarizing the current market leaders you found, then output the ```json portfolio block.',
@@ -456,6 +463,7 @@ async function runGenerationJobPipeline(
         model_provider: job.provider,
         web_search_enabled: actualWebSearchUsed ?? job.web_search_enabled,
         generation_mode: 'api_web_search',
+        market,
         holdings: parsedOutput.holdings,
         methodology_notes: methodologyNotes,
         reasoning_trace: reasoningTrace,

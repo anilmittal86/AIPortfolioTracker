@@ -22,6 +22,11 @@ import {
   type LlmProvider,
   type ModelPreset,
 } from '@/lib/llm/models';
+import {
+  getMarketConfig,
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 
 export { MODEL_PRESETS, type LlmProvider, type ModelPreset };
 
@@ -119,6 +124,7 @@ export type ProviderTelemetryEvent =
 export interface LlmGenerationRequest {
   promptText: string;
   modelId: string;
+  market?: MarketCode;
   provider?: LlmProvider;
   apiModel?: string;
   webSearchEnabled?: boolean;
@@ -148,6 +154,7 @@ export interface LlmGenerationResult {
 export interface LlmReplacementRequest {
   promptText: string;
   modelId: string;
+  market?: MarketCode;
   provider?: LlmProvider;
   apiModel?: string;
   webSearchEnabled?: boolean;
@@ -279,20 +286,35 @@ export function resolveModelAndProvider(
   return { provider: 'openai', apiModel: modelId };
 }
 
+export function getCurrentDateIsoForMarket(
+  market: MarketCode = 'IN',
+  now: Date = new Date()
+): string {
+  return now.toLocaleDateString('en-CA', {
+    timeZone: getMarketConfig(market).timezone,
+  });
+}
+
 export function getCurrentIstDateIso(): string {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  return getCurrentDateIsoForMarket('IN');
 }
 
 export function buildActiveListingGuardrail(
-  todayIst: string = getCurrentIstDateIso(),
-  webSearchEnabled = true
+  todayLocal: string = getCurrentIstDateIso(),
+  webSearchEnabled = true,
+  market: MarketCode = 'IN'
 ): string {
+  const isUs = market === 'US';
   const lines = [
-    `Today is ${todayIst}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.`,
+    isUs
+      ? `Today is ${todayLocal}. Every selected ticker MUST be actively trading on NYSE or NASDAQ as of today. Strictly exclude known delisted, suspended, acquired/merged, OTC, ADR-only confusion, or old pre-rename tickers.`
+      : `Today is ${todayLocal}. Every selected ticker MUST be actively trading on NSE as of today. Strictly exclude known delisted, suspended, merged/amalgamated, or old pre-rename tickers.`,
   ];
   if (webSearchEnabled) {
     lines.push(
-      'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NSE tickers directly).'
+      isUs
+        ? 'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current US market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NYSE/NASDAQ tickers directly).'
+        : 'Web search is ENABLED and REQUIRED: you MUST run 2–4 broad live web searches first to gather current market data, recent momentum/earnings/fundamental leaders, and index context as of today before selecting stocks. Do NOT rely solely on training memory. Do NOT run individual per-ticker listing lookup searches (our backend verifies active NSE tickers directly).'
     );
   }
   return lines.join('\n');
@@ -300,9 +322,12 @@ export function buildActiveListingGuardrail(
 
 export function buildSystemPrompt(
   maxRationaleWords: number,
-  todayIst: string = getCurrentIstDateIso(),
-  webSearchEnabled = true
+  todayLocal?: string,
+  webSearchEnabled = true,
+  market: MarketCode = 'IN'
 ): string {
+  const isUs = market === 'US';
+  const effectiveDate = todayLocal ?? getCurrentDateIsoForMarket(market);
   const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
 
   const outputInstruction = webSearchEnabled
@@ -317,9 +342,13 @@ export function buildSystemPrompt(
       ];
 
   return [
-    'You are an Indian equity portfolio research assistant.',
-    buildActiveListingGuardrail(todayIst, webSearchEnabled),
-    'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
+    isUs
+      ? 'You are a US equity portfolio research assistant.'
+      : 'You are an Indian equity portfolio research assistant.',
+    buildActiveListingGuardrail(effectiveDate, webSearchEnabled, market),
+    isUs
+      ? 'Select NYSE/NASDAQ-listed US equities only (use exact bare Yahoo Finance ticker symbols such as AAPL, MSFT, NVDA, and hyphenated share classes like BRK-B or BF-B; NEVER append .NS or .US suffixes).'
+      : 'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
     ...outputInstruction,
@@ -1990,6 +2019,8 @@ export async function generatePortfolioWithLlm(
   req: LlmGenerationRequest,
   callProvider: ProviderCaller = defaultProviderCaller
 ): Promise<LlmGenerationResult> {
+  const market = normalizeMarketCode(req.market);
+  const marketCfg = getMarketConfig(market);
   const webSearchEnabled = req.webSearchEnabled ?? true;
   const maxRetries = Math.max(0, req.maxRetries ?? 1);
   const requestedCount = detectRequestedStockCount(req.promptText);
@@ -2005,12 +2036,13 @@ export async function generatePortfolioWithLlm(
     primaryTimeoutMs: LLM_REQUEST_TIMEOUT_MS,
     primarySystemPrompt: buildSystemPrompt(
       maxRationaleWords,
-      getCurrentIstDateIso(),
-      webSearchEnabled
+      getCurrentDateIsoForMarket(market),
+      webSearchEnabled,
+      market
     ),
     primaryUserPrompt: [
       `Investment Prompt: ${req.promptText.trim()}`,
-      'Benchmark Index: Nifty 500 (^CRSLDX)',
+      `Benchmark Index: ${marketCfg.benchmarkName} (${marketCfg.benchmarkSymbol})`,
       ...(webSearchEnabled
         ? [
             'First perform 2–4 broad live web searches and write 2–3 short bullet lines summarizing the current market leaders you found, then output the ```json portfolio block.',
@@ -2019,7 +2051,9 @@ export async function generatePortfolioWithLlm(
     ].join('\n'),
     repairSystemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
     repairSchemaHint:
-      'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
+      market === 'US'
+        ? 'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] } with bare Yahoo US tickers (e.g. BRK-B).'
+        : 'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
     signal: req.signal,
     onStage: req.onStage,
     parseOutput: (raw) => parseAndValidateLlmJson(raw, maxRationaleWords),
@@ -2051,26 +2085,34 @@ export async function generateReplacementHoldingsWithLlm(
   req: LlmReplacementRequest,
   callProvider: ProviderCaller = defaultProviderCaller
 ): Promise<LlmReplacementResult> {
+  const market = normalizeMarketCode(req.market);
+  const isUs = market === 'US';
   const webSearchEnabled = req.webSearchEnabled ?? true;
   const maxRetries = Math.max(0, req.maxRetries ?? 1);
   const targetCount = Math.min(5, Math.max(1, Math.floor(req.missingCount)));
+  const normalizeSym = (raw: string) =>
+    isUs
+      ? raw.trim().toUpperCase().replace(/\.(?:US|NS)$/i, '').replace(/[./]/g, '-')
+      : raw.trim().toUpperCase().replace(/\.NS$/i, '');
   const excluded = Array.from(
-    new Set(
-      req.excludeSymbols
-        .map((s) => s.trim().toUpperCase().replace(/\.NS$/i, ''))
-        .filter(Boolean)
-    )
+    new Set(req.excludeSymbols.map(normalizeSym).filter(Boolean))
   );
   const excludedSet = new Set(excluded);
-  const todayIst = getCurrentIstDateIso();
+  const todayLocal = getCurrentDateIsoForMarket(market);
 
   const primarySystemPrompt = [
-    'You are an Indian equity portfolio research assistant.',
-    buildActiveListingGuardrail(todayIst, webSearchEnabled),
-    `Select ONLY ${targetCount} replacement NSE-listed Indian equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`,
+    isUs
+      ? 'You are a US equity portfolio research assistant.'
+      : 'You are an Indian equity portfolio research assistant.',
+    buildActiveListingGuardrail(todayLocal, webSearchEnabled, market),
+    isUs
+      ? `Select ONLY ${targetCount} replacement NYSE/NASDAQ-listed US equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`
+      : `Select ONLY ${targetCount} replacement NSE-listed Indian equity holding${targetCount === 1 ? '' : 's'} matching the original investment criteria.`,
     excluded.length > 0
       ? `Strictly EXCLUDE all of these already-selected or rejected tickers: ${excluded.join(', ')}.`
-      : 'Use exact NSE ticker symbols (without .NS suffix).',
+      : isUs
+        ? 'Use bare Yahoo US ticker symbols (hyphenated share classes like BRK-B, never .NS).'
+        : 'Use exact NSE ticker symbols (without .NS suffix).',
     'Keep every holding rationale strictly concise (<= 12 words maximum).',
     'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
     '{ "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
@@ -2109,7 +2151,7 @@ export async function generateReplacementHoldingsWithLlm(
       const validated = llmReplacementHoldingsSchema.parse(parsedJson);
       const filtered = validated.holdings
         .map((h) => ({
-          symbol: h.symbol.trim().toUpperCase().replace(/\.NS$/i, ''),
+          symbol: normalizeSym(h.symbol),
           weight_pct: Number(h.weight_pct),
           rationale: enforceWordLimit(h.rationale, 12),
         }))
@@ -2117,7 +2159,9 @@ export async function generateReplacementHoldingsWithLlm(
 
       if (filtered.length === 0) {
         throw new Error(
-          'Replacement response contained no valid non-excluded NSE tickers.'
+          isUs
+            ? 'Replacement response contained no valid non-excluded US tickers.'
+            : 'Replacement response contained no valid non-excluded NSE tickers.'
         );
       }
       return filtered.slice(0, targetCount);

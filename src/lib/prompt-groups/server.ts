@@ -7,6 +7,11 @@ import {
   type PromptGroupPolarity,
   type PromptGroupVisibility,
 } from '@/db/schema';
+import {
+  getMarketConfig,
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
   sha256PromptHash,
@@ -29,6 +34,7 @@ export interface AdminPromptGroupItem {
   canonical_prompt: string;
   prompt_hash: string;
   universe_label: string | null;
+  market: MarketCode;
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
   visibility: PromptGroupVisibility;
@@ -44,6 +50,7 @@ export interface NewPromptGroupInput {
   polarity?: PromptGroupPolarity;
   initialVisibility?: PromptGroupVisibility;
   canonical_prompt?: string;
+  market?: MarketCode;
 }
 
 export { sha256PromptHash, normalizePromptForHash };
@@ -72,13 +79,17 @@ export async function resolveOrCreatePromptGroupForLock(
     prompt_text: string;
     portfolio_title: string;
     holdings_count: number;
+    market?: MarketCode;
     explicit_group_id?: string | null;
     new_group?: NewPromptGroupInput | null;
   }
 ): Promise<string> {
+  const market = normalizeMarketCode(
+    params.market ?? params.new_group?.market ?? 'IN'
+  );
   if (params.explicit_group_id) {
     const [existing] = await executor
-      .select({ id: promptGroups.id })
+      .select({ id: promptGroups.id, market: promptGroups.market })
       .from(promptGroups)
       .where(eq(promptGroups.id, params.explicit_group_id))
       .limit(1);
@@ -87,20 +98,26 @@ export async function resolveOrCreatePromptGroupForLock(
         `Selected prompt group (${params.explicit_group_id}) was not found.`
       );
     }
+    const existingMarket = normalizeMarketCode(existing.market);
+    if (existingMarket !== market) {
+      throw new Error(
+        `Cannot lock a ${getMarketConfig(market).label} portfolio into a ${getMarketConfig(existingMarket).label} prompt group.`
+      );
+    }
     return existing.id;
   }
 
   const canonicalPrompt = (
     params.new_group?.canonical_prompt?.trim() || params.prompt_text.trim()
   );
-  const promptHash = sha256PromptHash(canonicalPrompt);
+  const promptHash = sha256PromptHash(canonicalPrompt, market);
 
   const [byHash] = await executor
-    .select({ id: promptGroups.id })
+    .select({ id: promptGroups.id, market: promptGroups.market })
     .from(promptGroups)
     .where(eq(promptGroups.prompt_hash, promptHash))
     .limit(1);
-  if (byHash) {
+  if (byHash && normalizeMarketCode(byHash.market) === market) {
     return byHash.id;
   }
 
@@ -132,6 +149,7 @@ export async function resolveOrCreatePromptGroupForLock(
         canonical_prompt: canonicalPrompt,
         prompt_hash: promptHash,
         universe_label: universeLabel,
+        market,
         target_stock_count: targetStockCount,
         polarity,
         visibility,
@@ -189,6 +207,7 @@ export async function listAdminPromptGroups(
     canonical_prompt: g.canonical_prompt,
     prompt_hash: g.prompt_hash,
     universe_label: g.universe_label,
+    market: normalizeMarketCode(g.market),
     target_stock_count: g.target_stock_count,
     polarity: g.polarity,
     visibility: g.visibility,
@@ -245,7 +264,8 @@ export async function updatePromptGroupById(
   }
   if (patch.canonical_prompt !== undefined) {
     const trimmedPrompt = patch.canonical_prompt.trim();
-    const nextHash = sha256PromptHash(trimmedPrompt);
+    const existingMarket = normalizeMarketCode(existing.market);
+    const nextHash = sha256PromptHash(trimmedPrompt, existingMarket);
     if (nextHash !== existing.prompt_hash) {
       const [conflict] = await db
         .select({ id: promptGroups.id, display_title: promptGroups.display_title })
@@ -282,6 +302,7 @@ export async function updatePromptGroupById(
     canonical_prompt: updated.canonical_prompt,
     prompt_hash: updated.prompt_hash,
     universe_label: updated.universe_label,
+    market: normalizeMarketCode(updated.market),
     target_stock_count: updated.target_stock_count,
     polarity: updated.polarity,
     visibility: updated.visibility,

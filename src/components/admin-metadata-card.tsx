@@ -28,6 +28,15 @@ export function AdminMetadataCard({
   const [label, setLabel] = useState(
     initialSummary?.settings.cutoffs_label ?? 'AMFI Jul 2026'
   );
+  const [usLargeCutoff, setUsLargeCutoff] = useState(
+    String(initialSummary?.settings.us_large_cap_cutoff_bn ?? 22.7)
+  );
+  const [usMidCutoff, setUsMidCutoff] = useState(
+    String(initialSummary?.settings.us_mid_cap_cutoff_bn ?? 8.0)
+  );
+  const [usLabel, setUsLabel] = useState(
+    initialSummary?.settings.us_cutoffs_label ?? 'S&P 1500 Cutoffs'
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [savingCutoffs, setSavingCutoffs] = useState(false);
   const [syncingMeta, setSyncingMeta] = useState(false);
@@ -53,6 +62,9 @@ export function AdminMetadataCard({
           large_cap_cutoff_cr: Number(largeCutoff),
           mid_cap_cutoff_cr: Number(midCutoff),
           cutoffs_label: label.trim(),
+          us_large_cap_cutoff_bn: Number(usLargeCutoff),
+          us_mid_cap_cutoff_bn: Number(usMidCutoff),
+          us_cutoffs_label: usLabel.trim(),
         }),
       });
       if (onUnauthorized?.(res)) return;
@@ -72,7 +84,10 @@ export function AdminMetadataCard({
       setLargeCutoff(String(body.settings.large_cap_cutoff_cr));
       setMidCutoff(String(body.settings.mid_cap_cutoff_cr));
       setLabel(body.settings.cutoffs_label);
-      setNotice(`Saved cutoffs (${body.settings.cutoffs_label}).`);
+      setUsLargeCutoff(String(body.settings.us_large_cap_cutoff_bn ?? 22.7));
+      setUsMidCutoff(String(body.settings.us_mid_cap_cutoff_bn ?? 8.0));
+      setUsLabel(body.settings.us_cutoffs_label ?? 'S&P 1500 Cutoffs');
+      setNotice(`Saved cutoffs (${body.settings.cutoffs_label} · ${body.settings.us_cutoffs_label ?? 'S&P 1500 Cutoffs'}).`);
     } catch {
       setError('Network error while saving cutoffs.');
     } finally {
@@ -255,54 +270,109 @@ export function AdminMetadataCard({
 
       <form
         onSubmit={handleSaveCutoffs}
-        className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end"
+        className="mt-3 space-y-3"
       >
-        <label className="space-y-1 sm:col-span-3">
-          <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
-            Large Cap ≥ ₹ Cr
-          </span>
-          <input
-            type="number"
-            min={1}
-            value={largeCutoff}
-            onChange={(e) => setLargeCutoff(e.target.value)}
-            className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
-          />
-        </label>
+        <div>
+          <p className="mb-1.5 text-[10.5px] font-medium uppercase tracking-[0.05em] text-zinc-400 dark:text-zinc-500">
+            India (NSE · INR Crores)
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+            <label className="space-y-1 sm:col-span-3">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                Large Cap ≥ ₹ Cr
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={largeCutoff}
+                onChange={(e) => setLargeCutoff(e.target.value)}
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
 
-        <label className="space-y-1 sm:col-span-3">
-          <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
-            Mid Cap ≥ ₹ Cr
-          </span>
-          <input
-            type="number"
-            min={1}
-            value={midCutoff}
-            onChange={(e) => setMidCutoff(e.target.value)}
-            className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
-          />
-        </label>
+            <label className="space-y-1 sm:col-span-3">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                Mid Cap ≥ ₹ Cr
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={midCutoff}
+                onChange={(e) => setMidCutoff(e.target.value)}
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
 
-        <label className="space-y-1 sm:col-span-4">
-          <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
-            Cutoffs Label
-          </span>
-          <input
-            type="text"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="AMFI Jul 2026"
-            className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
-          />
-        </label>
+            <label className="space-y-1 sm:col-span-6">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                India Cutoffs Label
+              </span>
+              <input
+                type="text"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="AMFI Jul 2026"
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
+          </div>
+        </div>
 
-        <button
-          type="submit"
-          disabled={savingCutoffs}
-          className="min-h-[40px] rounded-md bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 sm:col-span-2 sm:h-8 sm:min-h-0 dark:bg-zinc-100 dark:text-zinc-950"
-        >
-          {savingCutoffs ? 'Saving...' : 'Save'}
-        </button>
+        <div>
+          <p className="mb-1.5 text-[10.5px] font-medium uppercase tracking-[0.05em] text-zinc-400 dark:text-zinc-500">
+            US (NYSE / NASDAQ · USD Billions)
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+            <label className="space-y-1 sm:col-span-3">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                Large Cap ≥ $B
+              </span>
+              <input
+                type="number"
+                step="0.1"
+                min={0.1}
+                value={usLargeCutoff}
+                onChange={(e) => setUsLargeCutoff(e.target.value)}
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
+
+            <label className="space-y-1 sm:col-span-3">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                Mid Cap ≥ $B
+              </span>
+              <input
+                type="number"
+                step="0.1"
+                min={0.1}
+                value={usMidCutoff}
+                onChange={(e) => setUsMidCutoff(e.target.value)}
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-base tabular-nums text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
+
+            <label className="space-y-1 sm:col-span-4">
+              <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                US Cutoffs Label
+              </span>
+              <input
+                type="text"
+                value={usLabel}
+                onChange={(e) => setUsLabel(e.target.value)}
+                placeholder="S&P 1500 Cutoffs"
+                className="h-10 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:outline-none sm:h-8 sm:text-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50 dark:focus:border-zinc-400"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={savingCutoffs}
+              className="min-h-[40px] rounded-md bg-zinc-950 px-3 text-xs font-medium text-white disabled:opacity-50 sm:col-span-2 sm:h-8 sm:min-h-0 dark:bg-zinc-100 dark:text-zinc-950"
+            >
+              {savingCutoffs ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
       </form>
 
       <form
@@ -312,7 +382,7 @@ export function AdminMetadataCard({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
           <label className="space-y-1 sm:col-span-5">
             <span className="block text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
-              AMFI List (.xlsx / .csv)
+              India (AMFI) List (.xlsx / .csv)
             </span>
             <input
               ref={fileInputRef}

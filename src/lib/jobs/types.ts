@@ -1,4 +1,5 @@
 import type { GenerationJobStatus } from '@/db/schema';
+import type { MarketCode } from '@/lib/markets/registry';
 import type { PortfolioValidationPreview } from '@/lib/portfolios/preview-helpers';
 
 export const ACTIVE_JOB_STATUSES: readonly GenerationJobStatus[] = [
@@ -12,6 +13,7 @@ export interface GenerationJobItem {
   id: string;
   submission_id: string | null;
   prompt_group_id: string | null;
+  market: MarketCode;
   prompt_text: string;
   model_id: string;
   provider: string;

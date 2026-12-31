@@ -12,6 +12,11 @@ import {
   type WeightValidationResult,
 } from '@/lib/analytics/nav';
 import type { PriceBar } from '@/lib/market-data/yahoo';
+import {
+  getMarketConfig,
+  type MarketCode,
+  type MarketCurrency,
+} from '@/lib/markets/registry';
 
 export interface ValidatedHoldingPreview {
   symbol: string;
@@ -32,6 +37,8 @@ export interface PortfolioValidationPreview {
   model_provider: string;
   web_search_enabled: boolean;
   generation_mode: 'api_web_search' | 'manual_import';
+  market?: MarketCode;
+  currency?: MarketCurrency;
   benchmark_symbol: string;
   benchmark_entry_price: number | null;
   t0_price_date: string | null;
@@ -76,15 +83,17 @@ export function computeMaxWeightPct(
 export function computeStaleSurvivalWarning(
   validCount: number,
   rawCandidateCount: number,
-  requestedCount: number
+  requestedCount: number,
+  market: MarketCode = 'IN'
 ): string | null {
   if (validCount <= 0) return null;
+  const exch = getMarketConfig(market).exchangeLabel;
 
   if (rawCandidateCount > 0) {
     const minRaw = Math.ceil(rawCandidateCount * 0.8);
     if (validCount < minRaw) {
       const pct = Math.round((validCount / rawCandidateCount) * 100);
-      return `Only ${validCount} of ${rawCandidateCount} returned stocks (${pct}%) passed active NSE EOD validation (< 80%). Review omitted tickers or substitute replacements before locking.`;
+      return `Only ${validCount} of ${rawCandidateCount} returned stocks (${pct}%) passed active ${exch} EOD validation (< 80%). Review omitted tickers or substitute replacements before locking.`;
     }
   }
 
@@ -150,15 +159,16 @@ function rebuildPreviewWithBaseHoldings(
     })
   );
 
+  const marketCfg = getMarketConfig(preview.market);
   const blockingErrors: string[] = [];
   if (validHoldings.length === 0) {
     blockingErrors.push(
-      'Zero holdings returned valid .NS EOD prices from Yahoo Finance.'
+      `Zero holdings returned valid ${marketCfg.exchangeLabel} EOD prices from Yahoo Finance.`
     );
   }
   if (!preview.benchmark_entry_price) {
     blockingErrors.push(
-      `Unable to fetch latest EOD close for Nifty 500 (${preview.benchmark_symbol}).`
+      `Unable to fetch latest EOD close for ${marketCfg.benchmarkName} (${preview.benchmark_symbol}).`
     );
   }
   if (!weightValidation.valid) {
@@ -170,7 +180,8 @@ function rebuildPreviewWithBaseHoldings(
   const staleWarning = computeStaleSurvivalWarning(
     validHoldings.length,
     rawCandidateCount,
-    preview.requested_count
+    preview.requested_count,
+    marketCfg.code
   );
 
   return {

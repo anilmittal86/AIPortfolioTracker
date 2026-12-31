@@ -8,6 +8,13 @@ export const CANONICAL_UNIVERSE_LABELS = [
   'Nifty Next 50',
   'Nifty 100',
   'Multi-Cap',
+  'S&P 500',
+  'Nasdaq 100',
+  'Russell 2000',
+  'Russell 1000',
+  'S&P MidCap 400',
+  'S&P SmallCap 600',
+  'US All-Cap',
 ] as const;
 
 export const NEW_PORTFOLIO_BADGE_HOURS = 48;
@@ -32,6 +39,27 @@ export function inferUniverseLabel(
   title?: string | null
 ): string | null {
   const combined = `${title ?? ''} ${promptText}`.toLowerCase();
+  if (/s\s*&\s*p\s*mid\s*cap\s*400|\bspx?400\b|\bmidcap\s*400\b/i.test(combined)) {
+    return 'S&P MidCap 400';
+  }
+  if (/s\s*&\s*p\s*small\s*cap\s*600|\bspx?600\b|\bsmallcap\s*600\b/i.test(combined)) {
+    return 'S&P SmallCap 600';
+  }
+  if (/s\s*&\s*p\s*500|\bsp\s*500\b/i.test(combined)) {
+    return 'S&P 500';
+  }
+  if (/nasdaq\s*100|\bndx\b/i.test(combined)) {
+    return 'Nasdaq 100';
+  }
+  if (/russell\s*2000/i.test(combined)) {
+    return 'Russell 2000';
+  }
+  if (/russell\s*1000/i.test(combined)) {
+    return 'Russell 1000';
+  }
+  if (/\bus\s+all[-\s]*cap\b/i.test(combined)) {
+    return 'US All-Cap';
+  }
   if (/micro\s*cap\s*250|microcap/i.test(combined)) {
     return 'Nifty Microcap 250';
   }

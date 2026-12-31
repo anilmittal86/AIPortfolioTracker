@@ -29,6 +29,12 @@ import {
   type LlmProvider,
 } from '@/lib/llm/models';
 import type { AdminMetadataSummary } from '@/lib/market-data/metadata';
+import {
+  formatCurrencyAmount,
+  getMarketConfig,
+  normalizeMarketCode,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import { parseManualPortfolioJson } from '@/lib/portfolios/manual-json';
 import {
   applyAiReplacementsToPreview,
@@ -79,11 +85,18 @@ export function parseAdminTabParam(value: string | null | undefined): AdminTabKe
   return 'generate';
 }
 
-const SAMPLE_MANUAL_JSON = `[
+const SAMPLE_MANUAL_JSON_IN = `[
   { "symbol": "CDSL", "weight_pct": 25, "rationale": "Debt-free monopoly depository." },
   { "symbol": "MCX", "weight_pct": 25, "rationale": "Net-cash commodity exchange." },
   { "symbol": "IEX", "weight_pct": 25, "rationale": "Zero-debt power exchange." },
   { "symbol": "DATAPATTNS", "weight_pct": 25, "rationale": "Cash-rich defense electronics." }
+]`;
+
+const SAMPLE_MANUAL_JSON_US = `[
+  { "symbol": "AAPL", "weight_pct": 25, "rationale": "Ecosystem lock-in and strong free cash flow." },
+  { "symbol": "MSFT", "weight_pct": 25, "rationale": "Enterprise cloud and AI software durability." },
+  { "symbol": "NVDA", "weight_pct": 25, "rationale": "Leading data-center GPU compute platform." },
+  { "symbol": "BRK-B", "weight_pct": 25, "rationale": "Diversified cash-generative balance sheet." }
 ]`;
 
 interface AdminClientProps {
@@ -160,6 +173,7 @@ export function AdminClient({
   };
 
   // Tab 1: Generate — New Portfolio
+  const [selectedMarket, setSelectedMarket] = useState<MarketCode>('IN');
   const [inputMode, setInputMode] = useState<'api' | 'manual'>('api');
   const [availableModels, setAvailableModels] = useState<AvailableModelsResult>(
     initialAvailableModels ?? emptyModelsResult
@@ -479,6 +493,7 @@ export function AdminClient({
           providers,
           api_models: apiModels,
           web_search_enabled: useWebSearch,
+          market: selectedMarket,
           submission_id: activeSubmissionId,
           idempotency_key: mintLockKey() || undefined,
         }),
@@ -713,6 +728,7 @@ export function AdminClient({
           title: effectiveTitle,
           prompt_text: effectivePrompt,
           model_id: effectiveModel,
+          market: selectedMarket,
           model_provider: effectiveModel.toLowerCase().includes('claude')
             ? 'anthropic'
             : effectiveModel.toLowerCase().includes('gemini')
@@ -775,10 +791,14 @@ export function AdminClient({
 
     const swapKey = `${activePreviewIdx}:${omittedSymbol}`;
     const candidateRaw = (swapInputs[swapKey] ?? '').trim().toUpperCase();
+    const previewMarket = normalizeMarketCode(item.preview.market);
     if (!candidateRaw) {
       setSwapErrors((prev) => ({
         ...prev,
-        [swapKey]: 'Enter an NSE ticker symbol (e.g. TORNTPHARM).',
+        [swapKey]:
+          previewMarket === 'US'
+            ? 'Enter a US ticker symbol (e.g. MSFT or BRK-B).'
+            : 'Enter an NSE ticker symbol (e.g. TORNTPHARM).',
       }));
       return;
     }
@@ -797,6 +817,7 @@ export function AdminClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol: candidateRaw,
+          market: previewMarket,
           benchmark_date: item.preview.t0_price_date ?? undefined,
         }),
       });
@@ -894,6 +915,7 @@ export function AdminClient({
               }
             : {}),
           web_search_enabled: webSearchEnabled,
+          market: normalizeMarketCode(p.market),
           missing_count: missingCount,
           exclude_symbols: excludeSymbols,
           benchmark_date: p.t0_price_date ?? undefined,
@@ -954,6 +976,7 @@ export function AdminClient({
           model_provider: p.model_provider,
           web_search_enabled: p.web_search_enabled,
           generation_mode: p.generation_mode,
+          market: normalizeMarketCode(p.market),
           methodology_notes: p.methodology_notes ?? null,
           reasoning_trace: p.reasoning_trace ?? null,
           reasoning_type: p.reasoning_type ?? null,
@@ -1506,9 +1529,12 @@ export function AdminClient({
 
   useEffect(() => {
     if (!activePreview || activePreview.status !== 'ok') return;
+    const previewMarket = normalizeMarketCode(activePreview.preview.market);
     const normPrompt = normalizePromptForHash(activePreview.preview.prompt_text);
     const matched = promptGroups.find(
-      (g) => normalizePromptForHash(g.canonical_prompt) === normPrompt
+      (g) =>
+        normalizeMarketCode(g.market) === previewMarket &&
+        normalizePromptForHash(g.canonical_prompt) === normPrompt
     );
     if (matched) {
       setLockGroupSelection(matched.id);
@@ -1560,7 +1586,7 @@ export function AdminClient({
               <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                 Last EOD sync: {formatTimestampCompact(lastSyncAt)}{' '}
                 <span className="inline-block whitespace-nowrap text-zinc-400 dark:text-zinc-500">
-                  · Auto-cron 17:30 IST (Mon–Fri)
+                  · Auto-cron IN 17:30 IST · US 22:00 UTC
                 </span>
               </p>
             </div>
@@ -1711,9 +1737,37 @@ export function AdminClient({
                 className="scroll-mt-20 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] sm:p-6 dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
               >
                 <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
-                    New Portfolio
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-base font-semibold tracking-[-0.015em] text-zinc-950 dark:text-zinc-50">
+                      New Portfolio
+                    </h2>
+                    <div
+                      role="group"
+                      aria-label="Target market"
+                      className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
+                    >
+                      {(
+                        [
+                          { code: 'IN', label: 'India (NSE)' },
+                          { code: 'US', label: 'US (NYSE/NASDAQ)' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.code}
+                          type="button"
+                          aria-pressed={selectedMarket === m.code}
+                          onClick={() => setSelectedMarket(m.code)}
+                          className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 ${
+                            selectedMarket === m.code
+                              ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
                   <div
                     role="group"
@@ -1791,7 +1845,11 @@ export function AdminClient({
                       rows={4}
                       value={promptText}
                       onChange={(e) => setPromptText(e.target.value)}
-                      placeholder="Find 20 smallcap companies which have low debt, high growth and high profits."
+                      placeholder={
+                        selectedMarket === 'US'
+                          ? 'Select 20 S&P 500 quality growth stocks with strong free cash flow and low leverage.'
+                          : 'Find 20 smallcap companies which have low debt, high growth and high profits.'
+                      }
                       aria-label="Investment prompt"
                       className="w-full resize-none rounded-lg border border-zinc-200 bg-white p-3.5 text-base text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-sm dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15"
                     />
@@ -1999,7 +2057,11 @@ export function AdminClient({
                         type="button"
                         disabled={loadingMode !== null}
                         onClick={() => {
-                          setManualJsonText(SAMPLE_MANUAL_JSON);
+                          setManualJsonText(
+                            selectedMarket === 'US'
+                              ? SAMPLE_MANUAL_JSON_US
+                              : SAMPLE_MANUAL_JSON_IN
+                          );
                           setManualError(null);
                         }}
                         className="inline-flex min-h-[40px] items-center justify-center text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-950 disabled:opacity-50 sm:min-h-0 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -2298,7 +2360,11 @@ export function AdminClient({
                                 </span>
                                 <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
                                   {h.weight_pct.toFixed(2)}% ·{' '}
-                                  {h.entry_price.toFixed(2)}
+                                  {formatCurrencyAmount(
+                                    h.entry_price,
+                                    activePreview.preview.currency ??
+                                      activePreview.preview.market
+                                  )}
                                 </span>
                               </div>
                               <p className="mt-0.5 truncate text-zinc-500 dark:text-zinc-400">
@@ -2342,7 +2408,11 @@ export function AdminClient({
                                   {h.weight_pct.toFixed(2)}%
                                 </td>
                                 <td className="py-2.5 pr-4 pl-3 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
-                                  {h.entry_price.toFixed(2)}
+                                  {formatCurrencyAmount(
+                                    h.entry_price,
+                                    activePreview.preview.currency ??
+                                      activePreview.preview.market
+                                  )}
                                 </td>
                               </tr>
                             ))}
@@ -2376,12 +2446,20 @@ export function AdminClient({
                             <option value="NEW">
                               + Create new prompt group
                             </option>
-                            {promptGroups.map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.display_title} ({g.portfolio_count})
-                                {g.visibility === 'hidden' ? ' [Hidden]' : ''}
-                              </option>
-                            ))}
+                            {promptGroups
+                              .filter(
+                                (g) =>
+                                  normalizeMarketCode(g.market) ===
+                                  normalizeMarketCode(
+                                    activePreview.preview.market
+                                  )
+                              )
+                              .map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.display_title} ({g.portfolio_count})
+                                  {g.visibility === 'hidden' ? ' [Hidden]' : ''}
+                                </option>
+                              ))}
                           </select>
                         </div>
 
@@ -2406,7 +2484,13 @@ export function AdminClient({
                               className="h-10 rounded-md border border-zinc-200 bg-white px-2.5 text-base text-zinc-950 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:col-span-2 sm:h-8 sm:text-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
                             >
                               <option value="">No universe label</option>
-                              {CANONICAL_UNIVERSE_LABELS.map((u) => (
+                              {(
+                                activePreview.preview.market === 'US'
+                                  ? getMarketConfig('US').universes
+                                  : CANONICAL_UNIVERSE_LABELS.filter((u) =>
+                                      getMarketConfig('IN').universes.includes(u)
+                                    )
+                              ).map((u) => (
                                 <option key={u} value={u}>
                                   {u}
                                 </option>

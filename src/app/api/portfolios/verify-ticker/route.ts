@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
+import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { verifySingleTicker } from '@/lib/portfolios/validator';
 
 export const runtime = 'nodejs';
@@ -15,6 +16,7 @@ const verifyTickerSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+  market: z.enum(SUPPORTED_MARKETS).default('IN'),
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

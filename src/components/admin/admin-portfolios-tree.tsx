@@ -9,6 +9,7 @@ import {
   formatDisplayModelName,
   getModelProviderMeta,
 } from '@/lib/llm/display';
+import type { MarketCode } from '@/lib/markets/registry';
 import type { AdminPortfolioListItem } from '@/lib/portfolios/service';
 import { CANONICAL_UNIVERSE_LABELS } from '@/lib/prompt-groups/helpers';
 import type { AdminPromptGroupItem } from '@/lib/prompt-groups/server';
@@ -89,6 +90,7 @@ export function AdminPortfoliosTree({
   const [visibilityFilter, setVisibilityFilter] = useState<
     'all' | PromptGroupVisibility
   >('all');
+  const [marketFilter, setMarketFilter] = useState<'all' | MarketCode>('all');
 
   // Default expand groups with > 1 portfolio; collapse single-portfolio groups.
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(() => {
@@ -174,6 +176,9 @@ export function AdminPortfoliosTree({
   const filteredGroups = useMemo(() => {
     return promptGroups
       .filter((g) => {
+        if (marketFilter !== 'all' && (g.market ?? 'IN') !== marketFilter) {
+          return false;
+        }
         if (visibilityFilter === 'all') return true;
         return g.visibility === visibilityFilter;
       })
@@ -205,6 +210,7 @@ export function AdminPortfoliosTree({
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [
     promptGroups,
+    marketFilter,
     visibilityFilter,
     portfoliosByGroup,
     normalizedQuery,
@@ -213,12 +219,15 @@ export function AdminPortfoliosTree({
 
   const visibleUngrouped = useMemo(() => {
     const base = ungroupedPortfolios.filter((p) => {
+      if (marketFilter !== 'all' && (p.market ?? 'IN') !== marketFilter) {
+        return false;
+      }
       if (visibilityFilter === 'hidden') return p.is_hidden;
       if (visibilityFilter === 'public') return !p.is_hidden;
       return true;
     });
     return normalizedQuery ? base.filter(matchesPortfolio) : base;
-  }, [ungroupedPortfolios, visibilityFilter, normalizedQuery, matchesPortfolio]);
+  }, [ungroupedPortfolios, marketFilter, visibilityFilter, normalizedQuery, matchesPortfolio]);
 
   const allFilteredExpanded =
     filteredGroups.length > 0 &&
@@ -510,6 +519,34 @@ export function AdminPortfoliosTree({
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-3">
           <div
             role="group"
+            aria-label="Filter prompt groups by market"
+            className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
+          >
+            {(
+              [
+                { key: 'all', label: 'All' },
+                { key: 'IN', label: 'IN' },
+                { key: 'US', label: 'US' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={marketFilter === tab.key}
+                onClick={() => setMarketFilter(tab.key)}
+                className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs transition-all sm:min-h-0 ${
+                  marketFilter === tab.key
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-900 dark:text-zinc-50'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            role="group"
             aria-label="Filter prompt groups by visibility"
             className="inline-flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800/80"
           >
@@ -714,6 +751,9 @@ export function AdminPortfoliosTree({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
                               {g.display_title}
+                            </span>
+                            <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700">
+                              {g.market ?? 'IN'}
                             </span>
                             <span
                               className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${

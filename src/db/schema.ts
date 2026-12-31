@@ -55,6 +55,9 @@ export type PromptGroupVisibility = (typeof PROMPT_GROUP_VISIBILITIES)[number];
 export const AMFI_CATEGORIES = ['Large Cap', 'Mid Cap', 'Small Cap'] as const;
 export type AmfiCategory = (typeof AMFI_CATEGORIES)[number];
 
+export const MARKET_CODES = ['IN', 'US'] as const;
+export type MarketCodeDb = (typeof MARKET_CODES)[number];
+
 export const REASONING_TYPES = ['raw', 'summary'] as const;
 export type ReasoningType = (typeof REASONING_TYPES)[number];
 
@@ -93,6 +96,7 @@ export const promptGroups = pgTable(
     canonical_prompt: text('canonical_prompt').notNull(),
     prompt_hash: text('prompt_hash').notNull().unique(),
     universe_label: text('universe_label'),
+    market: text('market').notNull().default('IN'),
     target_stock_count: integer('target_stock_count'),
     polarity: text('polarity', { enum: PROMPT_GROUP_POLARITIES })
       .notNull()
@@ -109,6 +113,7 @@ export const promptGroups = pgTable(
   },
   (table) => [
     index('idx_prompt_groups_universe').on(table.universe_label),
+    index('idx_prompt_groups_market').on(table.market),
     index('idx_prompt_groups_polarity').on(table.polarity),
     index('idx_prompt_groups_visibility').on(table.visibility),
   ]
@@ -130,6 +135,8 @@ export const portfolios = pgTable(
     generation_mode: text('generation_mode', {
       enum: GENERATION_MODES,
     }).notNull(),
+    market: text('market').notNull().default('IN'),
+    currency: text('currency').notNull().default('INR'),
     benchmark_symbol: text('benchmark_symbol').notNull().default('^CRSLDX'),
     created_at: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -154,6 +161,7 @@ export const portfolios = pgTable(
     index('idx_portfolios_model_id').on(table.model_id),
     index('idx_portfolios_t0_date').on(table.t0_price_date),
     index('idx_portfolios_prompt_group_id').on(table.prompt_group_id),
+    index('idx_portfolios_market').on(table.market),
   ]
 );
 
@@ -264,6 +272,7 @@ export const generationJobs = pgTable(
     prompt_group_id: uuid('prompt_group_id').references(() => promptGroups.id, {
       onDelete: 'set null',
     }),
+    market: text('market').notNull().default('IN'),
     prompt_text: text('prompt_text').notNull(),
     model_id: text('model_id').notNull(),
     provider: text('provider').notNull(),
@@ -309,6 +318,7 @@ export const generationJobs = pgTable(
     ),
     index('idx_generation_jobs_heartbeat').on(table.heartbeat_at),
     index('idx_generation_jobs_prompt_group_id').on(table.prompt_group_id),
+    index('idx_generation_jobs_market').on(table.market),
   ]
 );
 
@@ -316,9 +326,13 @@ export const tickerMetadata = pgTable(
   'ticker_metadata',
   {
     symbol: text('symbol').primaryKey(),
+    company_name: text('company_name'),
+    market: text('market').notNull().default('IN'),
+    currency: text('currency').notNull().default('INR'),
     sector: text('sector'),
     industry: text('industry'),
     market_cap_inr: doublePrecision('market_cap_inr'),
+    market_cap_local: doublePrecision('market_cap_local'),
     amfi_category: text('amfi_category', { enum: AMFI_CATEGORIES }),
     amfi_rank: integer('amfi_rank'),
     amfi_period: text('amfi_period'),
@@ -332,6 +346,7 @@ export const tickerMetadata = pgTable(
   (table) => [
     index('idx_ticker_metadata_sector').on(table.sector),
     index('idx_ticker_metadata_amfi_category').on(table.amfi_category),
+    index('idx_ticker_metadata_market').on(table.market),
   ]
 );
 
@@ -340,6 +355,15 @@ export const benchmarkSettings = pgTable('benchmark_settings', {
   large_cap_cutoff_cr: integer('large_cap_cutoff_cr').notNull().default(106300),
   mid_cap_cutoff_cr: integer('mid_cap_cutoff_cr').notNull().default(33500),
   cutoffs_label: text('cutoffs_label').notNull().default('AMFI Jul 2026'),
+  us_large_cap_cutoff_bn: doublePrecision('us_large_cap_cutoff_bn')
+    .notNull()
+    .default(22.7),
+  us_mid_cap_cutoff_bn: doublePrecision('us_mid_cap_cutoff_bn')
+    .notNull()
+    .default(8.0),
+  us_cutoffs_label: text('us_cutoffs_label')
+    .notNull()
+    .default('S&P 1500 Cutoffs'),
   updated_at: timestamp('updated_at', { withTimezone: true })
     .defaultNow()
     .notNull(),

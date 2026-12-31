@@ -16,11 +16,32 @@ const settingsSchema = z
     large_cap_cutoff_cr: z.coerce.number().int().positive().max(10_000_000),
     mid_cap_cutoff_cr: z.coerce.number().int().positive().max(10_000_000),
     cutoffs_label: z.string().trim().min(1).max(80),
+    us_large_cap_cutoff_bn: z.coerce
+      .number()
+      .positive()
+      .max(10_000)
+      .optional(),
+    us_mid_cap_cutoff_bn: z.coerce
+      .number()
+      .positive()
+      .max(10_000)
+      .optional(),
+    us_cutoffs_label: z.string().trim().min(1).max(80).optional(),
   })
   .refine((d) => d.large_cap_cutoff_cr > d.mid_cap_cutoff_cr, {
     message: 'Large Cap cutoff must exceed Mid Cap cutoff.',
     path: ['large_cap_cutoff_cr'],
-  });
+  })
+  .refine(
+    (d) =>
+      d.us_large_cap_cutoff_bn === undefined ||
+      d.us_mid_cap_cutoff_bn === undefined ||
+      d.us_large_cap_cutoff_bn > d.us_mid_cap_cutoff_bn,
+    {
+      message: 'US Large Cap cutoff must exceed US Mid Cap cutoff.',
+      path: ['us_large_cap_cutoff_bn'],
+    }
+  );
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const authError = await requireAdminApiAuth(request);

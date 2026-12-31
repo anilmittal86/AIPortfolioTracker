@@ -13,7 +13,8 @@ import {
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import { normalizeCitedSources, sanitizeMethodologyNotes } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
-import { toNseSymbol } from '@/lib/market-data/yahoo';
+import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
+import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 import {
   findRecentDuplicatePortfolio,
@@ -53,6 +54,7 @@ const lockRequestSchema = z
     model_provider: z.string().trim().min(1),
     web_search_enabled: z.boolean().default(true),
     generation_mode: z.enum(GENERATION_MODES),
+    market: z.enum(SUPPORTED_MARKETS).default('IN'),
     prompt_group_id: z.string().uuid().optional().nullable(),
     initialVisibility: z.enum(PROMPT_GROUP_VISIBILITIES).optional(),
     new_prompt_group: z
@@ -120,7 +122,7 @@ const lockRequestSchema = z
     const seen = new Set<string>();
     const duplicates: string[] = [];
     for (const h of data.holdings) {
-      const sym = toNseSymbol(h.symbol);
+      const sym = normalizeMarketTicker(h.symbol, data.market);
       if (!sym) continue;
       if (seen.has(sym)) {
         if (!duplicates.includes(sym)) duplicates.push(sym);
@@ -132,7 +134,7 @@ const lockRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['holdings'],
-        message: `Duplicate NSE symbols in lock payload: ${duplicates.join(', ')}`,
+        message: `Duplicate ${data.market === 'US' ? 'US' : 'NSE'} symbols in lock payload: ${duplicates.join(', ')}`,
       });
     }
   });
@@ -297,7 +299,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // Non-blocking immediate enrichment for any newly locked tickers missing metadata
     await syncTickerMetadata(
       db,
-      preview.valid_holdings.map((h) => h.yf_ticker)
+      preview.valid_holdings.map((h) => h.yf_ticker),
+      { market: preview.market ?? parsed.data.market }
     ).catch((err) => {
       console.warn(
         JSON.stringify({

@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { formatModelLabel } from '@/lib/format';
+import { getMarketConfig } from '@/lib/markets/registry';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 const HEADER_FILL: ExcelJS.Fill = {
@@ -62,6 +63,9 @@ export async function buildPortfolioWorkbookBuffer(
   detail: PortfolioDetailResponse
 ): Promise<Uint8Array<ArrayBuffer>> {
   const { portfolio, metrics, holdings } = detail;
+  const marketCfg = getMarketConfig(portfolio.market);
+  const currencyCode = portfolio.currency || marketCfg.currency;
+  const benchmarkLabel = `${portfolio.benchmark_name || marketCfg.benchmarkName} (${portfolio.benchmark_symbol || marketCfg.benchmarkSymbol})`;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'AI Portfolio Benchmark';
@@ -107,7 +111,7 @@ export async function buildPortfolioWorkbookBuffer(
     ['Inception Date (T0)', portfolio.t0_price_date],
     ['Prices As Of', metrics.as_of_date ?? portfolio.t0_price_date],
     ['Holdings Count', holdings.length, '#,##0'],
-    ['Initial Notional Capital (INR)', portfolio.initial_capital, PRICE_NUM_FMT],
+    [`Initial Notional Capital (${currencyCode})`, portfolio.initial_capital, PRICE_NUM_FMT],
     ['Verbatim Prompt', sanitizeExcelCellString(portfolio.prompt_text)],
   ];
 
@@ -146,7 +150,7 @@ export async function buildPortfolioWorkbookBuffer(
   const perfHeader = summarySheet.addRow([
     'Horizon',
     'Portfolio Return',
-    'Nifty 500 (^CRSLDX)',
+    benchmarkLabel,
     'Spread',
   ]);
   styleHeaderRow(perfHeader, 4);
@@ -283,8 +287,8 @@ export async function buildPortfolioWorkbookBuffer(
     'Yahoo Ticker',
     'Company',
     'Weight',
-    'Entry Close (INR)',
-    'Latest Close (INR)',
+    `Entry Close (${currencyCode})`,
+    `Latest Close (${currencyCode})`,
     'Units',
     'Stock Return',
     'Contribution',

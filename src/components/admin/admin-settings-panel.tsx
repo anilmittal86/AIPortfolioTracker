@@ -53,7 +53,7 @@ export function AdminSettingsPanel({
               Last EOD sync: {formatTimestampCompact(lastSyncAt)}
             </p>
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Automatic weekday EOD refresh runs at 17:30 IST via Vercel Cron.
+              Automatic weekday EOD refresh runs via Vercel Cron — IN: 17:30 IST · US: 22:00 UTC.
             </p>
           </div>
 

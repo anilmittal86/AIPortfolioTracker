@@ -16,6 +16,10 @@ import {
   returnColorClass,
 } from '@/lib/format';
 import { getModelProviderMeta } from '@/lib/llm/display';
+import {
+  getMarketConfig,
+  type MarketCode,
+} from '@/lib/markets/registry';
 import type {
   ListPortfoliosResult,
   PortfolioSummaryItem,
@@ -27,6 +31,8 @@ import {
 } from '@/lib/prompt-groups/helpers';
 
 type GroupSortOption = 'best_return' | 'most_models' | 'newest';
+type ReturnDisplayMode = 'absolute' | 'benchmark';
+type MarketFilterValue = 'ALL' | MarketCode;
 
 interface DashboardClientProps {
   initialData: ListPortfoliosResult;
@@ -38,7 +44,7 @@ const BENCHMARK_STEPS = [
     step: '01',
     title: 'Prompted',
     description:
-      'Frontier AI models receive identical investment criteria and select NSE equities.',
+      'Frontier AI models receive identical investment criteria and select NSE or US equities.',
   },
   {
     step: '02',
@@ -91,6 +97,9 @@ export function DashboardClient({
   initialData,
   initialDbWarning = null,
 }: DashboardClientProps) {
+  const [marketFilter, setMarketFilter] = useState<MarketFilterValue>('ALL');
+  const [universeFilter, setUniverseFilter] = useState<string>('ALL');
+  const [returnMode, setReturnMode] = useState<ReturnDisplayMode>('absolute');
   const [groupSort, setGroupSort] = useState<GroupSortOption>('most_models');
   const [pendingNavSlug, setPendingNavSlug] = useState<string | null>(null);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
@@ -110,6 +119,48 @@ export function DashboardClient({
     setClientNowMs(Date.now());
   }, []);
 
+  const availableUniversesForMarket = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of data.prompt_groups ?? []) {
+      const gMarket = g.market ?? 'IN';
+      if (marketFilter !== 'ALL' && gMarket !== marketFilter) continue;
+      if (g.universe_label) set.add(g.universe_label);
+    }
+    return Array.from(set).sort();
+  }, [data.prompt_groups, marketFilter]);
+
+  useEffect(() => {
+    if (
+      universeFilter !== 'ALL' &&
+      !availableUniversesForMarket.includes(universeFilter)
+    ) {
+      setUniverseFilter('ALL');
+    }
+  }, [universeFilter, availableUniversesForMarket]);
+
+  const relativeToggleLabel =
+    marketFilter === 'IN'
+      ? 'vs. Nifty 500'
+      : marketFilter === 'US'
+        ? 'vs. S&P 500'
+        : 'vs. Benchmark';
+
+  const pickMetric = (
+    row: PortfolioSummaryItem,
+    window: 'itd' | '3m' | '6m' | '1y'
+  ): number | null => {
+    if (returnMode === 'benchmark') {
+      if (window === 'itd') return row.alphaSinceInceptionPct;
+      if (window === '3m') return row.alpha3mPct;
+      if (window === '6m') return row.alpha6mPct;
+      return row.alpha1yPct;
+    }
+    if (window === 'itd') return row.sinceInceptionPct;
+    if (window === '3m') return row.return3mPct;
+    if (window === '6m') return row.return6mPct;
+    return row.return1yPct;
+  };
+
   const visibleGroups = useMemo(() => {
     const out: Array<{
       group: PromptGroupSummaryItem;
@@ -120,12 +171,26 @@ export function DashboardClient({
     }> = [];
 
     for (const group of data.prompt_groups ?? []) {
+      const gMarket = group.market ?? 'IN';
+      if (marketFilter !== 'ALL' && gMarket !== marketFilter) continue;
+      if (
+        universeFilter !== 'ALL' &&
+        (group.universe_label ?? '') !== universeFilter
+      ) {
+        continue;
+      }
       const rows = group.portfolios;
       if (rows.length === 0) continue;
 
       const sortedRows = [...rows].sort((a, b) => {
-        const av = a.sinceInceptionPct;
-        const bv = b.sinceInceptionPct;
+        const av =
+          returnMode === 'benchmark'
+            ? a.alphaSinceInceptionPct
+            : a.sinceInceptionPct;
+        const bv =
+          returnMode === 'benchmark'
+            ? b.alphaSinceInceptionPct
+            : b.sinceInceptionPct;
         if (av === null && bv === null) {
           if (a.t0_price_date !== b.t0_price_date) {
             return b.t0_price_date.localeCompare(a.t0_price_date);
@@ -142,7 +207,10 @@ export function DashboardClient({
       });
 
       const bestMetric = sortedRows.reduce<number | null>((best, r) => {
-        const v = r.sinceInceptionPct;
+        const v =
+          returnMode === 'benchmark'
+            ? r.alphaSinceInceptionPct
+            : r.sinceInceptionPct;
         if (v === null) return best;
         if (best === null || v > best) return v;
         return best;
@@ -199,7 +267,7 @@ export function DashboardClient({
     });
 
     return out;
-  }, [data.prompt_groups, groupSort]);
+  }, [data.prompt_groups, groupSort, marketFilter, universeFilter, returnMode]);
 
   const allExpanded =
     visibleGroups.length > 0 &&
@@ -271,10 +339,10 @@ export function DashboardClient({
 
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
             A live test of real-world AI capability. Frontier models (ChatGPT,
-            Claude, Gemini) build NSE stock portfolios from identical prompts,
-            lock them at launch-day closing prices, and are tracked forward—zero
-            backtesting, zero post-launch edits. Click any portfolio to inspect
-            its prompt and holdings.
+            Claude, Gemini) build India (NSE) &amp; US equity portfolios from
+            identical prompts, lock them at launch-day closing prices, and are
+            tracked forward—zero backtesting, zero post-launch edits. Click any
+            portfolio to inspect its prompt and holdings.
           </p>
 
           <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -333,7 +401,7 @@ export function DashboardClient({
                     <span className="font-medium text-zinc-900 dark:text-zinc-200">
                       Validation &amp; lock:
                     </span>{' '}
-                    Raw AI outputs are verified against active NSE end-of-day
+                    Raw AI outputs are verified against active NSE/US end-of-day
                     data before locking; any invalid or delisted tickers are
                     dropped and remaining weights normalized to 100%.
                   </li>
@@ -388,45 +456,138 @@ export function DashboardClient({
           </div>
         ) : null}
 
-        {/* Minimal Sort & Collapse Controls */}
+        {/* Two-Tier Quiet Bar Controls */}
         <section
           aria-label="Leaderboard controls"
-          className="mt-5 flex items-center justify-end gap-2 border-b border-zinc-200/80 pb-3 dark:border-zinc-800/80"
+          className="mt-5 space-y-2.5 border-b border-zinc-200/80 pb-3 dark:border-zinc-800/80"
         >
-          <div className="relative">
-            <select
-              aria-label="Sort prompt groups"
-              value={groupSort}
-              onChange={(e) =>
-                setGroupSort(e.target.value as GroupSortOption)
-              }
-              className="h-8 appearance-none rounded-lg border border-transparent bg-transparent pr-6 pl-2 text-base font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-50 dark:focus:border-zinc-700 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
+          {/* Tier 1: Market segmented selector + Universe dropdown */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Filter by market"
+              className="inline-flex h-9 items-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
             >
-              <option value="most_models">Sort: Most Models</option>
-              <option value="best_return">Sort: Best Return</option>
-              <option value="newest">Sort: Newest</option>
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 right-1.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
-            />
+              {(
+                [
+                  { id: 'ALL', label: 'All' },
+                  { id: 'IN', label: 'India' },
+                  { id: 'US', label: 'US' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={marketFilter === opt.id}
+                  onClick={() => setMarketFilter(opt.id)}
+                  className={`inline-flex h-full min-h-[30px] items-center rounded-md px-3 text-xs font-medium transition-colors ${
+                    marketFilter === opt.id
+                      ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {availableUniversesForMarket.length > 0 ? (
+              <div className="relative">
+                <select
+                  aria-label="Filter by universe"
+                  value={universeFilter}
+                  onChange={(e) => setUniverseFilter(e.target.value)}
+                  className={`h-9 appearance-none rounded-lg border bg-white pr-7 pl-3 text-base transition-colors focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:bg-zinc-900 dark:focus:border-zinc-400 dark:focus:ring-zinc-400/15 ${
+                    universeFilter !== 'ALL'
+                      ? 'border-zinc-900 font-medium text-zinc-950 dark:border-zinc-300 dark:text-zinc-50'
+                      : 'border-zinc-200/80 text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <option value="ALL">Universe: All</option>
+                  {availableUniversesForMarket.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
+              </div>
+            ) : null}
           </div>
 
-          {visibleGroups.length > 0 ? (
-            <>
-              <span
-                aria-hidden="true"
-                className="h-3.5 w-px bg-zinc-200 dark:bg-zinc-800"
-              />
+          {/* Tier 2: Return Mode toggle + Sort + Collapse */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Return display mode"
+              className="inline-flex h-8 items-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
+            >
               <button
                 type="button"
-                onClick={toggleAllGroups}
-                className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+                aria-pressed={returnMode === 'absolute'}
+                onClick={() => setReturnMode('absolute')}
+                className={`inline-flex h-full items-center rounded-md px-2.5 text-xs transition-colors ${
+                  returnMode === 'absolute'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
               >
-                {allExpanded ? 'Collapse all' : 'Expand all'}
+                Absolute
               </button>
-            </>
-          ) : null}
+              <button
+                type="button"
+                aria-pressed={returnMode === 'benchmark'}
+                onClick={() => setReturnMode('benchmark')}
+                className={`inline-flex h-full items-center rounded-md px-2.5 text-xs transition-colors ${
+                  returnMode === 'benchmark'
+                    ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                {relativeToggleLabel}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <select
+                  aria-label="Sort prompt groups"
+                  value={groupSort}
+                  onChange={(e) =>
+                    setGroupSort(e.target.value as GroupSortOption)
+                  }
+                  className="h-8 appearance-none rounded-lg border border-transparent bg-transparent pr-6 pl-2 text-base font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/10 focus:outline-none sm:text-xs dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-50 dark:focus:border-zinc-700 dark:focus:bg-zinc-900 dark:focus:ring-zinc-400/15"
+                >
+                  <option value="most_models">Sort: Most Models</option>
+                  <option value="best_return">Sort: Best Return</option>
+                  <option value="newest">Sort: Newest</option>
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-1.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
+              </div>
+
+              {visibleGroups.length > 0 ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-px bg-zinc-200 dark:bg-zinc-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={toggleAllGroups}
+                    className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100"
+                  >
+                    {allExpanded ? 'Collapse all' : 'Expand all'}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
         </section>
 
         {/* Sticky Shared Column Header Bar (Desktop) */}
@@ -449,14 +610,33 @@ export function DashboardClient({
         {/* Grouped Prompt Cards */}
         {visibleGroups.length === 0 ? (
           <div className="mt-3 rounded-xl border border-zinc-200/80 bg-white px-5 py-12 text-center text-xs text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:text-zinc-400 dark:shadow-none">
-            No prompt groups yet.{' '}
-            <Link
-              href="/admin"
-              className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
-            >
-              Add one in Admin
-            </Link>
-            .
+            {marketFilter !== 'ALL' || universeFilter !== 'ALL' ? (
+              <>
+                No published prompt groups match the selected filters.{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMarketFilter('ALL');
+                    setUniverseFilter('ALL');
+                  }}
+                  className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
+                >
+                  Show all markets
+                </button>
+                .
+              </>
+            ) : (
+              <>
+                No prompt groups yet.{' '}
+                <Link
+                  href="/admin"
+                  className="font-medium text-zinc-950 underline underline-offset-4 dark:text-zinc-100"
+                >
+                  Add one in Admin
+                </Link>
+                .
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-2.5 space-y-3">
@@ -466,8 +646,10 @@ export function DashboardClient({
                 const isPromptOpen = openPromptGroupIds.has(group.id);
                 const isBearish = group.polarity === 'bearish_watchlist';
                 const modelCountLabel = `${rows.length} model${rows.length === 1 ? '' : 's'}`;
+                const marketLabel = getMarketConfig(group.market).label;
                 const metaParts = [
                   modelCountLabel,
+                  marketLabel,
                   group.universe_label,
                   group.target_stock_count
                     ? `${group.target_stock_count} stocks`
@@ -565,7 +747,7 @@ export function DashboardClient({
                               p.model_id,
                               p.model_provider
                             );
-                            const metricVal = p.sinceInceptionPct;
+                            const metricVal = pickMetric(p, 'itd');
                             const isNew =
                               clientNowMs !== null &&
                               isLockedRecently(p.created_at, clientNowMs);
@@ -637,10 +819,10 @@ export function DashboardClient({
                               p.model_id,
                               p.model_provider
                             );
-                            const vItd = p.sinceInceptionPct;
-                            const v3m = p.return3mPct;
-                            const v6m = p.return6mPct;
-                            const v1y = p.return1yPct;
+                            const vItd = pickMetric(p, 'itd');
+                            const v3m = pickMetric(p, '3m');
+                            const v6m = pickMetric(p, '6m');
+                            const v1y = pickMetric(p, '1y');
                             const isNew =
                               clientNowMs !== null &&
                               isLockedRecently(p.created_at, clientNowMs);

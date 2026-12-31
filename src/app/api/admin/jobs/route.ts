@@ -13,6 +13,7 @@ import {
   type GenerationJobItem,
 } from '@/lib/jobs/service';
 import { resolveModelAndProvider } from '@/lib/llm/router';
+import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,7 @@ const createJobsSchema = z.object({
     .optional(),
   api_models: z.record(z.string().trim().min(1)).optional(),
   web_search_enabled: z.boolean().default(true),
+  market: z.enum(SUPPORTED_MARKETS).default('IN'),
   prompt_group_id: z.string().uuid().optional().nullable(),
   submission_id: z.string().uuid().optional().nullable(),
   idempotency_key: z.string().trim().min(1).max(120).optional(),
@@ -84,7 +86,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const existingActive = await findActiveDuplicateJob(
         db,
         payload.prompt_text,
-        modelId
+        modelId,
+        payload.market
       );
       if (existingActive) {
         createdOrExisting.push(serializeGenerationJob(existingActive));
@@ -125,6 +128,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           idempotency_key: derivedIdempotencyKey,
           prompt_group_id: payload.prompt_group_id ?? null,
           submission_id: payload.submission_id ?? null,
+          market: payload.market,
           prompt_text: payload.prompt_text,
           model_id: modelId,
           provider,

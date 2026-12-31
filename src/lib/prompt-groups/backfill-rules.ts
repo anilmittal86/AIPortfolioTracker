@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PromptGroupPolarity } from '@/db/schema';
+import type { MarketCode } from '@/lib/markets/registry';
 import { detectRequestedStockCount } from '@/lib/llm/router';
 import {
   cleanGroupDisplayTitle,
@@ -140,10 +141,13 @@ export interface PlannedPromptGroup {
   portfolios: PortfolioForBackfill[];
 }
 
-export function sha256PromptHash(promptText: string): string {
-  return createHash('sha256')
-    .update(normalizePromptForHash(promptText), 'utf8')
-    .digest('hex');
+export function sha256PromptHash(
+  promptText: string,
+  market: MarketCode = 'IN'
+): string {
+  const normalized = normalizePromptForHash(promptText);
+  const input = market === 'IN' ? normalized : `${market}:${normalized}`;
+  return createHash('sha256').update(input, 'utf8').digest('hex');
 }
 
 export function buildPromptGroupBackfillPlan(
