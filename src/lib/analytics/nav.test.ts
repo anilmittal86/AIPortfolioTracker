@@ -195,4 +195,56 @@ describe('Quantitative NAV Accounting Engine', () => {
     expect(benchWindow.return_1y).toBe(metrics.benchmark_1y);
     expect(benchWindow.as_of_date).toBe('2026-12-11');
   });
+
+  it('emits t0Date anchor when first trading bar is after t0Date and guards entry_price <= 0 and first.nav <= 0', () => {
+    const allocated = allocateUnitsAtT0([
+      { symbol: 'TCS', yf_ticker: 'TCS.NS', weight_pct: 100, entry_price: 4000 },
+    ]);
+    const prices = new Map<string, Map<string, number>>([
+      ['TCS.NS', new Map([['2026-01-05', 4400]])],
+      [
+        '^CRSLDX',
+        new Map([
+          ['2026-01-02', 20000],
+          ['2026-01-05', 20400],
+        ]),
+      ],
+    ]);
+    const navRes = computeDailyNavSeries({
+      t0Date: '2026-01-03', // weekend -> tradingDates[0] is 2026-01-05
+      holdings: allocated,
+      benchmarkTicker: '^CRSLDX',
+      pricesByTicker: prices,
+    });
+    expect(navRes.series[0]).toEqual({
+      trade_date: '2026-01-03',
+      nav: 100,
+      benchmark_nav: 100,
+    });
+    expect(navRes.series[1].nav).toBe(110);
+    expect(navRes.series[1].benchmark_nav).toBe(102);
+
+    const metrics = computeHorizonMetrics(navRes.series, '2026-01-03');
+    expect(metrics.return_itd).toBe(10);
+    expect(metrics.benchmark_itd).toBe(2);
+
+    const zeroAnchor = computeHorizonMetrics(
+      [
+        { trade_date: '2026-01-03', nav: 0, benchmark_nav: 0 },
+        { trade_date: '2026-01-05', nav: 105, benchmark_nav: 101 },
+      ],
+      '2026-01-03'
+    );
+    expect(zeroAnchor.return_itd).toBeNull();
+    expect(zeroAnchor.benchmark_itd).toBeNull();
+    expect(zeroAnchor.alpha).toBeNull();
+
+    const zeroEntry = computeHoldingsAnalytics(
+      [{ symbol: 'BAD', yf_ticker: 'BAD.NS', weight_pct: 100, entry_price: 0, units: 10 }],
+      new Map([['BAD.NS', new Map([['2026-01-05', 100]])]]),
+      '2026-01-05'
+    );
+    expect(zeroEntry[0].stock_return_pct).toBe(0);
+    expect(Number.isFinite(zeroEntry[0].stock_return_pct)).toBe(true);
+  });
 });

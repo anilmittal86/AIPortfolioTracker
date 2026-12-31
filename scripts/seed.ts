@@ -1,7 +1,7 @@
 import { config as loadEnv } from 'dotenv';
 import { eq, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import { getDb } from '@/db';
+import { getDb, getSqlClient } from '@/db';
 import {
   BENCHMARK_SEED_SPEC,
   STARTER_EQUITIES,
@@ -507,10 +507,12 @@ if (isCli) {
       console.log(
         `Seeded PostgreSQL: ${res.equities} equities, ${res.benchmarks} benchmark (^CRSLDX), ${res.prices} daily prices, ${res.portfolios} demo portfolios.`
       );
-      process.exit(0);
     })
     .catch((err) => {
       console.error('Seed failed:', err);
-      process.exit(1);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await getSqlClient().end({ timeout: 5 });
     });
 }

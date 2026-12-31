@@ -26,13 +26,9 @@ async function main() {
       db.select().from(generationJobs),
     ]);
 
-    const completedJobs = jobRows.filter(
-      (j) =>
-        j.status === 'completed' ||
-        (Array.isArray(j.search_queries_json) && j.search_queries_json.length > 0) ||
-        Boolean(j.reasoning_trace?.trim()) ||
-        (Array.isArray(j.cited_sources) && j.cited_sources.length > 0)
-    );
+    const MAX_BEFORE_LOCK_MS = 24 * 60 * 60 * 1000;
+    const CLOCK_SKEW_AFTER_LOCK_MS = 5 * 60 * 1000;
+    const completedJobs = jobRows.filter((j) => j.status === 'completed');
 
     let matchedCount = 0;
     let updatedCount = 0;
@@ -47,19 +43,23 @@ async function main() {
 
       const normPrompt = p.prompt_text.trim().toLowerCase().replace(/\s+/g, ' ');
       const normModel = p.model_id.trim().toLowerCase();
+      const lockedMs = p.created_at.getTime();
 
       const match = completedJobs
         .filter((j) => {
           const jPrompt = j.prompt_text.trim().toLowerCase().replace(/\s+/g, ' ');
           const jModel = j.model_id.trim().toLowerCase();
-          return jPrompt === normPrompt && jModel === normModel;
+          if (jPrompt !== normPrompt || jModel !== normModel) return false;
+          const jobFinishedMs = (j.completed_at ?? j.created_at).getTime();
+          if (jobFinishedMs > lockedMs + CLOCK_SKEW_AFTER_LOCK_MS) return false;
+          return Math.abs(lockedMs - jobFinishedMs) <= MAX_BEFORE_LOCK_MS;
         })
         .sort((a, b) => {
           const da = Math.abs(
-            (a.completed_at ?? a.created_at).getTime() - p.created_at.getTime()
+            (a.completed_at ?? a.created_at).getTime() - lockedMs
           );
           const dbMs = Math.abs(
-            (b.completed_at ?? b.created_at).getTime() - p.created_at.getTime()
+            (b.completed_at ?? b.created_at).getTime() - lockedMs
           );
           return da - dbMs;
         })[0];

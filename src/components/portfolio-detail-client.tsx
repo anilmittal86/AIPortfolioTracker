@@ -476,6 +476,8 @@ export function PortfolioDetailClient({
           reasoningType={portfolio.reasoning_type ?? null}
           citedSources={portfolio.cited_sources ?? null}
           searchQueries={portfolio.search_queries ?? null}
+          createdAt={portfolio.created_at}
+          generationMode={portfolio.generation_mode}
         />
 
         {/* Section B — Portfolio Composition */}

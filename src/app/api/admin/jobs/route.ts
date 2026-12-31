@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
@@ -90,14 +91,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         continue;
       }
 
-      const idempotencyKey =
-        uniqueModels.length === 1 ? payload.idempotency_key ?? null : null;
+      const derivedIdempotencyKey = payload.idempotency_key
+        ? (() => {
+            if (uniqueModels.length === 1) return payload.idempotency_key;
+            const raw = `${payload.idempotency_key}:${modelId}`;
+            return raw.length <= 120
+              ? raw
+              : `batch:${createHash('sha256').update(raw).digest('hex')}`;
+          })()
+        : null;
 
-      if (idempotencyKey) {
+      if (derivedIdempotencyKey) {
         const [byKey] = await db
           .select()
           .from(generationJobs)
-          .where(eq(generationJobs.idempotency_key, idempotencyKey))
+          .where(eq(generationJobs.idempotency_key, derivedIdempotencyKey))
           .limit(1);
         if (byKey) {
           createdOrExisting.push(serializeGenerationJob(byKey));
@@ -114,7 +122,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const [inserted] = await db
         .insert(generationJobs)
         .values({
-          idempotency_key: idempotencyKey,
+          idempotency_key: derivedIdempotencyKey,
           prompt_group_id: payload.prompt_group_id ?? null,
           submission_id: payload.submission_id ?? null,
           prompt_text: payload.prompt_text,
@@ -125,7 +133,24 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           status: 'queued',
           progress_stage: 'Queued for worker...',
         })
+        .onConflictDoNothing({ target: generationJobs.idempotency_key })
         .returning();
+
+      if (!inserted && derivedIdempotencyKey) {
+        const [existingOnRace] = await db
+          .select()
+          .from(generationJobs)
+          .where(eq(generationJobs.idempotency_key, derivedIdempotencyKey))
+          .limit(1);
+        if (existingOnRace) {
+          createdOrExisting.push(serializeGenerationJob(existingOnRace));
+          continue;
+        }
+      }
+
+      if (!inserted) {
+        throw new Error(`Failed to enqueue generation job for ${modelId}`);
+      }
 
       const dispatchRes = await dispatchJobToNeonWorker(inserted.id, 'start');
       if (!dispatchRes.ok) {

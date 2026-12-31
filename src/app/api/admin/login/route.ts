@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
+import { isSecureRequest } from '@/lib/auth';
 import {
   ADMIN_SESSION_COOKIE_NAME,
   ADMIN_SESSION_TTL_SECONDS,
@@ -14,14 +15,6 @@ export const dynamic = 'force-dynamic';
 const adminLoginSchema = z.object({
   password: z.string(),
 });
-
-function isSecureRequest(request: NextRequest): boolean {
-  const forwardedProto = request.headers.get('x-forwarded-proto');
-  if (forwardedProto) {
-    return forwardedProto.split(',')[0].trim() === 'https';
-  }
-  return request.nextUrl.protocol === 'https:';
-}
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!isAdminPasswordConfigured()) {

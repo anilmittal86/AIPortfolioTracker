@@ -31,3 +31,8 @@ next-env.d.ts
 # test coverage
 /coverage/
 .neon
+
+# local audit artifacts
+audit-bundle.md
+audit-*.md
+*-audit.txt

@@ -326,4 +326,79 @@ describe('Admin Async Generation Jobs API & Stale Heartbeat Handling', () => {
     expect(remaining.map((r) => r.id)).toEqual([activeRow.id]);
     expect(done2.id).not.toBe(activeRow.id);
   });
+
+  it('forces Stage 1 re-run on MAX_TOKENS retries, rejects retrying queued jobs (409), and assigns per-model batch idempotency keys', async () => {
+    const [queuedJob] = await pgliteState.db
+      .insert(generationJobs)
+      .values({
+        prompt_text: 'Queued job should reject retry.',
+        model_id: 'gemini-4-neon',
+        provider: 'google',
+        api_model: 'gemini-4-neon',
+        status: 'queued',
+      })
+      .returning({ id: generationJobs.id });
+
+    const queuedRetryRes = await retryJob(
+      new NextRequest(
+        `http://localhost:3000/api/admin/jobs/${queuedJob.id}/retry`,
+        { method: 'POST', headers: { cookie: adminCookie } }
+      ),
+      { params: Promise.resolve({ id: queuedJob.id }) }
+    );
+    expect(queuedRetryRes.status).toBe(409);
+
+    const [truncatedJob] = await pgliteState.db
+      .insert(generationJobs)
+      .values({
+        prompt_text: 'Truncated MAX_TOKENS job.',
+        model_id: 'gemini-4-neon',
+        provider: 'google',
+        api_model: 'gemini-4-neon',
+        status: 'failed',
+        error_code: 'MAX_TOKENS',
+        finish_reason: 'MAX_TOKENS',
+        raw_llm_output: '{"title":"Partial truncated',
+      })
+      .returning({ id: generationJobs.id });
+
+    const maxTokensRetryRes = await retryJob(
+      new NextRequest(
+        `http://localhost:3000/api/admin/jobs/${truncatedJob.id}/retry`,
+        { method: 'POST', headers: { cookie: adminCookie } }
+      ),
+      { params: Promise.resolve({ id: truncatedJob.id }) }
+    );
+    expect(maxTokensRetryRes.status).toBe(202);
+    const maxTokensBody = (await maxTokensRetryRes.json()) as {
+      resumedFromRaw: boolean;
+    };
+    expect(maxTokensBody.resumedFromRaw).toBe(false);
+
+    // Multi-model batch idempotency derives distinct per-model keys
+    const batchRes = await createJobs(
+      new NextRequest('http://localhost:3000/api/admin/jobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          cookie: adminCookie,
+        },
+        body: JSON.stringify({
+          prompt_text: 'Select 15 quality large-cap Indian stocks.',
+          models: ['gemini-4-neon', 'openai/gpt-6.3-astra'],
+          idempotency_key: 'batch-key-123',
+        }),
+      })
+    );
+    expect(batchRes.status).toBe(202);
+    const batchRows = await pgliteState.db.select().from(generationJobs);
+    const batchKeys = batchRows
+      .map((r) => r.idempotency_key)
+      .filter((k): k is string => Boolean(k))
+      .sort();
+    expect(batchKeys).toEqual([
+      'batch-key-123:gemini-4-neon',
+      'batch-key-123:openai/gpt-6.3-astra',
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { AdminMetadataSummary } from '@/lib/market-data/metadata';
 
 interface AdminMetadataCardProps {
@@ -24,8 +24,10 @@ export function AdminMetadataCard({
   const [label, setLabel] = useState(
     initialSummary?.settings.cutoffs_label ?? 'AMFI Jul 2026'
   );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [savingCutoffs, setSavingCutoffs] = useState(false);
   const [syncingMeta, setSyncingMeta] = useState(false);
+  const [forceRefreshMeta, setForceRefreshMeta] = useState(false);
   const [amfiFile, setAmfiFile] = useState<File | null>(null);
   const [amfiPeriod, setAmfiPeriod] = useState('');
   const [applySuggestedCutoffs, setApplySuggestedCutoffs] = useState(true);
@@ -82,7 +84,7 @@ export function AdminMetadataCard({
       const res = await fetch('/api/admin/metadata/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: false }),
+        body: JSON.stringify({ force: forceRefreshMeta }),
       });
       if (onUnauthorized?.(res)) return;
       const body = (await res.json().catch(() => ({}))) as {
@@ -102,6 +104,7 @@ export function AdminMetadataCard({
       const freshRes = await fetch('/api/admin/settings/market-cap', {
         cache: 'no-store',
       });
+      if (onUnauthorized?.(freshRes)) return;
       if (freshRes.ok) {
         const fresh = (await freshRes.json()) as AdminMetadataSummary;
         setSummary(fresh);
@@ -134,6 +137,7 @@ export function AdminMetadataCard({
         error?: string;
         uploadedRows?: number;
         matchedSymbolsUpdated?: number;
+        trackedPortfolioMatches?: number;
         amfi_period?: string;
         suggested_large_cap_cutoff_cr?: number | null;
         suggested_mid_cap_cutoff_cr?: number | null;
@@ -153,10 +157,17 @@ export function AdminMetadataCard({
         body.suggested_large_cap_cutoff_cr && body.suggested_mid_cap_cutoff_cr
           ? ` Suggested cutoffs: ≥₹${body.suggested_large_cap_cutoff_cr.toLocaleString('en-IN')} Cr / ≥₹${body.suggested_mid_cap_cutoff_cr.toLocaleString('en-IN')} Cr.`
           : '';
+      const trackedNote =
+        typeof body.trackedPortfolioMatches === 'number'
+          ? ` (${body.trackedPortfolioMatches} matching current holdings)`
+          : '';
       setNotice(
-        `Matched ${body.matchedSymbolsUpdated ?? 0} tracked symbols from ${body.uploadedRows ?? 0} AMFI rows (${body.amfi_period ?? 'AMFI'}).${cutoffNote}`
+        `Saved ${body.uploadedRows ?? 0} AMFI rows${trackedNote} for ${body.amfi_period ?? 'Official List'}.${cutoffNote}`
       );
       setAmfiFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     } catch {
       setError('Network error while uploading AMFI file.');
     } finally {
@@ -188,14 +199,26 @@ export function AdminMetadataCard({
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={syncingMeta}
-          onClick={handleRefreshMetadata}
-          className="min-h-[40px] shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-7 sm:min-h-0 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-700"
-        >
-          {syncingMeta ? 'Refreshing...' : 'Refresh metadata'}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <input
+              type="checkbox"
+              checked={forceRefreshMeta}
+              disabled={syncingMeta}
+              onChange={(e) => setForceRefreshMeta(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-zinc-950 dark:accent-zinc-100"
+            />
+            <span>Force refresh</span>
+          </label>
+          <button
+            type="button"
+            disabled={syncingMeta}
+            onClick={handleRefreshMetadata}
+            className="min-h-[40px] shrink-0 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 sm:h-7 sm:min-h-0 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:shadow-none dark:hover:border-zinc-700"
+          >
+            {syncingMeta ? 'Refreshing...' : 'Refresh metadata'}
+          </button>
+        </div>
       </div>
 
       {notice ? (
@@ -271,6 +294,7 @@ export function AdminMetadataCard({
               AMFI List (.xlsx / .csv)
             </span>
             <input
+              ref={fileInputRef}
               type="file"
               accept=".xlsx,.csv"
               onChange={(e) => setAmfiFile(e.target.files?.[0] ?? null)}

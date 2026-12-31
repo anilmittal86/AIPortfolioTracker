@@ -20,8 +20,10 @@ export default function GlobalError({
             Unable to load view
           </h1>
           <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            {error.message?.trim() ||
-              'An unexpected error occurred while loading this page.'}
+            {process.env.NODE_ENV === 'production'
+              ? 'An unexpected error occurred while loading this page.'
+              : error.message?.trim() ||
+                'An unexpected error occurred while loading this page.'}
           </p>
           <div className="flex flex-wrap items-center gap-4 pt-2">
             <button

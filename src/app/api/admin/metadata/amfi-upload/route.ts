@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import {
+  AmfiUploadValidationError,
   applyAmfiUpload,
   getAdminMetadataSummary,
   parseAmfiUploadBuffer,
@@ -11,6 +12,7 @@ import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' } as const;
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -21,15 +23,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const formData = await request.formData();
     const file = formData.get('file');
     if (!(file instanceof File)) {
-      return NextResponse.json(
-        { error: 'Attach an AMFI .xlsx or .csv file under field "file".' },
-        { status: 400 }
+      throw new AmfiUploadValidationError(
+        'Attach an AMFI .xlsx or .csv file under field "file".'
       );
     }
     if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-      return NextResponse.json(
-        { error: 'File must be non-empty and under 15 MB.' },
-        { status: 400 }
+      throw new AmfiUploadValidationError(
+        'File must be non-empty and under 15 MB.'
       );
     }
 
@@ -41,16 +41,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const buffer = new Uint8Array(await file.arrayBuffer());
     const parsed = await parseAmfiUploadBuffer(buffer, file.name);
     if (parsed.rows.length === 0) {
-      return NextResponse.json(
-        { error: 'No valid Large/Mid/Small Cap NSE rows found in file.' },
-        { status: 400 }
+      throw new AmfiUploadValidationError(
+        'No valid Large/Mid/Small Cap NSE rows found in file.'
       );
     }
 
     const amfiPeriod =
       typeof periodField === 'string' && periodField.trim()
         ? periodField.trim()
-        : (parsed.detected_period ?? 'AMFI');
+        : (parsed.detected_period ?? 'Official List');
 
     const db = getDb();
     const applied = await applyAmfiUpload(db, parsed, {
@@ -60,14 +59,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     revalidatePortfoliosCache();
     const summary = await getAdminMetadataSummary(db);
 
-    return NextResponse.json({
-      ...applied,
-      amfi_period: amfiPeriod,
-      suggested_large_cap_cutoff_cr: parsed.suggested_large_cap_cutoff_cr,
-      suggested_mid_cap_cutoff_cr: parsed.suggested_mid_cap_cutoff_cr,
-      summary,
-    });
+    return NextResponse.json(
+      {
+        ...applied,
+        amfi_period: amfiPeriod,
+        suggested_large_cap_cutoff_cr: parsed.suggested_large_cap_cutoff_cr,
+        suggested_mid_cap_cutoff_cr: parsed.suggested_mid_cap_cutoff_cr,
+        summary,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (err) {
+    const isValidation = err instanceof AmfiUploadValidationError;
     return NextResponse.json(
       {
         error:
@@ -75,7 +78,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             ? err.message
             : 'Failed to process AMFI upload file',
       },
-      { status: 400 }
+      { status: isValidation ? 400 : 500, headers: NO_STORE_HEADERS }
     );
   }
 }

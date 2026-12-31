@@ -6,6 +6,7 @@ import type { CitedSourceItem, ReasoningType } from '@/db/schema';
 import { sanitizeDisplayUrl } from '@/lib/llm/dossier';
 
 export const DOSSIER_ROLLOUT_DATE = '31 Dec 2026';
+const DOSSIER_ROLLOUT_ISO_MS = Date.parse('2026-12-31T00:00:00.000Z');
 
 export interface PortfolioDossierProps {
   methodologyNotes: string[] | null;
@@ -13,6 +14,8 @@ export interface PortfolioDossierProps {
   reasoningType: ReasoningType | null;
   citedSources: CitedSourceItem[] | null;
   searchQueries: string[] | null;
+  createdAt?: string;
+  generationMode?: string;
 }
 
 export function hasDossierContent(props: PortfolioDossierProps): boolean {
@@ -30,6 +33,8 @@ export function PortfolioDossier({
   reasoningType,
   citedSources,
   searchQueries,
+  createdAt,
+  generationMode,
 }: PortfolioDossierProps) {
   const [traceOpen, setTraceOpen] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -55,13 +60,22 @@ export function PortfolioDossier({
     safeSources.length === 0 &&
     queries.length === 0
   ) {
+    const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
+    const isPostRollout =
+      Number.isFinite(createdMs) && createdMs >= DOSSIER_ROLLOUT_ISO_MS;
+    const fallbackMessage =
+      generationMode === 'manual_import'
+        ? 'Manually imported portfolio — no AI reasoning trace recorded.'
+        : isPostRollout
+          ? 'No reasoning trace or web sources were recorded for this portfolio.'
+          : `Selection reasoning traces and consulted source logs are recorded for portfolios locked after ${DOSSIER_ROLLOUT_DATE}.`;
+
     return (
       <p
         data-testid="dossier-legacy-fallback"
         className="mt-4 text-xs text-zinc-500 dark:text-zinc-400"
       >
-        Selection reasoning traces and consulted source logs are recorded for
-        portfolios locked after {DOSSIER_ROLLOUT_DATE}.
+        {fallbackMessage}
       </p>
     );
   }
@@ -93,11 +107,12 @@ export function PortfolioDossier({
 
       <div className="grid grid-cols-1 divide-y divide-zinc-100 lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-zinc-800/80">
         {/* Left column: Methodology + Reasoning Trace + Queries */}
-        <div
-          className={`space-y-4 p-4 sm:p-5 ${
-            safeSources.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
-          }`}
-        >
+        {hasLeftColumn ? (
+          <div
+            className={`space-y-4 p-4 sm:p-5 ${
+              safeSources.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+            }`}
+          >
           {notes.length > 0 ? (
             <div>
               <h3 className="text-xs font-semibold text-zinc-950 dark:text-zinc-100">
@@ -159,9 +174,9 @@ export function PortfolioDossier({
                 Web Search Queries ({queries.length})
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {queries.map((q) => (
+                {queries.map((q, idx) => (
                   <span
-                    key={q}
+                    key={`${idx}-${q}`}
                     className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-zinc-50/80 px-2 py-1 text-[11px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300"
                   >
                     <Search aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-zinc-400" />
@@ -171,17 +186,16 @@ export function PortfolioDossier({
               </div>
             </div>
           ) : null}
-
-          {!hasLeftColumn ? (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              No structured methodology notes were returned for this run.
-            </p>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {/* Right column: Sources Consulted */}
         {safeSources.length > 0 ? (
-          <div className="p-4 sm:p-5 lg:col-span-5">
+          <div
+            className={`p-4 sm:p-5 ${
+              hasLeftColumn ? 'lg:col-span-5' : 'lg:col-span-12'
+            }`}
+          >
             <h3 className="text-xs font-semibold text-zinc-950 dark:text-zinc-100">
               Sources Consulted ({safeSources.length})
             </h3>

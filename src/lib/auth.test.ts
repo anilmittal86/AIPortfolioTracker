@@ -33,19 +33,23 @@ describe('APP_PASSWORD & CRON_SECRET Auth', () => {
     expect(await verifySessionCookie(undefined)).toBe(false);
   });
 
-  it('exempts login, static assets, and cron paths in middleware helper', () => {
+  it('exempts login, static assets, and cron paths in middleware helper without bypassing /api/*.js', () => {
     expect(isPublicMiddlewarePath('/login')).toBe(true);
     expect(isPublicMiddlewarePath('/api/auth/login')).toBe(true);
     expect(isPublicMiddlewarePath('/api/cron/update-nav')).toBe(true);
     expect(isPublicMiddlewarePath('/_next/static/chunk.js')).toBe(true);
+    expect(isPublicMiddlewarePath('/logo.svg')).toBe(true);
     expect(isPublicMiddlewarePath('/')).toBe(false);
     expect(isPublicMiddlewarePath('/api/portfolios')).toBe(false);
+    expect(isPublicMiddlewarePath('/api/foo.js')).toBe(false);
+    expect(isPublicMiddlewarePath('/api/portfolios/test.css')).toBe(false);
   });
 
-  it('validates CRON_SECRET bearer header strictly', () => {
+  it('validates CRON_SECRET bearer header strictly via SHA-256 constant-time digest compare', async () => {
     process.env.CRON_SECRET = 'cron-top-secret';
-    expect(verifyCronBearerAuth('Bearer cron-top-secret')).toBe(true);
-    expect(verifyCronBearerAuth('Bearer wrong-secret')).toBe(false);
-    expect(verifyCronBearerAuth(null)).toBe(false);
+    expect(await verifyCronBearerAuth('Bearer cron-top-secret')).toBe(true);
+    expect(await verifyCronBearerAuth('Bearer wrong-secret')).toBe(false);
+    expect(await verifyCronBearerAuth('Bearer short')).toBe(false);
+    expect(await verifyCronBearerAuth(null)).toBe(false);
   });
 });

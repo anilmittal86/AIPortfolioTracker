@@ -147,7 +147,7 @@ async function runGenerationJobPipeline(
   const abortController = new AbortController();
   let cancelled = false;
 
-  let ttftMs: number | null = job.ttft_ms ?? null;
+  let ttftMs: number | null = startFromSavedRaw ? (job.ttft_ms ?? null) : null;
   let thoughtChunksCount = startFromSavedRaw ? job.thought_chunks_count : 0;
   let outputChars = startFromSavedRaw ? job.output_chars : 0;
   const searchQueries = new Set<string>(
@@ -202,7 +202,16 @@ async function runGenerationJobPipeline(
           actual_web_search_used: actualWebSearchUsed,
           progress_stage: currentProgressStage,
         })
-        .where(eq(generationJobs.id, jobId))
+        .where(
+          and(
+            eq(generationJobs.id, jobId),
+            inArray(generationJobs.status, [
+              'running_llm',
+              'repairing_json',
+              'validating_market',
+            ])
+          )
+        )
         .returning({ cancel_requested: generationJobs.cancel_requested });
 
       if (row?.cancel_requested && !cancelled) {
@@ -401,7 +410,9 @@ async function runGenerationJobPipeline(
         onTelemetry: handleTelemetry,
       });
 
-      rawLlmOutput = repairOut.text;
+      const repairedText = repairOut.text;
+      parsedOutput = parseAndValidateLlmJson(repairedText, maxRationaleWords);
+      rawLlmOutput = repairedText;
       finishReason = repairOut.finishReason ?? finishReason;
       await db
         .update(generationJobs)
@@ -411,8 +422,6 @@ async function runGenerationJobPipeline(
           heartbeat_at: new Date(),
         })
         .where(eq(generationJobs.id, jobId));
-
-      parsedOutput = parseAndValidateLlmJson(rawLlmOutput, maxRationaleWords);
     }
     if (
       Array.isArray(parsedOutput.methodology_notes) &&
@@ -477,7 +486,10 @@ async function runGenerationJobPipeline(
       fetched_bars: [],
     } as unknown as Record<string, unknown>;
 
-    await db
+    // Stop heartbeat before writing terminal job status so it cannot race/overwrite.
+    clearInterval(heartbeatTimer);
+
+    const [completedRow] = await db
       .update(generationJobs)
       .set({
         status: 'completed',
@@ -502,8 +514,29 @@ async function runGenerationJobPipeline(
         error_code: null,
         error_message: null,
       })
-      .where(eq(generationJobs.id, jobId));
+      .where(
+        and(
+          eq(generationJobs.id, jobId),
+          eq(generationJobs.cancel_requested, false)
+        )
+      )
+      .returning({ id: generationJobs.id });
+
+    if (!completedRow) {
+      await db
+        .update(generationJobs)
+        .set({
+          status: 'cancelled',
+          progress_stage: 'Cancelled',
+          heartbeat_at: now,
+          completed_at: now,
+          error_code: 'CANCELLED',
+          error_message: 'Generation cancelled by admin.',
+        })
+        .where(eq(generationJobs.id, jobId));
+    }
   } catch (err) {
+    clearInterval(heartbeatTimer);
     const finalElapsedMs = Math.max(0, Date.now() - pipelineStartMs);
     const now = new Date();
     const wasCancelled =
@@ -604,7 +637,12 @@ export default async function handler(request: Request): Promise<Response> {
       return Response.json({ error: 'Job not found' }, { status: 404 });
     }
 
-    const canResumeRaw = Boolean(existing.raw_llm_output?.trim());
+    const wasTruncated =
+      existing.error_code === 'MAX_TOKENS' ||
+      existing.finish_reason === 'MAX_TOKENS' ||
+      existing.finish_reason === 'length';
+    const canResumeRaw =
+      Boolean(existing.raw_llm_output?.trim()) && !wasTruncated;
     startFromSavedRaw = canResumeRaw;
     const targetStatus = canResumeRaw ? 'repairing_json' : 'running_llm';
     const targetStage = canResumeRaw
@@ -622,6 +660,24 @@ export default async function handler(request: Request): Promise<Response> {
         completed_at: null,
         error_code: null,
         error_message: null,
+        ...(!canResumeRaw
+          ? {
+              ttft_ms: null,
+              elapsed_ms: 0,
+              thought_chunks_count: 0,
+              output_chars: 0,
+              search_queries_count: 0,
+              search_queries_json: [],
+              search_queries: null,
+              actual_web_search_used: null,
+              finish_reason: null,
+              raw_llm_output: null,
+              methodology_notes: null,
+              reasoning_trace: null,
+              reasoning_type: null,
+              cited_sources: null,
+            }
+          : {}),
         attempt_count: sql`${generationJobs.attempt_count} + 1`,
       })
       .where(

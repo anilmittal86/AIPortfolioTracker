@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getDb } from '@/db';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import {
-  UUID_PATTERN,
   deletePromptSubmission,
+  submissionIdSchema,
   updatePromptSubmissionStatus,
   updateSubmissionStatusSchema,
 } from '@/lib/submissions/service';
@@ -19,7 +19,7 @@ export async function PATCH(
   if (authError) return authError;
 
   const { id } = await context.params;
-  if (!UUID_PATTERN.test(id)) {
+  if (!submissionIdSchema.safeParse(id).success) {
     return NextResponse.json(
       { error: 'Invalid submission ID.' },
       { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
@@ -79,7 +79,7 @@ export async function DELETE(
   if (authError) return authError;
 
   const { id } = await context.params;
-  if (!UUID_PATTERN.test(id)) {
+  if (!submissionIdSchema.safeParse(id).success) {
     return NextResponse.json(
       { error: 'Invalid submission ID.' },
       { status: 400, headers: { 'Cache-Control': 'private, no-store' } }

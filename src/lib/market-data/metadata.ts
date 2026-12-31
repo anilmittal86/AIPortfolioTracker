@@ -1,11 +1,10 @@
 import ExcelJS from 'exceljs';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import YahooFinance from 'yahoo-finance2';
 import * as schema from '@/db/schema';
 import {
   benchmarkSettings,
-  nseSymbols,
   portfolioHoldings,
   tickerMetadata,
   type AmfiCategory,
@@ -14,6 +13,8 @@ import {
   DEFAULT_MARKET_CAP_SETTINGS,
   classifyMarketCap,
   classifySector,
+  formatAmfiPeriodLabel,
+  pickMostFrequentAmfiPeriod,
   type MarketCapSettings,
 } from '@/lib/market-data/classification';
 import { toNseSymbol, toYfTicker } from '@/lib/market-data/yahoo';
@@ -22,9 +23,17 @@ type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 export const MARKET_CAP_STALE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const PROFILE_STALE_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+export const PROFILE_RETRY_EMPTY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for missing sector
 export const DEFAULT_QUOTE_BATCH_SIZE = 25;
 export const DEFAULT_PROFILE_CHUNK_SIZE = 3;
 export const DEFAULT_PROFILE_DELAY_MS = 350;
+
+export class AmfiUploadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AmfiUploadValidationError';
+  }
+}
 
 export interface YahooQuoteLike {
   symbol?: string;
@@ -176,7 +185,7 @@ export function computeCoverageStats(
   let unclassifiedCap = 0;
   let withSector = 0;
   let amfiBacked = 0;
-  let latestPeriod: string | null = null;
+  const amfiPeriods: Array<string | null | undefined> = [];
   let latestMcapSync: Date | null = null;
 
   for (const r of rows) {
@@ -189,8 +198,8 @@ export function computeCoverageStats(
     if (classifySector(r) !== 'Unclassified') withSector++;
     if (r.amfi_category) {
       amfiBacked++;
-      if (!latestPeriod && r.amfi_period?.trim()) {
-        latestPeriod = r.amfi_period.trim();
+      if (r.amfi_period?.trim()) {
+        amfiPeriods.push(r.amfi_period);
       }
     }
     if (
@@ -209,7 +218,7 @@ export function computeCoverageStats(
     unclassified_cap_count: unclassifiedCap,
     with_sector_count: withSector,
     amfi_backed_count: amfiBacked,
-    latest_amfi_period: latestPeriod,
+    latest_amfi_period: pickMostFrequentAmfiPeriod(amfiPeriods),
     latest_market_cap_sync: latestMcapSync ? latestMcapSync.toISOString() : null,
   };
 }
@@ -351,15 +360,18 @@ export async function syncTickerMetadata(
     if (force) return true;
     const prev = existingMap.get(sym);
     if (!prev || !prev.profile_updated_at) return true;
-    return now.getTime() - prev.profile_updated_at.getTime() > PROFILE_STALE_MS;
+    const maxAge = prev.sector?.trim()
+      ? PROFILE_STALE_MS
+      : PROFILE_RETRY_EMPTY_MS;
+    return now.getTime() - prev.profile_updated_at.getTime() > maxAge;
   });
 
   const failedSet = new Set<string>();
   let marketCapsUpdated = 0;
   let profilesUpdated = 0;
 
-  // 1. Batched quote() calls for marketCap
-  const mcapUpdates: Array<{ symbol: string; marketCapInr: number }> = [];
+  // 1. Batched quote() calls for marketCap (deduped via Map before upsert)
+  const mcapUpdatesMap = new Map<string, { symbol: string; marketCapInr: number }>();
   for (let i = 0; i < needsMcap.length; i += quoteBatchSize) {
     const batch = needsMcap.slice(i, i + quoteBatchSize);
     let results: YahooQuoteLike[] = [];
@@ -369,23 +381,29 @@ export async function syncTickerMetadata(
       });
       results = Array.isArray(raw) ? raw : raw ? [raw] : [];
     } catch {
-      // Fallback per-symbol so one bad symbol does not drop the whole batch
-      const settled = await Promise.allSettled(
-        batch.map((sym) =>
-          client.quote(sym, {
-            fetchOptions: { signal: AbortSignal.timeout(timeoutMs) },
-          })
-        )
-      );
-      settled.forEach((res, idx) => {
-        if (res.status === 'fulfilled') {
-          const val = res.value;
-          if (Array.isArray(val)) results.push(...val);
-          else if (val) results.push(val);
-        } else {
-          failedSet.add(batch[idx]);
+      // Throttled per-symbol fallback so a 429 never triggers 25 parallel retries
+      for (let j = 0; j < batch.length; j += profileChunkSize) {
+        const sub = batch.slice(j, j + profileChunkSize);
+        const settled = await Promise.allSettled(
+          sub.map((sym) =>
+            client.quote(sym, {
+              fetchOptions: { signal: AbortSignal.timeout(timeoutMs) },
+            })
+          )
+        );
+        settled.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            const val = res.value;
+            if (Array.isArray(val)) results.push(...val);
+            else if (val) results.push(val);
+          } else {
+            failedSet.add(sub[idx]);
+          }
+        });
+        if (j + profileChunkSize < batch.length && chunkDelayMs > 0) {
+          await sleep(chunkDelayMs);
         }
-      });
+      }
     }
 
     const foundInBatch = new Set<string>();
@@ -394,12 +412,17 @@ export async function syncTickerMetadata(
       if (!sym) continue;
       const yfSym = toYfTicker(sym);
       foundInBatch.add(yfSym);
+      const currency = q.currency?.trim().toUpperCase();
+      if (currency && currency !== 'INR') {
+        failedSet.add(yfSym);
+        continue;
+      }
       if (
         typeof q.marketCap === 'number' &&
         Number.isFinite(q.marketCap) &&
         q.marketCap > 0
       ) {
-        mcapUpdates.push({ symbol: yfSym, marketCapInr: q.marketCap });
+        mcapUpdatesMap.set(yfSym, { symbol: yfSym, marketCapInr: q.marketCap });
         const cur = workingRows.get(yfSym);
         if (cur) {
           cur.market_cap_inr = q.marketCap;
@@ -417,6 +440,7 @@ export async function syncTickerMetadata(
     }
   }
 
+  const mcapUpdates = Array.from(mcapUpdatesMap.values());
   if (!dryRun && mcapUpdates.length > 0) {
     for (let i = 0; i < mcapUpdates.length; i += 200) {
       const chunk = mcapUpdates.slice(i, i + 200);
@@ -440,12 +464,11 @@ export async function syncTickerMetadata(
   }
   marketCapsUpdated = mcapUpdates.length;
 
-  // 2. Gentle chunked quoteSummary(assetProfile) calls for sector/industry
-  const profileUpdates: Array<{
-    symbol: string;
-    sector: string | null;
-    industry: string | null;
-  }> = [];
+  // 2. Gentle chunked quoteSummary(assetProfile) calls for sector/industry (deduped via Map)
+  const profileUpdatesMap = new Map<
+    string,
+    { symbol: string; sector: string | null; industry: string | null }
+  >();
 
   for (let i = 0; i < needsProfile.length; i += profileChunkSize) {
     const chunk = needsProfile.slice(i, i + profileChunkSize);
@@ -468,7 +491,7 @@ export async function syncTickerMetadata(
     settled.forEach((res, idx) => {
       const sym = chunk[idx];
       if (res.status === 'fulfilled') {
-        profileUpdates.push(res.value);
+        profileUpdatesMap.set(sym, res.value);
         const cur = workingRows.get(sym);
         if (cur) {
           cur.sector = res.value.sector ?? cur.sector;
@@ -485,6 +508,7 @@ export async function syncTickerMetadata(
     }
   }
 
+  const profileUpdates = Array.from(profileUpdatesMap.values());
   if (!dryRun && profileUpdates.length > 0) {
     for (let i = 0; i < profileUpdates.length; i += 200) {
       const chunk = profileUpdates.slice(i, i + 200);
@@ -633,11 +657,11 @@ function rowsFromGrid(
       /^ticker$/,
     ]);
     const c = findHeaderColumn(norm, [
-      /sebi.*category/,
+      /sebi.*categor/,
       /market cap.*categor/,
-      /^categorization/,
+      /categoriz/,
       /^category$/,
-      /^amfi.*category/,
+      /^amfi.*categor/,
     ]);
     if (s !== -1 && c !== -1) {
       headerIdx = r;
@@ -645,8 +669,9 @@ function rowsFromGrid(
       catCol = c;
       rankCol = findHeaderColumn(norm, [/^sr\.?\s*no/, /^rank$/, /^s\.?\s*no/]);
       mcapCol = findHeaderColumn(norm, [
-        /average market cap/,
-        /avg.*market cap/,
+        /average.*all exchanges/,
+        /average.*market cap/,
+        /avg.*m\.?\s*cap/,
         /market cap.*cr/,
       ]);
       break;
@@ -654,7 +679,7 @@ function rowsFromGrid(
   }
 
   if (headerIdx === -1) {
-    throw new Error(
+    throw new AmfiUploadValidationError(
       'Could not find NSE Symbol and Category columns in the uploaded file.'
     );
   }
@@ -731,7 +756,9 @@ export async function parseAmfiUploadBuffer(
     await wb.xlsx.load(Buffer.from(buffer) as unknown as ExcelJS.Buffer);
     const ws = wb.worksheets[0];
     if (!ws) {
-      throw new Error('Uploaded Excel workbook has no worksheets.');
+      throw new AmfiUploadValidationError(
+        'Uploaded Excel workbook has no worksheets.'
+      );
     }
     const grid: string[][] = [];
     ws.eachRow((row) => {
@@ -739,11 +766,21 @@ export async function parseAmfiUploadBuffer(
       grid.push(
         vals.map((cell) => {
           if (cell === null || cell === undefined) return '';
-          if (typeof cell === 'object' && 'result' in cell) {
-            return String((cell as { result?: unknown }).result ?? '');
-          }
-          if (typeof cell === 'object' && 'text' in cell) {
-            return String((cell as { text?: unknown }).text ?? '');
+          if (typeof cell === 'object') {
+            if ('error' in cell) return '';
+            if ('richText' in cell && Array.isArray((cell as { richText?: unknown[] }).richText)) {
+              return ((cell as { richText: Array<{ text?: unknown }> }).richText)
+                .map((r) => String(r?.text ?? ''))
+                .join('');
+            }
+            if ('result' in cell) {
+              const res = (cell as { result?: unknown }).result;
+              if (res && typeof res === 'object' && 'error' in res) return '';
+              return String(res ?? '');
+            }
+            if ('text' in cell) {
+              return String((cell as { text?: unknown }).text ?? '');
+            }
           }
           return String(cell);
         })
@@ -752,7 +789,9 @@ export async function parseAmfiUploadBuffer(
     return rowsFromGrid(grid, filename);
   }
 
-  throw new Error('Unsupported file format. Upload an .xlsx or .csv file.');
+  throw new AmfiUploadValidationError(
+    'Unsupported file format. Upload an .xlsx or .csv file.'
+  );
 }
 
 export async function applyAmfiUpload(
@@ -762,48 +801,67 @@ export async function applyAmfiUpload(
 ): Promise<{
   uploadedRows: number;
   matchedSymbolsUpdated: number;
+  trackedPortfolioMatches: number;
   cutoffsUpdated: MarketCapSettings | null;
 }> {
-  const period = options.amfiPeriod.trim() || parsed.detected_period || 'AMFI';
+  const periodLabel = formatAmfiPeriodLabel(
+    options.amfiPeriod.trim() || parsed.detected_period
+  );
+  const periodValue = periodLabel.replace(/^AMFI\s+/i, '').trim() || 'Official List';
 
-  // Restrict updates to tracked symbols (existing portfolio_holdings, nse_symbols, or ticker_metadata)
-  const [holdingRows, symRows, metaRows] = await Promise.all([
-    db
-      .selectDistinct({ yf_ticker: portfolioHoldings.yf_ticker })
-      .from(portfolioHoldings),
-    db.select({ yf_ticker: nseSymbols.yf_ticker }).from(nseSymbols),
-    db.select({ symbol: tickerMetadata.symbol }).from(tickerMetadata),
-  ]);
-
-  const trackedSet = new Set<string>([
-    ...holdingRows.map((r) => r.yf_ticker.toUpperCase()),
-    ...symRows.map((r) => r.yf_ticker.toUpperCase()),
-    ...metaRows.map((r) => r.symbol.toUpperCase()),
-  ]);
-
-  const matched = parsed.rows.filter((r) => trackedSet.has(r.yf_ticker));
-
-  for (let i = 0; i < matched.length; i += 200) {
-    const chunk = matched.slice(i, i + 200);
-    await db
-      .insert(tickerMetadata)
-      .values(
-        chunk.map((r) => ({
-          symbol: r.yf_ticker,
-          amfi_category: r.amfi_category,
-          amfi_rank: r.amfi_rank,
-          amfi_period: period,
-        }))
-      )
-      .onConflictDoUpdate({
-        target: tickerMetadata.symbol,
-        set: {
-          amfi_category: sql`excluded.amfi_category`,
-          amfi_rank: sql`excluded.amfi_rank`,
-          amfi_period: sql`excluded.amfi_period`,
-        },
-      });
+  // Dedupe uploaded rows by yf_ticker before batch upsert
+  const uniqueRowsMap = new Map<string, ParsedAmfiRow>();
+  for (const r of parsed.rows) {
+    uniqueRowsMap.set(r.yf_ticker.toUpperCase(), r);
   }
+  const uniqueRows = Array.from(uniqueRowsMap.values());
+
+  const holdingRows = await db
+    .selectDistinct({ yf_ticker: portfolioHoldings.yf_ticker })
+    .from(portfolioHoldings);
+  const holdingSet = new Set(holdingRows.map((r) => r.yf_ticker.toUpperCase()));
+  const trackedPortfolioMatches = uniqueRows.filter((r) =>
+    holdingSet.has(r.yf_ticker.toUpperCase())
+  ).length;
+
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < uniqueRows.length; i += 250) {
+      const chunk = uniqueRows.slice(i, i + 250);
+      await tx
+        .insert(tickerMetadata)
+        .values(
+          chunk.map((r) => ({
+            symbol: r.yf_ticker,
+            amfi_category: r.amfi_category,
+            amfi_rank: r.amfi_rank,
+            amfi_period: periodValue,
+          }))
+        )
+        .onConflictDoUpdate({
+          target: tickerMetadata.symbol,
+          set: {
+            amfi_category: sql`excluded.amfi_category`,
+            amfi_rank: sql`excluded.amfi_rank`,
+            amfi_period: sql`excluded.amfi_period`,
+          },
+        });
+    }
+
+    // Clear stale AMFI categorization on symbols no longer present in the new period list
+    await tx
+      .update(tickerMetadata)
+      .set({
+        amfi_category: null,
+        amfi_rank: null,
+        amfi_period: null,
+      })
+      .where(
+        and(
+          isNotNull(tickerMetadata.amfi_period),
+          ne(tickerMetadata.amfi_period, periodValue)
+        )
+      );
+  });
 
   let cutoffsUpdated: MarketCapSettings | null = null;
   if (
@@ -815,13 +873,14 @@ export async function applyAmfiUpload(
     cutoffsUpdated = await upsertBenchmarkMarketCapSettings(db, {
       large_cap_cutoff_cr: parsed.suggested_large_cap_cutoff_cr,
       mid_cap_cutoff_cr: parsed.suggested_mid_cap_cutoff_cr,
-      cutoffs_label: `AMFI ${period}`,
+      cutoffs_label: formatAmfiPeriodLabel(periodValue),
     });
   }
 
   return {
-    uploadedRows: parsed.rows.length,
-    matchedSymbolsUpdated: matched.length,
+    uploadedRows: uniqueRows.length,
+    matchedSymbolsUpdated: uniqueRows.length,
+    trackedPortfolioMatches,
     cutoffsUpdated,
   };
 }

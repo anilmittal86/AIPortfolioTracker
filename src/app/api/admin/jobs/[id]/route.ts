@@ -9,6 +9,7 @@ import { isActiveJobStatus } from '@/lib/jobs/types';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' } as const;
 const idSchema = z.string().uuid();
 
 export async function DELETE(
@@ -20,7 +21,10 @@ export async function DELETE(
 
   const { id } = await context.params;
   if (!idSchema.safeParse(id).success) {
-    return NextResponse.json({ error: 'Invalid job ID' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid job ID' },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
   }
 
   try {
@@ -32,27 +36,30 @@ export async function DELETE(
       .limit(1);
 
     if (!existing) {
-      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'Job not found' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
 
     if (isActiveJobStatus(existing.status)) {
       return NextResponse.json(
         { error: 'Cancel the active job before deleting it.' },
-        { status: 409 }
+        { status: 409, headers: NO_STORE_HEADERS }
       );
     }
 
     await db.delete(generationJobs).where(eq(generationJobs.id, id));
     return NextResponse.json(
       { deleted: true, id },
-      { headers: { 'Cache-Control': 'private, no-store' } }
+      { headers: NO_STORE_HEADERS }
     );
   } catch (err) {
     return NextResponse.json(
       {
         error: err instanceof Error ? err.message : 'Failed to delete job',
       },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

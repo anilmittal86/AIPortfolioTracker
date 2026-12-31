@@ -55,7 +55,7 @@ export function PortfolioComposition({
   let cumulativeOffset = 0;
   const donutSegments = positiveCapBuckets.map((bucket) => {
     const rawLen = (bucket.weight_pct / 100) * circumference;
-    const dashLen = Math.max(0, rawLen - gapPx);
+    const dashLen = Math.max(1.5, rawLen - gapPx);
     const segment = {
       ...bucket,
       dashArray: `${dashLen.toFixed(2)} ${circumference.toFixed(2)}`,
@@ -140,8 +140,18 @@ export function PortfolioComposition({
                       strokeWidth={isActive ? 22 : 18}
                       strokeDasharray={seg.dashArray}
                       strokeDashoffset={seg.dashOffset}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isActive}
+                      aria-label={`Filter by ${seg.label} (${seg.weight_pct.toFixed(1)}%, ${seg.count} stock${seg.count === 1 ? '' : 's'})`}
                       onClick={() => toggleFilter('cap', seg.label)}
-                      className={`${palette.stroke} cursor-pointer transition-all duration-150 ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleFilter('cap', seg.label);
+                        }
+                      }}
+                      className={`${palette.stroke} cursor-pointer transition-all duration-150 focus:outline-none ${
                         isDimmed ? 'opacity-35' : 'opacity-100'
                       }`}
                     >

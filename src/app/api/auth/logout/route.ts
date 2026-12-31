@@ -1,12 +1,18 @@
-import { NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME } from '@/lib/auth';
+import { NextResponse, type NextRequest } from 'next/server';
+import { SESSION_COOKIE_NAME, isSecureRequest } from '@/lib/auth';
 
-export async function POST(): Promise<NextResponse> {
-  const response = NextResponse.json({ ok: true });
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  const response = NextResponse.json(
+    { ok: true },
+    { headers: { 'Cache-Control': 'private, no-store' } }
+  );
   response.cookies.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: isSecureRequest(request),
     path: '/',
     maxAge: 0,
   });

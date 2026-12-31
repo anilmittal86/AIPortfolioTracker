@@ -15,6 +15,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' } as const;
 const uuidSchema = z.string().uuid();
 
 const patchGroupSchema = z
@@ -75,21 +76,27 @@ export async function PATCH(
     if (!updated) {
       return NextResponse.json(
         { error: 'Prompt group not found' },
-        { status: 404 }
+        { status: 404, headers: NO_STORE_HEADERS }
       );
     }
     revalidatePortfoliosCache();
-    return NextResponse.json({ prompt_group: updated });
+    return NextResponse.json(
+      { prompt_group: updated },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (err) {
     if (err instanceof PromptGroupConflictError) {
-      return NextResponse.json({ error: err.message }, { status: 409 });
+      return NextResponse.json(
+        { error: err.message },
+        { status: 409, headers: NO_STORE_HEADERS }
+      );
     }
     return NextResponse.json(
       {
         error:
           err instanceof Error ? err.message : 'Failed to update prompt group',
       },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

@@ -20,10 +20,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       forceBenchmarkRebackfill: Boolean(body.force_benchmark_rebackfill),
     });
     revalidatePortfoliosCache();
-    return NextResponse.json(result);
+    return NextResponse.json(result, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to refresh EOD prices';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: message },
+      { status: 500, headers: { 'Cache-Control': 'private, no-store' } }
+    );
   }
 }

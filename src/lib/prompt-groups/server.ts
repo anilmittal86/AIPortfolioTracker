@@ -122,22 +122,40 @@ export async function resolveOrCreatePromptGroupForLock(
   const visibility: PromptGroupVisibility =
     params.new_group?.initialVisibility ?? 'hidden';
 
-  const slug = await generateUniqueGroupSlug(executor, displayTitle);
-  const [created] = await executor
-    .insert(promptGroups)
-    .values({
-      slug,
-      display_title: displayTitle,
-      canonical_prompt: canonicalPrompt,
-      prompt_hash: promptHash,
-      universe_label: universeLabel,
-      target_stock_count: targetStockCount,
-      polarity,
-      visibility,
-    })
-    .returning({ id: promptGroups.id });
+  let slug = await generateUniqueGroupSlug(executor, displayTitle);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [created] = await executor
+      .insert(promptGroups)
+      .values({
+        slug,
+        display_title: displayTitle,
+        canonical_prompt: canonicalPrompt,
+        prompt_hash: promptHash,
+        universe_label: universeLabel,
+        target_stock_count: targetStockCount,
+        polarity,
+        visibility,
+      })
+      .onConflictDoNothing()
+      .returning({ id: promptGroups.id });
 
-  return created.id;
+    if (created) {
+      return created.id;
+    }
+
+    const [racedByHash] = await executor
+      .select({ id: promptGroups.id })
+      .from(promptGroups)
+      .where(eq(promptGroups.prompt_hash, promptHash))
+      .limit(1);
+    if (racedByHash) {
+      return racedByHash.id;
+    }
+
+    slug = `${slugifyGroupTitle(displayTitle)}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  throw new Error('Failed to create or resolve prompt group.');
 }
 
 export async function listAdminPromptGroups(
@@ -249,6 +267,8 @@ export async function updatePromptGroupById(
     .set(updateValues)
     .where(eq(promptGroups.id, id))
     .returning();
+
+  if (!updated) return null;
 
   const [countRow] = await db
     .select({ count: sql<number>`count(*)` })

@@ -57,13 +57,19 @@ export async function PATCH(
       );
     }
     revalidatePortfoliosCache(updated.slug);
-    return NextResponse.json({ portfolio: updated });
+    return NextResponse.json(
+      { portfolio: updated },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (err) {
     const message =
       err instanceof Error
         ? err.message
         : 'Failed to reassign portfolio group';
     const status = /not found/i.test(message) ? 404 : 500;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      { error: message },
+      { status, headers: { 'Cache-Control': 'private, no-store' } }
+    );
   }
 }

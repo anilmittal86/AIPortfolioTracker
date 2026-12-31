@@ -1,17 +1,15 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { generationJobs } from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
-import {
-  isActiveJobStatus,
-  serializeGenerationJob,
-} from '@/lib/jobs/service';
+import { serializeGenerationJob } from '@/lib/jobs/service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' } as const;
 const idSchema = z.string().uuid();
 
 export async function POST(
@@ -23,11 +21,61 @@ export async function POST(
 
   const { id } = await context.params;
   if (!idSchema.safeParse(id).success) {
-    return NextResponse.json({ error: 'Invalid job ID' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid job ID' },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
   }
 
   try {
     const db = getDb();
+    const now = new Date();
+
+    const [cancelledQueued] = await db
+      .update(generationJobs)
+      .set({
+        cancel_requested: true,
+        status: 'cancelled',
+        progress_stage: 'Cancelled',
+        completed_at: now,
+        error_code: 'CANCELLED',
+        error_message: 'Generation cancelled by admin.',
+      })
+      .where(and(eq(generationJobs.id, id), eq(generationJobs.status, 'queued')))
+      .returning();
+
+    if (cancelledQueued) {
+      return NextResponse.json(
+        { job: serializeGenerationJob(cancelledQueued) },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const [requestedCancel] = await db
+      .update(generationJobs)
+      .set({
+        cancel_requested: true,
+        progress_stage: 'Cancelling...',
+      })
+      .where(
+        and(
+          eq(generationJobs.id, id),
+          inArray(generationJobs.status, [
+            'running_llm',
+            'repairing_json',
+            'validating_market',
+          ])
+        )
+      )
+      .returning();
+
+    if (requestedCancel) {
+      return NextResponse.json(
+        { job: serializeGenerationJob(requestedCancel) },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
     const [existing] = await db
       .select()
       .from(generationJobs)
@@ -35,45 +83,22 @@ export async function POST(
       .limit(1);
 
     if (!existing) {
-      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'Job not found' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
-
-    if (!isActiveJobStatus(existing.status)) {
-      return NextResponse.json({ job: serializeGenerationJob(existing) });
-    }
-
-    const now = new Date();
-    const isStillQueued = existing.status === 'queued';
-    const [updated] = await db
-      .update(generationJobs)
-      .set(
-        isStillQueued
-          ? {
-              cancel_requested: true,
-              status: 'cancelled',
-              progress_stage: 'Cancelled',
-              completed_at: now,
-              error_code: 'CANCELLED',
-              error_message: 'Generation cancelled by admin.',
-            }
-          : {
-              cancel_requested: true,
-              progress_stage: 'Cancelling...',
-            }
-      )
-      .where(eq(generationJobs.id, id))
-      .returning();
 
     return NextResponse.json(
-      { job: serializeGenerationJob(updated ?? existing) },
-      { headers: { 'Cache-Control': 'private, no-store' } }
+      { job: serializeGenerationJob(existing) },
+      { headers: NO_STORE_HEADERS }
     );
   } catch (err) {
     return NextResponse.json(
       {
         error: err instanceof Error ? err.message : 'Failed to cancel job',
       },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

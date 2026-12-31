@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  if (!verifyCronBearerAuth(request.headers.get('authorization'))) {
+  if (!(await verifyCronBearerAuth(request.headers.get('authorization')))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

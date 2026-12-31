@@ -257,15 +257,24 @@ export function applyAiReplacementsToPreview(
   const existingSet = new Set(
     preview.valid_holdings.map((h) => h.symbol.toUpperCase())
   );
-  const uniqueAdditions = replacements.filter((r) => {
-    const clean = r.symbol.trim().toUpperCase();
-    if (!clean || existingSet.has(clean)) return false;
-    existingSet.add(clean);
-    return true;
-  });
+  const slotCap = Math.max(1, preview.rejected_symbols.length);
+  const uniqueAdditions = replacements
+    .filter((r) => {
+      const clean = r.symbol.trim().toUpperCase();
+      if (!clean || existingSet.has(clean)) return false;
+      existingSet.add(clean);
+      return true;
+    })
+    .slice(0, slotCap);
 
   if (uniqueAdditions.length === 0) {
-    if (additionalRejected.length === 0) return preview;
+    if (
+      additionalRejected.length === 0 ||
+      (preview.requested_count > 0 &&
+        preview.valid_holdings.length >= preview.requested_count)
+    ) {
+      return preview;
+    }
     return rebuildPreviewWithBaseHoldings(
       preview,
       preview.valid_holdings.map((h) => ({
@@ -328,6 +337,11 @@ export function applyAiReplacementsToPreview(
     })),
   ];
 
-  const nextRejected = [...remainingSlots, ...additionalRejected];
+  const nextValidCount = baseHoldings.length;
+  const includeFailedRetries =
+    !(preview.requested_count > 0 && nextValidCount >= preview.requested_count);
+  const nextRejected = includeFailedRetries
+    ? [...remainingSlots, ...additionalRejected]
+    : remainingSlots;
   return rebuildPreviewWithBaseHoldings(preview, baseHoldings, nextRejected);
 }

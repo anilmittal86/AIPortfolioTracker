@@ -75,6 +75,40 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/** Formats an AMFI period label cleanly without duplicating the "AMFI " prefix. */
+export function formatAmfiPeriodLabel(rawPeriod: string | null | undefined): string {
+  const cleaned = (rawPeriod ?? '')
+    .trim()
+    .replace(/^amfi\b[\s:-]*/i, '')
+    .trim();
+  if (!cleaned) return 'AMFI Official List';
+  return `AMFI ${cleaned}`;
+}
+
+/** Picks the most frequent non-empty AMFI period (tie-break newest/lexicographically descending). */
+export function pickMostFrequentAmfiPeriod(
+  periods: ReadonlyArray<string | null | undefined>
+): string | null {
+  const counts = new Map<string, number>();
+  for (const p of periods) {
+    const cleaned = p?.trim();
+    if (!cleaned) continue;
+    counts.set(cleaned, (counts.get(cleaned) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = -1;
+  for (const [period, count] of counts.entries()) {
+    if (
+      count > bestCount ||
+      (count === bestCount && best !== null && period.localeCompare(best) > 0)
+    ) {
+      best = period;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 /**
  * Classification precedence:
  * 1. Official AMFI category (`amfi_category`) when present.
@@ -193,7 +227,7 @@ export function buildPortfolioComposition(
   >();
 
   let amfiBackedCount = 0;
-  let amfiPeriod: string | null = null;
+  const amfiPeriods: Array<string | null | undefined> = [];
   let unclassifiedCapCount = 0;
   let unclassifiedSectorCount = 0;
 
@@ -202,8 +236,8 @@ export function buildPortfolioComposition(
     const isAmfi = isValidAmfiCategory(h.amfi_category);
     if (isAmfi) {
       amfiBackedCount++;
-      if (!amfiPeriod && h.amfi_period?.trim()) {
-        amfiPeriod = h.amfi_period.trim();
+      if (h.amfi_period?.trim()) {
+        amfiPeriods.push(h.amfi_period);
       }
     }
 
@@ -252,11 +286,15 @@ export function buildPortfolioComposition(
       return a.label.localeCompare(b.label);
     });
 
+  const amfiPeriod = pickMostFrequentAmfiPeriod(amfiPeriods);
+  const amfiLabel = amfiPeriod
+    ? formatAmfiPeriodLabel(amfiPeriod)
+    : 'AMFI Official List';
   const classificationLabel =
-    amfiBackedCount > 0 && amfiBackedCount === holdings.length && amfiPeriod
-      ? `AMFI ${amfiPeriod}`
-      : amfiBackedCount > 0 && amfiPeriod
-        ? `AMFI ${amfiPeriod} + ${settings.cutoffs_label} fallback`
+    amfiBackedCount > 0 && amfiBackedCount === holdings.length
+      ? amfiLabel
+      : amfiBackedCount > 0
+        ? `${amfiLabel} + ${settings.cutoffs_label} fallback`
         : settings.cutoffs_label;
 
   return {

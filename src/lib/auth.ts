@@ -1,5 +1,15 @@
+import type { NextRequest } from 'next/server';
+
 export const SESSION_COOKIE_NAME = 'ai_bench_session';
 const SESSION_PAYLOAD = 'ai_bench_authenticated_v1';
+
+export function isSecureRequest(request: NextRequest): boolean {
+  const forwardedProto = request.headers.get('x-forwarded-proto');
+  if (forwardedProto) {
+    return forwardedProto.split(',')[0].trim() === 'https';
+  }
+  return request.nextUrl.protocol === 'https:';
+}
 
 export function getConfiguredAppPassword(): string | null {
   const pwd = process.env.APP_PASSWORD?.trim();
@@ -14,6 +24,15 @@ function toHex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
 }
 
 function timingSafeEqualString(a: string, b: string): boolean {
@@ -73,17 +92,30 @@ export function isPublicMiddlewarePath(pathname: string): boolean {
   ) {
     return true;
   }
-  // Static asset extensions
-  if (/\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff2?)$/i.test(pathname)) {
+  // Static asset extensions (never bypass /api/* routes)
+  if (
+    !pathname.startsWith('/api/') &&
+    /\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff2?)$/i.test(pathname)
+  ) {
     return true;
   }
   return false;
 }
 
-export function verifyCronBearerAuth(authHeader: string | null): boolean {
+export async function verifyCronBearerAuth(
+  authHeader: string | null
+): Promise<boolean> {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return false;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const token = authHeader.slice('Bearer '.length).trim();
-  return timingSafeEqualString(token, secret);
+  const enc = new TextEncoder();
+  const [expectedDigest, providedDigest] = await Promise.all([
+    globalThis.crypto.subtle.digest('SHA-256', enc.encode(secret)),
+    globalThis.crypto.subtle.digest('SHA-256', enc.encode(token)),
+  ]);
+  return timingSafeEqualBytes(
+    new Uint8Array(expectedDigest),
+    new Uint8Array(providedDigest)
+  );
 }

@@ -287,6 +287,14 @@ export function computeDailyNavSeries(params: {
   const series: NavHistoryPoint[] = [];
   const carryForwardEvents: CarryForwardEvent[] = [];
 
+  if (tradingDates[0] > t0Date) {
+    series.push({
+      trade_date: t0Date,
+      nav: 100,
+      benchmark_nav: 100,
+    });
+  }
+
   for (const tradeDate of tradingDates) {
     let dayCapital = 0;
 
@@ -410,11 +418,12 @@ export function computeHorizonMetrics(
     return roundTo(((latestVal / anchorVal) - 1) * 100, 2);
   };
 
-  const itd = roundTo(((latest.nav / first.nav) - 1) * 100, 2);
-  const benchItd = roundTo(
-    ((latest.benchmark_nav / first.benchmark_nav) - 1) * 100,
-    2
-  );
+  const itd =
+    first.nav > 0 ? roundTo(((latest.nav / first.nav) - 1) * 100, 2) : null;
+  const benchItd =
+    first.benchmark_nav > 0
+      ? roundTo(((latest.benchmark_nav / first.benchmark_nav) - 1) * 100, 2)
+      : null;
 
   return {
     return_1m: horizonReturn(HORIZON_WINDOWS['1M'], (p) => p.nav),
@@ -427,7 +436,8 @@ export function computeHorizonMetrics(
     benchmark_6m: horizonReturn(HORIZON_WINDOWS['6M'], (p) => p.benchmark_nav),
     benchmark_1y: horizonReturn(HORIZON_WINDOWS['1Y'], (p) => p.benchmark_nav),
     benchmark_itd: benchItd,
-    alpha: roundTo(itd - benchItd, 2),
+    alpha:
+      itd !== null && benchItd !== null ? roundTo(itd - benchItd, 2) : null,
     max_drawdown: computeMaxDrawdown(sorted),
     elapsed_days: elapsedDays,
     as_of_date: latest.trade_date,
@@ -640,10 +650,10 @@ export function computeHoldingsAnalytics(
       }
     }
 
-    const stockReturnPct = roundTo(
-      ((latestPrice / h.entry_price) - 1) * 100,
-      2
-    );
+    const stockReturnPct =
+      Number.isFinite(h.entry_price) && h.entry_price > 0
+        ? roundTo(((latestPrice / h.entry_price) - 1) * 100, 2)
+        : 0;
     const entryVal = h.units * h.entry_price;
     const latestVal = h.units * latestPrice;
     const contributionPct =

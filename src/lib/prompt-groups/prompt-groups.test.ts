@@ -24,6 +24,7 @@ import {
 import {
   cleanGroupDisplayTitle,
   computeGroupDateStats,
+  inferUniverseLabel,
   normalizePromptForHash,
 } from './helpers';
 import { resolveOrCreatePromptGroupForLock } from './server';
@@ -185,6 +186,16 @@ describe('Prompt Groups, Model Display Normalization & Benchmark Alpha', () => {
     );
     expect(getModelProviderMeta('amazon/ergo-1.0', 'openrouter').label).toBe(
       'Amazon'
+    );
+    expect(getModelProviderMeta('amazon/ergo-1.0', 'openrouter').dotClass).toContain(
+      'teal'
+    );
+    expect(formatDisplayModelName('deepseek-v4-1214')).toBe('DeepSeek V4 1214');
+    expect(inferUniverseLabel('Pick 20 Nifty Microcap 250 stocks')).toBe(
+      'Nifty Microcap 250'
+    );
+    expect(inferUniverseLabel('Select 10 Nifty Next 50 leaders')).toBe(
+      'Nifty Next 50'
     );
   });
 

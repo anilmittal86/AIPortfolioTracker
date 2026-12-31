@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { PortfolioDetailClient } from '@/components/portfolio-detail-client';
 import { getDb } from '@/db';
 import { isAdminRequestAuthenticated } from '@/lib/auth/admin';
-import { getCachedPortfolioDetail } from '@/lib/portfolios/cached';
+import { getCachedPortfolioDetailWithFallback } from '@/lib/portfolios/cached';
 import { getPortfolioDetail } from '@/lib/portfolios/service';
 
 export const dynamic = 'force-dynamic';
@@ -20,11 +20,11 @@ export default async function PortfolioDetailPage({
       <main className="mx-auto max-w-5xl px-6 py-12">
         <Link
           href="/"
-          className="text-xs text-[#6B7280] hover:text-[#111111]"
+          className="text-xs text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50"
         >
           ← Back to comparison
         </Link>
-        <p className="mt-6 text-sm text-[#6B7280]">
+        <p className="mt-6 text-sm text-zinc-500 dark:text-zinc-400">
           DATABASE_URL is not configured.
         </p>
       </main>
@@ -34,7 +34,7 @@ export default async function PortfolioDetailPage({
   const isAdmin = await isAdminRequestAuthenticated();
   const detail = isAdmin
     ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
-    : await getCachedPortfolioDetail(slug);
+    : await getCachedPortfolioDetailWithFallback(slug);
   if (!detail) {
     notFound();
   }

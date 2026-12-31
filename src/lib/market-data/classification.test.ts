@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MARKET_CAP_SETTINGS,
@@ -5,7 +6,10 @@ import {
   classifyMarketCap,
   classifySector,
   computeCurrentDriftedWeights,
+  formatAmfiPeriodLabel,
+  pickMostFrequentAmfiPeriod,
 } from './classification';
+import { parseAmfiUploadBuffer } from './metadata';
 
 describe('market-cap classification & drifted weights', () => {
   it('enforces AMFI override > dynamic market_cap_inr vs DB cutoffs > Unclassified', () => {
@@ -124,5 +128,47 @@ describe('market-cap classification & drifted weights', () => {
       weight_pct: 100,
       count: 2,
     });
+  });
+
+  it('normalizes AMFI period labels without double prefix and parses AMFI Excel headers including richText and formula errors', async () => {
+    expect(formatAmfiPeriodLabel('AMFI Jul-Dec 2026')).toBe('AMFI Jul-Dec 2026');
+    expect(formatAmfiPeriodLabel('Jul-Dec 2026')).toBe('AMFI Jul-Dec 2026');
+    expect(formatAmfiPeriodLabel('AMFI')).toBe('AMFI Official List');
+    expect(formatAmfiPeriodLabel('')).toBe('AMFI Official List');
+    expect(
+      pickMostFrequentAmfiPeriod(['Jan-Jun 2026', 'Jul-Dec 2026', 'Jul-Dec 2026'])
+    ).toBe('Jul-Dec 2026');
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('AMFI');
+    ws.addRow(['AMFI Semi-Annual Categorization']);
+    ws.addRow([
+      'Sr. No.',
+      'NSE Symbol',
+      'Average of All Exchanges (Rs. Cr.)',
+      'SEBI Categorization',
+    ]);
+    ws.addRow([
+      1,
+      { richText: [{ text: 'HDFC' }, { text: 'BANK' }] },
+      1250000,
+      'Large Cap',
+    ]);
+    ws.addRow([2, 'CDSL', 25000, 'Small Cap']);
+    ws.addRow([3, 'BADERR', { error: '#N/A' }, 'Mid Cap']);
+    const buf = new Uint8Array(await wb.xlsx.writeBuffer());
+
+    const parsed = await parseAmfiUploadBuffer(buf, 'amfi_jul_dec_2026.xlsx');
+    expect(parsed.rows).toHaveLength(3);
+    expect(parsed.rows[0]).toMatchObject({
+      symbol: 'HDFCBANK',
+      amfi_category: 'Large Cap',
+      avg_mcap_cr: 1250000,
+    });
+    expect(parsed.rows[2]).toMatchObject({
+      symbol: 'BADERR',
+      avg_mcap_cr: null,
+    });
+    expect(parsed.suggested_large_cap_cutoff_cr).toBe(1250000);
   });
 });

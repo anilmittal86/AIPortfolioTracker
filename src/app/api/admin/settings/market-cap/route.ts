@@ -72,7 +72,9 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     await upsertBenchmarkMarketCapSettings(db, parsed.data);
     revalidatePortfoliosCache();
     const summary = await getAdminMetadataSummary(db);
-    return NextResponse.json(summary);
+    return NextResponse.json(summary, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch (err) {
     return NextResponse.json(
       {
@@ -81,7 +83,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
             ? err.message
             : 'Failed to update market-cap settings',
       },
-      { status: 500 }
+      { status: 500, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 }

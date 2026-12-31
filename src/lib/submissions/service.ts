@@ -14,8 +14,7 @@ export const SUBMISSION_RATE_LIMIT_MAX = 3;
 export const SUBMISSION_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 export const SUBMISSION_PENDING_QUEUE_LIMIT = 100;
 
-export const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const submissionIdSchema = z.string().uuid();
 
 export const publicSubmissionSchema = z.object({
   prompt_text: z
@@ -59,13 +58,18 @@ export type CreateSubmissionOutcome =
   | { ok: false; status: 429 | 503; error: string };
 
 export function extractClientIp(headers: Headers): string {
+  const vercelForwarded = headers.get('x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
   const forwarded = headers.get('x-forwarded-for');
   if (forwarded) {
     const first = forwarded.split(',')[0]?.trim();
     if (first) return first;
   }
-  const realIp = headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
   return 'unknown';
 }
 

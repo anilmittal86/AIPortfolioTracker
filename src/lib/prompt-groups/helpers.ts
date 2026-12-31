@@ -3,7 +3,9 @@ import type { PromptGroupPolarity } from '@/db/schema';
 export const CANONICAL_UNIVERSE_LABELS = [
   'Nifty 500',
   'Nifty Smallcap 250',
+  'Nifty Microcap 250',
   'Nifty Midcap 150',
+  'Nifty Next 50',
   'Nifty 100',
   'Multi-Cap',
 ] as const;
@@ -30,11 +32,17 @@ export function inferUniverseLabel(
   title?: string | null
 ): string | null {
   const combined = `${title ?? ''} ${promptText}`.toLowerCase();
+  if (/micro\s*cap\s*250|microcap/i.test(combined)) {
+    return 'Nifty Microcap 250';
+  }
   if (/small\s*cap\s*250|small\s*case\s*250|smallcap/i.test(combined)) {
     return 'Nifty Smallcap 250';
   }
   if (/mid\s*cap\s*150|midcap/i.test(combined)) {
     return 'Nifty Midcap 150';
+  }
+  if (/nifty\s*next\s*50/i.test(combined)) {
+    return 'Nifty Next 50';
   }
   if (/nifty\s*100/i.test(combined)) {
     return 'Nifty 100';

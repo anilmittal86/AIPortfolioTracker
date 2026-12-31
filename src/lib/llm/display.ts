@@ -44,8 +44,8 @@ export function formatDisplayModelName(modelId: string): string {
     const tok = rawTokens[i];
     const nextTok = rawTokens[i + 1];
 
-    // Join adjacent numeric version segments: e.g. 5-2 -> 5.2, 4-5 -> 4.5
-    if (/^\d+$/.test(tok) && nextTok && /^\d+$/.test(nextTok)) {
+    // Join adjacent 1-2 digit version segments only (e.g. 5-2 -> 5.2, not 4-1214 -> 4.1214)
+    if (/^\d{1,2}$/.test(tok) && nextTok && /^\d{1,2}$/.test(nextTok)) {
       formattedTokens.push(`${tok}.${nextTok}`);
       i++;
       continue;
@@ -124,7 +124,7 @@ export function getModelProviderMeta(
     return {
       key: 'amazon',
       label: 'Amazon',
-      dotClass: 'bg-orange-500 dark:bg-orange-400',
+      dotClass: 'bg-teal-600 dark:bg-teal-400',
     };
   }
   if (lowerId.includes('grok') || lowerId.startsWith('x-ai/')) {

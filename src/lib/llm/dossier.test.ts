@@ -55,6 +55,18 @@ describe('LLM dossier parsing, fallback UI, and admin auth guards', () => {
       reasoningTrace: null,
       reasoningType: null,
     });
+
+    // Preserves paragraph boundaries across distinct index blocks while joining chunks within the same block
+    expect(
+      parseOpenRouterReasoningDetails([
+        { type: 'reasoning.summary', index: 0, summary: 'Step 1: ' },
+        { type: 'reasoning.summary', index: 0, summary: 'screened ROE.' },
+        { type: 'reasoning.summary', index: 1, summary: 'Step 2: verified debt ratios.' },
+      ])
+    ).toEqual({
+      reasoningTrace: 'Step 1: screened ROE.\n\nStep 2: verified debt ratios.',
+      reasoningType: 'summary',
+    });
   });
 
   it('extracts OpenRouter url_citation annotations including uncited:true and deduplicates URLs upgrading cited status', () => {
@@ -166,10 +178,17 @@ describe('LLM dossier parsing, fallback UI, and admin auth guards', () => {
       webSearchQueries: ['nifty 500', 'nifty 500'],
       groundingChunks: [
         { web: { uri: 'https://www.bseindia.com/', title: 'BSE' } },
+        {
+          web: {
+            uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ_FAKE',
+            title: 'screener.in',
+          },
+        },
       ],
     });
     expect(extracted.queries).toEqual(['nifty 500']);
-    expect(extracted.sources).toHaveLength(1);
+    expect(extracted.sources).toHaveLength(2);
+    expect(extracted.sources[1].domain).toBe('screener.in');
   });
 
   it('captures OpenRouter streaming reasoning_details and annotations cleanly', async () => {
@@ -221,21 +240,72 @@ describe('LLM dossier parsing, fallback UI, and admin auth guards', () => {
     ]);
   });
 
-  it('renders a compact 1-line fallback note for legacy portfolios lacking dossier data', () => {
-    const html = renderToStaticMarkup(
+  it('renders accurate fallback copy for legacy, post-rollout, and manual imports plus full-width sources when no left column exists', () => {
+    const legacyHtml = renderToStaticMarkup(
       React.createElement(PortfolioDossier, {
         methodologyNotes: null,
         reasoningTrace: null,
         reasoningType: null,
         citedSources: null,
         searchQueries: null,
+        createdAt: '2026-12-20T10:00:00.000Z',
+        generationMode: 'api_web_search',
       })
     );
-    expect(html).toContain('dossier-legacy-fallback');
-    expect(html).toContain(
+    expect(legacyHtml).toContain('dossier-legacy-fallback');
+    expect(legacyHtml).toContain(
       `Selection reasoning traces and consulted source logs are recorded for portfolios locked after ${DOSSIER_ROLLOUT_DATE}.`
     );
-    expect(html).not.toContain('<section');
+    expect(legacyHtml).not.toContain('<section');
+
+    const postRolloutHtml = renderToStaticMarkup(
+      React.createElement(PortfolioDossier, {
+        methodologyNotes: null,
+        reasoningTrace: null,
+        reasoningType: null,
+        citedSources: null,
+        searchQueries: null,
+        createdAt: '2027-01-05T10:00:00.000Z',
+        generationMode: 'api_web_search',
+      })
+    );
+    expect(postRolloutHtml).toContain(
+      'No reasoning trace or web sources were recorded for this portfolio.'
+    );
+
+    const manualHtml = renderToStaticMarkup(
+      React.createElement(PortfolioDossier, {
+        methodologyNotes: null,
+        reasoningTrace: null,
+        reasoningType: null,
+        citedSources: null,
+        searchQueries: null,
+        createdAt: '2027-01-05T10:00:00.000Z',
+        generationMode: 'manual_import',
+      })
+    );
+    expect(manualHtml).toContain(
+      'Manually imported portfolio — no AI reasoning trace recorded.'
+    );
+
+    const sourcesOnlyHtml = renderToStaticMarkup(
+      React.createElement(PortfolioDossier, {
+        methodologyNotes: null,
+        reasoningTrace: null,
+        reasoningType: null,
+        citedSources: [
+          {
+            url: 'https://www.screener.in/company/TCS',
+            title: 'TCS',
+            domain: 'screener.in',
+            cited: true,
+          },
+        ],
+        searchQueries: null,
+      })
+    );
+    expect(sourcesOnlyHtml).toContain('lg:col-span-12');
+    expect(sourcesOnlyHtml).not.toContain('lg:col-span-7');
   });
 
   it('returns 401 on new admin metadata & settings API routes when unauthenticated', async () => {

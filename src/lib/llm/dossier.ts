@@ -109,30 +109,53 @@ export function parseOpenRouterReasoningDetails(
     return { reasoningTrace: null, reasoningType: null };
   }
 
-  const rawParts: string[] = [];
-  const summaryParts: string[] = [];
+  const rawBlocks = new Map<string, string[]>();
+  const rawOrder: string[] = [];
+  const summaryBlocks = new Map<string, string[]>();
+  const summaryOrder: string[] = [];
 
   for (const block of details) {
     if (!block || typeof block !== 'object') continue;
     if (block.type === 'reasoning.encrypted') {
       continue;
     }
+    const key =
+      typeof block.index === 'number'
+        ? `idx:${block.index}`
+        : typeof block.id === 'string' && block.id.trim()
+          ? `id:${block.id.trim()}`
+          : 'default';
+
     if (block.type === 'reasoning.text' && typeof block.text === 'string') {
-      rawParts.push(block.text);
+      if (!rawBlocks.has(key)) {
+        rawBlocks.set(key, []);
+        rawOrder.push(key);
+      }
+      rawBlocks.get(key)!.push(block.text);
     } else if (
       block.type === 'reasoning.summary' &&
       typeof block.summary === 'string'
     ) {
-      summaryParts.push(block.summary);
+      if (!summaryBlocks.has(key)) {
+        summaryBlocks.set(key, []);
+        summaryOrder.push(key);
+      }
+      summaryBlocks.get(key)!.push(block.summary);
     }
   }
 
-  const rawJoined = rawParts.join('').trim();
+  const rawJoined = rawOrder
+    .map((k) => rawBlocks.get(k)!.join('').trim())
+    .filter(Boolean)
+    .join('\n\n');
   if (rawJoined.length > 0) {
     return { reasoningTrace: rawJoined, reasoningType: 'raw' };
   }
 
-  const summaryJoined = summaryParts.join('').trim();
+  const summaryJoined = summaryOrder
+    .map((k) => summaryBlocks.get(k)!.join('').trim())
+    .filter(Boolean)
+    .join('\n\n');
   if (summaryJoined.length > 0) {
     return { reasoningTrace: summaryJoined, reasoningType: 'summary' };
   }
@@ -205,6 +228,20 @@ export interface GoogleGroundingMetadataLike {
   searchEntryPoint?: unknown;
 }
 
+function looksLikeHostname(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/\/.*$/, '');
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(cleaned) && !cleaned.includes(' ')) {
+    return cleaned;
+  }
+  return undefined;
+}
+
 export function extractGoogleGroundingSources(
   gm: GoogleGroundingMetadataLike | null | undefined
 ): { sources: CitedSourceItem[]; queries: string[] } {
@@ -222,10 +259,17 @@ export function extractGoogleGroundingSources(
   if (Array.isArray(gm.groundingChunks)) {
     for (const chunk of gm.groundingChunks) {
       if (chunk?.web?.uri) {
+        const uriDomain = extractDomainFromUrl(chunk.web.uri);
+        const explicitDomain = chunk.web.domain?.trim() || undefined;
+        const resolvedDomain =
+          explicitDomain ??
+          (uriDomain === 'vertexaisearch.cloud.google.com'
+            ? looksLikeHostname(chunk.web.title)
+            : undefined);
         rawSources.push({
           url: chunk.web.uri,
           title: chunk.web.title,
-          domain: chunk.web.domain,
+          domain: resolvedDomain,
           cited: true,
         });
       }

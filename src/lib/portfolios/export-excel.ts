@@ -228,8 +228,10 @@ export async function buildPortfolioWorkbookBuffer(
       'Symbol',
       'Original Weight',
       'Reason',
+      '',
     ]);
-    styleHeaderRow(rejHeader, 3);
+    summarySheet.mergeCells(rejHeader.number, 3, rejHeader.number, 4);
+    styleHeaderRow(rejHeader, 4);
     rejHeader.getCell(2).alignment = {
       horizontal: 'right',
       vertical: 'middle',
@@ -251,7 +253,7 @@ export async function buildPortfolioWorkbookBuffer(
       }
       for (let c = 1; c <= 4; c++) {
         row.getCell(c).border = HAIRLINE_BORDER;
-        if (c <= 3 && idx % 2 === 1) row.getCell(c).fill = SUBTLE_FILL;
+        if (idx % 2 === 1) row.getCell(c).fill = SUBTLE_FILL;
       }
     });
   }
