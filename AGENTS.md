@@ -68,10 +68,10 @@ Build an ultra-minimalist, personal-use web dashboard deployed on Vercel that be
 - `sync_logs`: `id (serial PK)`, `started_at (timestamp)`, `finished_at (timestamp)`, `tickers_requested (int)`, `tickers_failed_json (jsonb)`, `status (text)`
 
 ## 6. Mandatory Execution & Handoff Protocol
-- Work strictly phase-by-phase as tracked in `PROGRESS.md`.
-- After completing each phase:
+- Work cleanly and verify changes before committing.
+- After completing each logical change:
   1. Run `npm run typecheck`, `npm run lint`, and `npm test`.
-  2. Update `PROGRESS.md` with completed items, created/modified files, test output summary, and the next concrete step.
-  3. Create a clean local `git commit` with a descriptive message.
-- Do not advance to Phase N+1 while Phase N tests, lint, or typechecks fail.
+  2. Create a clean local `git commit` with a descriptive message.
+- Do not advance to the next step while tests, lint, or typechecks fail.
+- Do not create or maintain a `PROGRESS.md` file.
 - Do not modify `AGENTS.md` without explicit user approval.
