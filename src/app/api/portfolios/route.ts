@@ -31,7 +31,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         });
     const dur = (performance.now() - t0).toFixed(1);
     return NextResponse.json(data, {
-      headers: { 'Server-Timing': `app;dur=${dur}` },
+      headers: {
+        'Server-Timing': `app;dur=${dur}`,
+        'Cache-Control': 'no-store',
+      },
     });
   } catch (err) {
     const message =
