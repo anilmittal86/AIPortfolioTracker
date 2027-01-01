@@ -12,7 +12,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch('/api/gate/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),

@@ -1212,10 +1212,14 @@ export async function listPortfoliosSummary(
   const allPortfolios = includeHidden
     ? rawPortfolios
     : rawPortfolios.filter((p) => {
-        const group = p.prompt_group_id
-          ? (groupRowMap.get(p.prompt_group_id) ?? null)
-          : { visibility: 'public' as const };
-        return isPubliclyVisiblePortfolio(p, group);
+    const group = p.prompt_group_id
+      ? (groupRowMap.get(p.prompt_group_id) ?? null)
+      : {
+          visibility: 'public' as const,
+          owner_user_id: p.owner_user_id ?? null,
+          publish_status: 'private' as const,
+        };
+    return isPubliclyVisiblePortfolio(p, group);
       });
 
   const allModels = Array.from(
@@ -1630,7 +1634,11 @@ export async function getPortfolioDetail(
       : Promise.resolve([]),
   ]);
 
-  const effectiveGroup = groupRow ?? { visibility: 'public' as const };
+  const effectiveGroup = groupRow ?? {
+    visibility: 'public' as const,
+    owner_user_id: p.owner_user_id ?? null,
+    publish_status: 'private' as const,
+  };
   const isVisiblePublicly = isPubliclyVisiblePortfolio(p, effectiveGroup);
   if (!isVisiblePublicly && !options?.includeHidden) {
     return null;

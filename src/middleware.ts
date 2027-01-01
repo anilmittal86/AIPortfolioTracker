@@ -9,9 +9,10 @@ import {
   isProtectedAdminApiPath,
   requireAdminApiAuth,
 } from '@/lib/auth/admin';
+import { getNeonAuth, isConsumerAuthConfigured } from '@/lib/auth/user';
 
 export async function middleware(request: NextRequest): Promise<NextResponse> {
-  const { pathname } = request.nextUrl;
+  const { pathname, searchParams } = request.nextUrl;
 
   if (isPasswordGateEnabled() && !isPublicMiddlewarePath(pathname)) {
     const cookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -34,6 +35,17 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   if (isProtectedAdminApiPath(pathname, request.method)) {
     const authError = await requireAdminApiAuth(request);
     if (authError) return authError;
+  }
+
+  if (isConsumerAuthConfigured()) {
+    const isProtectedDashboard =
+      pathname === '/dashboard' || pathname.startsWith('/dashboard/');
+    const isOAuthCallbackOnRoot =
+      pathname === '/' && searchParams.has('neon_auth_session_verifier');
+
+    if (isProtectedDashboard || isOAuthCallbackOnRoot) {
+      return getNeonAuth().middleware({ loginUrl: '/auth/sign-in' })(request);
+    }
   }
 
   return NextResponse.next();

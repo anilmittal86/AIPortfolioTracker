@@ -1,6 +1,7 @@
 import { defineConfig } from '@neon/config/v1';
 
 export default defineConfig({
+  auth: true,
   functions: {
     generatejob: {
       name: 'ai portfolio job worker',
@@ -8,6 +9,10 @@ export default defineConfig({
       env: {
         WORKER_SHARED_SECRET: {
           value: process.env.WORKER_SHARED_SECRET,
+          required: true,
+        },
+        BYOK_ENCRYPTION_KEY: {
+          value: process.env.BYOK_ENCRYPTION_KEY,
           required: true,
         },
         GEMINI_API_KEY: {

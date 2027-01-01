@@ -53,7 +53,13 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     slug TEXT NOT NULL UNIQUE,
     display_title TEXT NOT NULL,
     canonical_prompt TEXT NOT NULL,
-    prompt_hash TEXT NOT NULL UNIQUE,
+    prompt_hash TEXT NOT NULL,
+    owner_user_id UUID,
+    author_display_name TEXT,
+    publish_status TEXT NOT NULL DEFAULT 'private',
+    publish_requested_at TIMESTAMPTZ,
+    publish_reviewed_at TIMESTAMPTZ,
+    publish_rejection_reason TEXT,
     universe_label TEXT,
     market TEXT NOT NULL DEFAULT 'IN',
     target_stock_count INTEGER,
@@ -62,6 +68,10 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_prompt_groups_platform_hash ON prompt_groups (prompt_hash) WHERE owner_user_id IS NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_prompt_groups_owner_hash ON prompt_groups (owner_user_id, prompt_hash) WHERE owner_user_id IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_owner ON prompt_groups (owner_user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_prompt_groups_publish_status ON prompt_groups (publish_status)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_universe ON prompt_groups (universe_label)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_market ON prompt_groups (market)`,
   `CREATE INDEX IF NOT EXISTS idx_prompt_groups_polarity ON prompt_groups (polarity)`,
@@ -72,6 +82,9 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     title TEXT NOT NULL,
     prompt_text TEXT NOT NULL,
     prompt_group_id UUID REFERENCES prompt_groups(id) ON DELETE SET NULL,
+    owner_user_id UUID,
+    generation_job_id UUID,
+    billing_source TEXT NOT NULL DEFAULT 'platform',
     model_id TEXT NOT NULL,
     model_provider TEXT NOT NULL,
     web_search_enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -94,6 +107,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_prompt_group_id ON portfolios (prompt_group_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_portfolios_owner ON portfolios (owner_user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_market ON portfolios (market)`,
   `CREATE TABLE IF NOT EXISTS portfolio_holdings (
     id SERIAL PRIMARY KEY,
@@ -148,6 +162,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     idempotency_key TEXT UNIQUE,
     submission_id UUID,
     prompt_group_id UUID REFERENCES prompt_groups(id) ON DELETE SET NULL,
+    owner_user_id UUID,
+    billing_source TEXT NOT NULL DEFAULT 'platform',
     market TEXT NOT NULL DEFAULT 'IN',
     prompt_text TEXT NOT NULL,
     model_id TEXT NOT NULL,
@@ -183,6 +199,7 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_status_created ON generation_jobs (status, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_heartbeat ON generation_jobs (heartbeat_at)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_prompt_group_id ON generation_jobs (prompt_group_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_generation_jobs_owner_status ON generation_jobs (owner_user_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_generation_jobs_market ON generation_jobs (market)`,
   `CREATE TABLE IF NOT EXISTS ticker_metadata (
     symbol TEXT PRIMARY KEY,
@@ -212,6 +229,19 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     us_cutoffs_label TEXT NOT NULL DEFAULT 'S&P 1500 Cutoffs',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS user_api_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'openrouter',
+    encrypted_key TEXT NOT NULL,
+    key_last4 TEXT NOT NULL,
+    key_label TEXT,
+    credit_limit_remaining DOUBLE PRECISION,
+    validated_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_user_api_keys_user_provider ON user_api_keys (user_id, provider)`,
 ];
 
 export { schema };

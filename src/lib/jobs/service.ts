@@ -23,6 +23,7 @@ type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 export const STALE_HEARTBEAT_MS = 90_000;
 export const WORKER_DISPATCH_TIMEOUT_MS = 10_000;
+export const MAX_ACTIVE_JOBS_PER_USER = 4;
 
 export function serializeGenerationJob(
   row: GenerationJobRow
@@ -31,6 +32,8 @@ export function serializeGenerationJob(
     id: row.id,
     submission_id: row.submission_id,
     prompt_group_id: row.prompt_group_id ?? null,
+    owner_user_id: row.owner_user_id ?? null,
+    billing_source: row.billing_source ?? 'platform',
     market: normalizeMarketCode(row.market),
     prompt_text: row.prompt_text,
     model_id: row.model_id,
@@ -122,17 +125,49 @@ export async function markStaleGenerationJobsFailed(
   return interrupted.length + unclaimed.length;
 }
 
+export async function countActiveJobsForOwner(
+  db: AnyPgDb,
+  ownerUserId: string
+): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(generationJobs)
+    .where(
+      and(
+        eq(generationJobs.owner_user_id, ownerUserId),
+        inArray(generationJobs.status, [...ACTIVE_JOB_STATUSES])
+      )
+    );
+  return Number(row?.count ?? 0);
+}
+
 export async function listAdminGenerationJobs(
   db: AnyPgDb,
-  limit = 20
+  limit = 20,
+  options?: { ownerUserId?: string | null }
 ): Promise<{ jobs: GenerationJobItem[]; active_count: number }> {
   await markStaleGenerationJobsFailed(db);
 
-  const rows = await db
-    .select()
-    .from(generationJobs)
-    .orderBy(desc(generationJobs.created_at))
-    .limit(limit);
+  const rows =
+    options?.ownerUserId !== undefined
+      ? options.ownerUserId === null
+        ? await db
+            .select()
+            .from(generationJobs)
+            .where(sql`${generationJobs.owner_user_id} IS NULL`)
+            .orderBy(desc(generationJobs.created_at))
+            .limit(limit)
+        : await db
+            .select()
+            .from(generationJobs)
+            .where(eq(generationJobs.owner_user_id, options.ownerUserId))
+            .orderBy(desc(generationJobs.created_at))
+            .limit(limit)
+      : await db
+          .select()
+          .from(generationJobs)
+          .orderBy(desc(generationJobs.created_at))
+          .limit(limit);
 
   const jobs = rows.map(serializeGenerationJob);
   const activeCount = jobs.filter((j) => isActiveJobStatus(j.status)).length;

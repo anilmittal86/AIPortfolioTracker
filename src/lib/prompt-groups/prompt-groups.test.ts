@@ -381,4 +381,63 @@ describe('Prompt Groups, Model Display Normalization & Benchmark Alpha', () => {
     expect(afterRow.prompt_text).toBe('Select 15 quality large-cap NSE stocks.');
     expect(afterRow.model_id).toBe('gemini-4-neon');
   });
+
+  it('allows platform and multiple distinct users to lock identical prompts without prompt_hash collision', async () => {
+    const sharedPrompt = 'Build a 20-stock momentum portfolio from the S&P 500.';
+    const userA = '11111111-1111-4111-8111-111111111111';
+    const userB = '22222222-2222-4222-8222-222222222222';
+
+    const platformGroupId = await resolveOrCreatePromptGroupForLock(
+      pgliteState.db,
+      {
+        prompt_text: sharedPrompt,
+        portfolio_title: 'Platform Momentum',
+        holdings_count: 20,
+        market: 'US',
+        owner_user_id: null,
+      }
+    );
+    const userAGroupId = await resolveOrCreatePromptGroupForLock(
+      pgliteState.db,
+      {
+        prompt_text: sharedPrompt,
+        portfolio_title: 'User A Momentum',
+        holdings_count: 20,
+        market: 'US',
+        owner_user_id: userA,
+      }
+    );
+    const userAGroupIdAgain = await resolveOrCreatePromptGroupForLock(
+      pgliteState.db,
+      {
+        prompt_text: sharedPrompt,
+        portfolio_title: 'User A Momentum Repeat',
+        holdings_count: 20,
+        market: 'US',
+        owner_user_id: userA,
+      }
+    );
+    const userBGroupId = await resolveOrCreatePromptGroupForLock(
+      pgliteState.db,
+      {
+        prompt_text: sharedPrompt,
+        portfolio_title: 'User B Momentum',
+        holdings_count: 20,
+        market: 'US',
+        owner_user_id: userB,
+      }
+    );
+
+    expect(platformGroupId).not.toBe(userAGroupId);
+    expect(userAGroupId).not.toBe(userBGroupId);
+    expect(userAGroupIdAgain).toBe(userAGroupId);
+
+    const [userAGroupRow] = await pgliteState.db
+      .select()
+      .from(promptGroups)
+      .where(eq(promptGroups.id, userAGroupId));
+    expect(userAGroupRow.visibility).toBe('hidden');
+    expect(userAGroupRow.publish_status).toBe('private');
+    expect(userAGroupRow.owner_user_id).toBe(userA);
+  });
 });

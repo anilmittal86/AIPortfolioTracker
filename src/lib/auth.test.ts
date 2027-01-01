@@ -33,9 +33,12 @@ describe('APP_PASSWORD & CRON_SECRET Auth', () => {
     expect(await verifySessionCookie(undefined)).toBe(false);
   });
 
-  it('exempts login, static assets, and cron paths in middleware helper without bypassing /api/*.js', () => {
+  it('exempts login, gate, neon auth, static assets, and cron paths in middleware helper without bypassing /api/*.js', () => {
     expect(isPublicMiddlewarePath('/login')).toBe(true);
-    expect(isPublicMiddlewarePath('/api/auth/login')).toBe(true);
+    expect(isPublicMiddlewarePath('/api/gate/login')).toBe(true);
+    expect(isPublicMiddlewarePath('/api/gate/logout')).toBe(true);
+    expect(isPublicMiddlewarePath('/api/auth/session')).toBe(true);
+    expect(isPublicMiddlewarePath('/auth/sign-in')).toBe(true);
     expect(isPublicMiddlewarePath('/api/cron/update-nav')).toBe(true);
     expect(isPublicMiddlewarePath('/_next/static/chunk.js')).toBe(true);
     expect(isPublicMiddlewarePath('/logo.svg')).toBe(true);

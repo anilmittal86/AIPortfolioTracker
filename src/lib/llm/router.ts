@@ -179,6 +179,7 @@ export interface ProviderCallInput {
   systemPrompt: string;
   userPrompt: string;
   webSearchEnabled: boolean;
+  apiKeyOverride?: string;
   disableThinking?: boolean;
   includeThoughts?: boolean;
   timeoutMs?: number;
@@ -1327,7 +1328,8 @@ export async function defaultProviderCaller(
     }
 
     if (input.provider === 'openrouter') {
-      const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+      const apiKey =
+        input.apiKeyOverride?.trim() || process.env.OPENROUTER_API_KEY?.trim();
       if (!apiKey) {
         throw new Error('OPENROUTER_API_KEY is not configured.');
       }
@@ -1382,14 +1384,16 @@ export async function defaultProviderCaller(
       const isReasoningRejectedError = (err: unknown): boolean => {
         const status = getErrorHttpStatus(err);
         if (status !== 400) return false;
-        return /reasoning|effort|summary/i.test(formatProviderErrorMessage(err));
+        return /reasoning|effort|summary/i.test(
+          formatProviderErrorMessage(err, [input.apiKeyOverride])
+        );
       };
 
       const isWebSearchToolUnsupportedError = (err: unknown): boolean => {
         const status = getErrorHttpStatus(err);
         if (status !== 400 && status !== 404) return false;
         return /openrouter:web_search|web_search|tools|server tool|not supported/i.test(
-          formatProviderErrorMessage(err)
+          formatProviderErrorMessage(err, [input.apiKeyOverride])
         );
       };
 
@@ -1617,6 +1621,20 @@ export async function defaultProviderCaller(
       throw new LlmTimeoutError(
         `Stream stalled with no chunks received for ${Math.round((input.idleTimeoutMs ?? 0) / 1000)}s (elapsed ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s).`
       );
+    }
+    if (input.apiKeyOverride) {
+      const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+      const redacted = sanitizeSecretText(rawMsg, [input.apiKeyOverride]);
+      if (redacted !== rawMsg) {
+        const safeErr = new Error(redacted);
+        safeErr.name = err instanceof Error ? err.name : 'Error';
+        if (typeof (err as { status?: unknown })?.status === 'number') {
+          (safeErr as { status?: number }).status = (
+            err as { status: number }
+          ).status;
+        }
+        throw safeErr;
+      }
     }
     throw err;
   } finally {

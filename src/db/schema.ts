@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
   date,
@@ -52,6 +53,17 @@ export type PromptGroupPolarity = (typeof PROMPT_GROUP_POLARITIES)[number];
 export const PROMPT_GROUP_VISIBILITIES = ['public', 'hidden'] as const;
 export type PromptGroupVisibility = (typeof PROMPT_GROUP_VISIBILITIES)[number];
 
+export const PUBLISH_STATUSES = [
+  'private',
+  'pending_review',
+  'approved',
+  'rejected',
+] as const;
+export type PublishStatus = (typeof PUBLISH_STATUSES)[number];
+
+export const BILLING_SOURCES = ['platform', 'byok', 'credits'] as const;
+export type BillingSource = (typeof BILLING_SOURCES)[number];
+
 export const AMFI_CATEGORIES = ['Large Cap', 'Mid Cap', 'Small Cap'] as const;
 export type AmfiCategory = (typeof AMFI_CATEGORIES)[number];
 
@@ -94,7 +106,19 @@ export const promptGroups = pgTable(
     slug: text('slug').notNull().unique(),
     display_title: text('display_title').notNull(),
     canonical_prompt: text('canonical_prompt').notNull(),
-    prompt_hash: text('prompt_hash').notNull().unique(),
+    prompt_hash: text('prompt_hash').notNull(),
+    owner_user_id: uuid('owner_user_id'),
+    author_display_name: text('author_display_name'),
+    publish_status: text('publish_status', { enum: PUBLISH_STATUSES })
+      .notNull()
+      .default('private'),
+    publish_requested_at: timestamp('publish_requested_at', {
+      withTimezone: true,
+    }),
+    publish_reviewed_at: timestamp('publish_reviewed_at', {
+      withTimezone: true,
+    }),
+    publish_rejection_reason: text('publish_rejection_reason'),
     universe_label: text('universe_label'),
     market: text('market').notNull().default('IN'),
     target_stock_count: integer('target_stock_count'),
@@ -112,6 +136,14 @@ export const promptGroups = pgTable(
       .notNull(),
   },
   (table) => [
+    uniqueIndex('uq_prompt_groups_platform_hash')
+      .on(table.prompt_hash)
+      .where(sql`${table.owner_user_id} IS NULL`),
+    uniqueIndex('uq_prompt_groups_owner_hash')
+      .on(table.owner_user_id, table.prompt_hash)
+      .where(sql`${table.owner_user_id} IS NOT NULL`),
+    index('idx_prompt_groups_owner').on(table.owner_user_id),
+    index('idx_prompt_groups_publish_status').on(table.publish_status),
     index('idx_prompt_groups_universe').on(table.universe_label),
     index('idx_prompt_groups_market').on(table.market),
     index('idx_prompt_groups_polarity').on(table.polarity),
@@ -129,6 +161,11 @@ export const portfolios = pgTable(
     prompt_group_id: uuid('prompt_group_id').references(() => promptGroups.id, {
       onDelete: 'set null',
     }),
+    owner_user_id: uuid('owner_user_id'),
+    generation_job_id: uuid('generation_job_id'),
+    billing_source: text('billing_source', { enum: BILLING_SOURCES })
+      .notNull()
+      .default('platform'),
     model_id: text('model_id').notNull(),
     model_provider: text('model_provider').notNull(),
     web_search_enabled: boolean('web_search_enabled').notNull().default(true),
@@ -161,6 +198,7 @@ export const portfolios = pgTable(
     index('idx_portfolios_model_id').on(table.model_id),
     index('idx_portfolios_t0_date').on(table.t0_price_date),
     index('idx_portfolios_prompt_group_id').on(table.prompt_group_id),
+    index('idx_portfolios_owner').on(table.owner_user_id),
     index('idx_portfolios_market').on(table.market),
   ]
 );
@@ -272,6 +310,10 @@ export const generationJobs = pgTable(
     prompt_group_id: uuid('prompt_group_id').references(() => promptGroups.id, {
       onDelete: 'set null',
     }),
+    owner_user_id: uuid('owner_user_id'),
+    billing_source: text('billing_source', { enum: BILLING_SOURCES })
+      .notNull()
+      .default('platform'),
     market: text('market').notNull().default('IN'),
     prompt_text: text('prompt_text').notNull(),
     model_id: text('model_id').notNull(),
@@ -318,6 +360,10 @@ export const generationJobs = pgTable(
     ),
     index('idx_generation_jobs_heartbeat').on(table.heartbeat_at),
     index('idx_generation_jobs_prompt_group_id').on(table.prompt_group_id),
+    index('idx_generation_jobs_owner_status').on(
+      table.owner_user_id,
+      table.status
+    ),
     index('idx_generation_jobs_market').on(table.market),
   ]
 );
@@ -369,6 +415,32 @@ export const benchmarkSettings = pgTable('benchmark_settings', {
     .notNull(),
 });
 
+export const userApiKeys = pgTable(
+  'user_api_keys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    user_id: uuid('user_id').notNull(),
+    provider: text('provider').notNull().default('openrouter'),
+    encrypted_key: text('encrypted_key').notNull(),
+    key_last4: text('key_last4').notNull(),
+    key_label: text('key_label'),
+    credit_limit_remaining: doublePrecision('credit_limit_remaining'),
+    validated_at: timestamp('validated_at', { withTimezone: true }),
+    created_at: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updated_at: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_user_api_keys_user_provider').on(
+      table.user_id,
+      table.provider
+    ),
+  ]
+);
+
 export type NseSymbolRow = typeof nseSymbols.$inferSelect;
 export type PromptGroupRow = typeof promptGroups.$inferSelect;
 export type PortfolioRow = typeof portfolios.$inferSelect;
@@ -380,3 +452,4 @@ export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;
 export type GenerationJobRow = typeof generationJobs.$inferSelect;
 export type TickerMetadataRow = typeof tickerMetadata.$inferSelect;
 export type BenchmarkSettingsRow = typeof benchmarkSettings.$inferSelect;
+export type UserApiKeyRow = typeof userApiKeys.$inferSelect;

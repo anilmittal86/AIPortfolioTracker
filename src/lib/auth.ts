@@ -80,8 +80,10 @@ export async function verifySessionCookie(
 export function isPublicMiddlewarePath(pathname: string): boolean {
   if (
     pathname === '/login' ||
-    pathname === '/api/auth/login' ||
-    pathname === '/api/auth/logout' ||
+    pathname === '/api/gate/login' ||
+    pathname === '/api/gate/logout' ||
+    pathname.startsWith('/api/auth/') ||
+    pathname.startsWith('/auth/') ||
     pathname.startsWith('/api/cron/') ||
     pathname.startsWith('/_next/') ||
     pathname === '/favicon.ico' ||

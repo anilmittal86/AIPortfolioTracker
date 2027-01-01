@@ -11,6 +11,7 @@ import {
   type GenerationJobRow,
   type ReasoningType,
 } from '../src/db/schema';
+import { getDecryptedUserOpenRouterKey } from '../src/lib/byok/openrouter';
 import { normalizeCitedSources } from '../src/lib/llm/dossier';
 import type { LlmProvider } from '../src/lib/llm/models';
 import {
@@ -99,8 +100,19 @@ function verifyWorkerSecret(headerValue: string | null): boolean {
   return timingSafeEqual(expected, actual);
 }
 
+class ByokKeyMissingError extends Error {
+  readonly code = 'BYOK_KEY_MISSING' as const;
+  constructor(
+    message = 'OpenRouter API key not found. Reconnect your key in Dashboard settings.'
+  ) {
+    super(message);
+    this.name = 'ByokKeyMissingError';
+  }
+}
+
 function classifyErrorCode(err: unknown, cancelled: boolean): string {
   if (cancelled) return 'CANCELLED';
+  if (err instanceof ByokKeyMissingError) return err.code;
   if (err instanceof LlmTruncatedError) return 'MAX_TOKENS';
   if (err instanceof LlmGatewayTimeoutError || isUpstreamGatewayTimeoutError(err)) {
     return 'GATEWAY_TIMEOUT';
@@ -117,9 +129,11 @@ function classifyErrorCode(err: unknown, cancelled: boolean): string {
 function formatWorkerErrorMessage(
   err: unknown,
   elapsedMs: number,
-  cancelled: boolean
+  cancelled: boolean,
+  extraSecrets: Array<string | undefined> = []
 ): string {
   if (cancelled) return 'Generation cancelled by admin.';
+  if (err instanceof ByokKeyMissingError) return err.message;
   if (err instanceof LlmGatewayTimeoutError || isUpstreamGatewayTimeoutError(err)) {
     const secs = Math.max(1, Math.round(elapsedMs / 1000));
     return `Upstream API returned 504 Gateway Timeout after ${secs}s. Retry once, disable Web Search, or select another model.`;
@@ -137,6 +151,8 @@ function formatWorkerErrorMessage(
     process.env.OPENAI_API_KEY,
     process.env.OPENROUTER_API_KEY,
     process.env.WORKER_SHARED_SECRET,
+    process.env.BYOK_ENCRYPTION_KEY,
+    ...extraSecrets,
   ]);
 }
 
@@ -284,14 +300,32 @@ async function runGenerationJobPipeline(
   const provider = job.provider as LlmProvider;
   const market = normalizeMarketCode(job.market);
   const marketCfg = getMarketConfig(market);
+  let byokApiKey: string | undefined;
 
   try {
+    if (job.billing_source === 'byok') {
+      if (!job.owner_user_id || provider !== 'openrouter') {
+        throw new ByokKeyMissingError();
+      }
+      let decrypted: string | null = null;
+      try {
+        decrypted = await getDecryptedUserOpenRouterKey(db, job.owner_user_id);
+      } catch {
+        throw new ByokKeyMissingError();
+      }
+      if (!decrypted) {
+        throw new ByokKeyMissingError();
+      }
+      byokApiKey = decrypted;
+    }
+
     // Stage 1: running_llm (skipped on retry_from_stage when raw_llm_output is already saved)
     if (!startFromSavedRaw || !rawLlmOutput?.trim()) {
       currentProgressStage = 'Thinking & generating picks...';
       const llmOut = await defaultProviderCaller({
         provider,
         apiModel: job.api_model,
+        ...(byokApiKey ? { apiKeyOverride: byokApiKey } : {}),
         systemPrompt: buildSystemPrompt(
           maxRationaleWords,
           getCurrentDateIsoForMarket(market),
@@ -402,6 +436,7 @@ async function runGenerationJobPipeline(
       const repairOut = await defaultProviderCaller({
         provider,
         apiModel: job.api_model,
+        ...(byokApiKey ? { apiKeyOverride: byokApiKey } : {}),
         systemPrompt: buildJsonRepairSystemPrompt(maxRationaleWords),
         userPrompt: buildJsonRepairUserPrompt(
           job.prompt_text,
@@ -557,7 +592,8 @@ async function runGenerationJobPipeline(
     const errorMessage = formatWorkerErrorMessage(
       err,
       finalElapsedMs,
-      wasCancelled
+      wasCancelled,
+      byokApiKey ? [byokApiKey] : []
     );
 
     await db

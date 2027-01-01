@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
@@ -80,18 +80,27 @@ export async function resolveOrCreatePromptGroupForLock(
     portfolio_title: string;
     holdings_count: number;
     market?: MarketCode;
+    owner_user_id?: string | null;
     explicit_group_id?: string | null;
     new_group?: NewPromptGroupInput | null;
   }
 ): Promise<string> {
+  const ownerUserId = params.owner_user_id ?? null;
+  const ownerFilter = ownerUserId
+    ? eq(promptGroups.owner_user_id, ownerUserId)
+    : isNull(promptGroups.owner_user_id);
   const market = normalizeMarketCode(
     params.market ?? params.new_group?.market ?? 'IN'
   );
   if (params.explicit_group_id) {
     const [existing] = await executor
-      .select({ id: promptGroups.id, market: promptGroups.market })
+      .select({
+        id: promptGroups.id,
+        market: promptGroups.market,
+        owner_user_id: promptGroups.owner_user_id,
+      })
       .from(promptGroups)
-      .where(eq(promptGroups.id, params.explicit_group_id))
+      .where(and(eq(promptGroups.id, params.explicit_group_id), ownerFilter))
       .limit(1);
     if (!existing) {
       throw new Error(
@@ -115,7 +124,7 @@ export async function resolveOrCreatePromptGroupForLock(
   const [byHash] = await executor
     .select({ id: promptGroups.id, market: promptGroups.market })
     .from(promptGroups)
-    .where(eq(promptGroups.prompt_hash, promptHash))
+    .where(and(eq(promptGroups.prompt_hash, promptHash), ownerFilter))
     .limit(1);
   if (byHash && normalizeMarketCode(byHash.market) === market) {
     return byHash.id;
@@ -135,9 +144,10 @@ export async function resolveOrCreatePromptGroupForLock(
   const polarity: PromptGroupPolarity =
     params.new_group?.polarity ??
     inferPromptPolarity(canonicalPrompt, displayTitle);
-  // Default newly created groups to 'hidden' so multi-model cohorts can be staged privately.
-  const visibility: PromptGroupVisibility =
-    params.new_group?.initialVisibility ?? 'hidden';
+  // Default newly created groups to 'hidden' (and 'private' publish_status for user-owned cohorts).
+  const visibility: PromptGroupVisibility = ownerUserId
+    ? 'hidden'
+    : (params.new_group?.initialVisibility ?? 'hidden');
 
   let slug = await generateUniqueGroupSlug(executor, displayTitle);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -148,6 +158,8 @@ export async function resolveOrCreatePromptGroupForLock(
         display_title: displayTitle,
         canonical_prompt: canonicalPrompt,
         prompt_hash: promptHash,
+        owner_user_id: ownerUserId,
+        publish_status: 'private',
         universe_label: universeLabel,
         market,
         target_stock_count: targetStockCount,
@@ -164,7 +176,7 @@ export async function resolveOrCreatePromptGroupForLock(
     const [racedByHash] = await executor
       .select({ id: promptGroups.id })
       .from(promptGroups)
-      .where(eq(promptGroups.prompt_hash, promptHash))
+      .where(and(eq(promptGroups.prompt_hash, promptHash), ownerFilter))
       .limit(1);
     if (racedByHash) {
       return racedByHash.id;

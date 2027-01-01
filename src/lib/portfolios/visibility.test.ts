@@ -380,4 +380,61 @@ describe('Prompt Group & Portfolio Visibility Controls', () => {
         .is_hidden
     ).toBe(true);
   });
+
+  it('requires BOTH visibility=public AND publish_status=approved for user-owned groups while preserving platform groups', () => {
+    const ownerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+    // Platform-owned groups keep legacy behavior regardless of publish_status
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'public',
+        owner_user_id: null,
+        publish_status: 'private',
+      })
+    ).toBe(true);
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'hidden',
+        owner_user_id: null,
+        publish_status: 'approved',
+      })
+    ).toBe(false);
+
+    // User-owned groups stay hidden unless BOTH public AND approved
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'public',
+        owner_user_id: ownerId,
+        publish_status: 'private',
+      })
+    ).toBe(false);
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'public',
+        owner_user_id: ownerId,
+        publish_status: 'pending_review',
+      })
+    ).toBe(false);
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'public',
+        owner_user_id: ownerId,
+        publish_status: 'rejected',
+      })
+    ).toBe(false);
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'hidden',
+        owner_user_id: ownerId,
+        publish_status: 'approved',
+      })
+    ).toBe(false);
+    expect(
+      isPubliclyVisibleGroup({
+        visibility: 'public',
+        owner_user_id: ownerId,
+        publish_status: 'approved',
+      })
+    ).toBe(true);
+  });
 });

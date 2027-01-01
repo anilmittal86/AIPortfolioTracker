@@ -1,4 +1,4 @@
-import type { GenerationJobStatus } from '@/db/schema';
+import type { BillingSource, GenerationJobStatus } from '@/db/schema';
 import type { MarketCode } from '@/lib/markets/registry';
 import type { PortfolioValidationPreview } from '@/lib/portfolios/preview-helpers';
 
@@ -13,6 +13,8 @@ export interface GenerationJobItem {
   id: string;
   submission_id: string | null;
   prompt_group_id: string | null;
+  owner_user_id: string | null;
+  billing_source: BillingSource;
   market: MarketCode;
   prompt_text: string;
   model_id: string;
