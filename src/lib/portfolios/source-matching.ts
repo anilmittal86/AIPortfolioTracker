@@ -2,8 +2,11 @@ import type { CitedSourceItem } from '@/db/schema';
 import {
   extractDomainFromUrl,
   isBareDomainUrl,
+  isIndexConstituentDirectorySource,
   normalizeSourceUrl,
 } from '@/lib/llm/dossier';
+
+export { isIndexConstituentDirectorySource };
 
 export interface MatchedHoldingSource {
   url: string;
@@ -40,6 +43,15 @@ export function isUsableSourceForMatching(source: CitedSourceItem): boolean {
   const normUrl = normalizeSourceUrl(source.url);
   if (!normUrl) return false;
   if (isBareDomainUrl(normUrl)) return false;
+  if (
+    isIndexConstituentDirectorySource({
+      url: normUrl,
+      title: source.title,
+      snippet: source.excerpt,
+    })
+  ) {
+    return false;
+  }
 
   const domain = stripDomainPrefix(
     source.domain || extractDomainFromUrl(normUrl)
@@ -240,8 +252,10 @@ export function resolveHoldingSourcesAndReverseMap(
     sourceByNormalizedUrl.set(norm.toLowerCase(), { ...src, url: norm });
   }
 
+  // Legacy heuristic fallback runs ONLY when `holding.source_urls` is null/undefined,
+  // never when an explicitly saved array happens to be empty after constituent filtering.
   const holdingsNeedingFallback = input.holdings.filter(
-    (h) => !Array.isArray(h.source_urls) || h.source_urls.length === 0
+    (h) => !Array.isArray(h.source_urls)
   );
   const fallbackResult =
     holdingsNeedingFallback.length > 0
@@ -264,17 +278,26 @@ export function resolveHoldingSourcesAndReverseMap(
 
   for (const h of input.holdings) {
     const sym = h.symbol.trim().toUpperCase();
-    if (Array.isArray(h.source_urls) && h.source_urls.length > 0) {
+    if (Array.isArray(h.source_urls)) {
       const explicit: MatchedHoldingSource[] = [];
       const seen = new Set<string>();
       for (const rawUrl of h.source_urls) {
         const norm = normalizeSourceUrl(rawUrl);
         if (!norm || isBareDomainUrl(norm)) continue;
         const key = norm.toLowerCase();
+        const meta = sourceByNormalizedUrl.get(key);
+        if (
+          isIndexConstituentDirectorySource({
+            url: norm,
+            title: meta?.title,
+            snippet: meta?.excerpt,
+          })
+        ) {
+          continue;
+        }
         if (seen.has(key)) continue;
         seen.add(key);
 
-        const meta = sourceByNormalizedUrl.get(key);
         const domain = meta?.domain || extractDomainFromUrl(norm);
         const title = meta?.title?.trim() || domain;
         explicit.push({ url: norm, domain, title });

@@ -362,7 +362,7 @@ export function buildSystemPrompt(
   const rationaleRule = [
     `Keep every holding rationale strictly concise (15–${maxRationaleWords} words, <= ${maxRationaleWords} words maximum) to prevent output truncation. State ONLY the business moat, fundamental/momentum metrics, or catalyst explaining why the stock was selected. Do NOT mention portfolio weight, position size, tier, or caps in rationale.`,
     'Optional holding field "weight_rationale" (<= 12 words): state ONLY why this stock received its specific weight tier relative to other holdings, without repeating facts already stated in rationale. Top/maximum weight tier stocks: explain why it earned the highest allocation (e.g., "Top 8% tier: #1 Next 50 scale and monopoly order book" or "Hit 8% single-stock cap; highest-conviction Nifty 50 candidate") — do NOT claim risk, valuation, or cyclicality "limited", "capped", or "restrained" sizing on a max-weight stock unless specifically noting it hit the hard single-stock cap. Mid/lower weight tier stocks: explain the specific trade-off or constraint that scaled it below top-tier picks (e.g., "5% tier: capital-goods sector cap and cyclicality" or "Trimmed to 5% on rich valuation vs. core holdings"). Omit or return null if equal-weighted.',
-    'Optional holding field "source_urls" (0–2 items): ONLY include exact URLs returned by web search that directly support this stock; return [] if selected from background knowledge.',
+    'Optional holding field "source_urls" (0–2 items): ONLY include exact URLs returned by web search that directly support this stock; return [] if selected from background knowledge. Do NOT include index-constituent CSVs, ticker directories, or plain index-membership rosters (e.g., NSE `ind_*list.csv` files) in `holdings[].source_urls`. Attach a URL to a holding ONLY when that source contains stock-specific financial metrics, performance data, or fundamental analysis supporting the pick; otherwise return `[]`.',
     'Optional top-level "excluded_candidates" (3–5 items of { "symbol": "TICKER", "reason": "<= 15 words" }): notable stocks considered and dropped or swapped out (volatility, drawdown, sector cap, index ineligibility).',
     'Optional top-level "limitations" (1–3 bullets, <= 20 words each): candid disclosure of unverified assumptions, skipped screens, or search-cap limits.',
   ].join('\n');
@@ -486,7 +486,12 @@ function normalizeForDuplicateCheck(text: string): string {
 export function parseAndValidateLlmJson(
   rawText: string,
   maxRationaleWords = 22,
-  allowedSources?: ReadonlyArray<{ url: string }> | null
+  allowedSources?: ReadonlyArray<{
+    url: string;
+    title?: string | null;
+    excerpt?: string | null;
+    snippet?: string | null;
+  }> | null
 ): LlmPortfolioOutput {
   const jsonText = extractJsonObjectText(rawText);
   const parsedJson: unknown = JSON.parse(jsonText);

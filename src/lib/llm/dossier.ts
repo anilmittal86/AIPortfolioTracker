@@ -369,6 +369,63 @@ export function isBareDomainUrl(rawUrl: string): boolean {
   }
 }
 
+const INDEX_ARCHIVE_HOSTS = [
+  'nsearchives.nseindia.com',
+  'archives.nseindia.com',
+  'niftyindices.com',
+] as const;
+
+const CONSTITUENT_FILE_EXT_REGEX = /\.(?:csv|xlsx|xls)$/i;
+const CONSTITUENT_PATH_REGEX =
+  /(?:\/content\/indices\/ind_.*list\.csv|\/indexconstituent\/|(?:constituent|index[_-]?members|nifty.*list|sp500.*list))/i;
+const CONSTITUENT_SNIPPET_HEADER_REGEX =
+  /(?:company\s+name\s*,\s*industry\s*,\s*symbol|series\s*,\s*isin\s+code)/i;
+
+/**
+ * Pure classifier identifying official index-constituent CSV/Excel rosters and
+ * raw constituent table snippets so they remain visible in portfolio-level
+ * "Sources Consulted" without attaching as per-stock evidence chips.
+ */
+export function isIndexConstituentDirectorySource(source: {
+  url: string;
+  title?: string | null;
+  snippet?: string | null;
+}): boolean {
+  const snippet = (source.snippet ?? '').trim();
+  if (snippet && CONSTITUENT_SNIPPET_HEADER_REGEX.test(snippet)) {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(source.url.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    let decodedPath = parsed.pathname;
+    try {
+      decodedPath = decodeURIComponent(parsed.pathname);
+    } catch {
+      // Keep raw pathname if percent-encoding is malformed
+    }
+    const lowerPath = decodedPath.toLowerCase();
+    if (!CONSTITUENT_FILE_EXT_REGEX.test(lowerPath)) {
+      return false;
+    }
+
+    const isArchiveHost = INDEX_ARCHIVE_HOSTS.some(
+      (archive) => host === archive || host.endsWith(`.${archive}`)
+    );
+    if (isArchiveHost || CONSTITUENT_PATH_REGEX.test(lowerPath)) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
 export function sanitizeWeightRationale(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const cleaned = raw.replace(/\s+/g, ' ').trim();
@@ -385,23 +442,36 @@ export function sanitizeWeightRationale(raw: unknown): string | undefined {
  */
 export function sanitizeHoldingSourceUrls(
   raw: unknown,
-  allowedSources?: ReadonlyArray<{ url: string }> | null
+  allowedSources?: ReadonlyArray<{
+    url: string;
+    title?: string | null;
+    excerpt?: string | null;
+    snippet?: string | null;
+  }> | null
 ): string[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
 
-  let allowedSet: Set<string> | null = null;
+  let allowedMap: Map<
+    string,
+    {
+      url: string;
+      title?: string | null;
+      excerpt?: string | null;
+      snippet?: string | null;
+    }
+  > | null = null;
   if (allowedSources !== undefined) {
-    allowedSet = new Set<string>();
+    allowedMap = new Map();
     if (Array.isArray(allowedSources)) {
       for (const src of allowedSources) {
         if (!src?.url) continue;
         const norm = normalizeSourceUrl(src.url);
         if (norm && !isBareDomainUrl(norm)) {
-          allowedSet.add(norm.toLowerCase());
+          allowedMap.set(norm.toLowerCase(), src);
         }
       }
     }
-    if (allowedSet.size === 0) return [];
+    if (allowedMap.size === 0) return [];
   }
 
   const seen = new Set<string>();
@@ -411,7 +481,17 @@ export function sanitizeHoldingSourceUrls(
     const norm = normalizeSourceUrl(item);
     if (!norm || isBareDomainUrl(norm)) continue;
     const key = norm.toLowerCase();
-    if (allowedSet && !allowedSet.has(key)) continue;
+    const matchedSource = allowedMap?.get(key);
+    if (allowedMap && !matchedSource) continue;
+    if (
+      isIndexConstituentDirectorySource({
+        url: norm,
+        title: matchedSource?.title ?? null,
+        snippet: matchedSource?.snippet ?? matchedSource?.excerpt ?? null,
+      })
+    ) {
+      continue;
+    }
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(norm);

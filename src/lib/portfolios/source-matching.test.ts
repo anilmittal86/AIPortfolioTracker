@@ -19,6 +19,7 @@ import {
 import type { PortfolioValidationPreview } from '@/lib/portfolios/preview-helpers';
 import {
   formatSourceDisplayTitle,
+  isIndexConstituentDirectorySource,
   matchHoldingSources,
   resolveHoldingSourcesAndReverseMap,
   sortSourcesByMatchedTickers,
@@ -234,6 +235,102 @@ describe('Deterministic Source Matching & Dossier Rationale Round-Trip', () => {
       'quantsapp.com',
       'index.example',
     ]);
+  });
+
+  it('classifies index-constituent CSV directories accurately without flagging stock screeners', () => {
+    expect(
+      isIndexConstituentDirectorySource({
+        url: 'https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv',
+      })
+    ).toBe(true);
+    expect(
+      isIndexConstituentDirectorySource({
+        url: 'https://nsearchives.nseindia.com/content/indices/ind_niftynext50list.csv',
+      })
+    ).toBe(true);
+    expect(
+      isIndexConstituentDirectorySource({
+        url: 'https://niftyindices.com/IndexConstituent/ind_nifty500list.csv',
+      })
+    ).toBe(true);
+    expect(
+      isIndexConstituentDirectorySource({
+        url: 'https://example.org/data/snapshot',
+        snippet: 'Company Name,Industry,Symbol,Series,ISIN Code\nTCS,IT,TCS,EQ,INE467B01029',
+      })
+    ).toBe(true);
+
+    // Legitimate screeners and research sites MUST remain false
+    for (const url of [
+      'https://univest.in/stocks/fincables-analysis',
+      'https://arthneeti.com/nifty-smallcap-250-momentum',
+      'https://bullkarma.com/screens/high-roce',
+      'https://ebitta.com/reports/momentum-2026',
+      'https://marketping.in/insights/smallcap-leaders',
+    ]) {
+      expect(isIndexConstituentDirectorySource({ url })).toBe(false);
+    }
+  });
+
+  it('filters constituent CSVs at read time without falling back to legacy matching and ranks real evidence above the CSV', () => {
+    const csvUrl =
+      'https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv';
+    const univestUrl = 'https://univest.in/stocks/fincables-screen';
+
+    const sources: CitedSourceItem[] = [
+      {
+        url: csvUrl,
+        domain: 'nsearchives.nseindia.com',
+        title: csvUrl,
+        excerpt: 'Company Name,Industry,Symbol,Series,ISIN Code',
+        cited: true,
+      },
+      {
+        url: univestUrl,
+        domain: 'univest.in',
+        title: 'FINCABLES Financial Metrics',
+        excerpt: 'Strong ROE and operating cash flow across FY26.',
+        cited: true,
+      },
+    ];
+
+    // 20 holdings saved with CSV URL; only FINCABLES also references univest.in
+    const holdings = Array.from({ length: 20 }, (_, i) => {
+      if (i === 0) {
+        return {
+          symbol: 'FINCABLES',
+          company_name: 'Finolex Cables Limited',
+          source_urls: [csvUrl, univestUrl],
+        };
+      }
+      return {
+        symbol: `STOCK${i}`,
+        company_name: `Sample Stock ${i} Limited`,
+        source_urls: [csvUrl],
+      };
+    });
+
+    const resolved = resolveHoldingSourcesAndReverseMap({ holdings, sources });
+    expect(resolved.sourcesBySymbol.FINCABLES.map((s) => s.domain)).toEqual([
+      'univest.in',
+    ]);
+    for (let i = 1; i < 20; i++) {
+      expect(resolved.sourcesBySymbol[`STOCK${i}`]).toEqual([]);
+    }
+
+    expect(resolved.matchedTickersByUrl[csvUrl]).toBeUndefined();
+    expect(resolved.matchedTickersByUrl[univestUrl]).toEqual(['FINCABLES']);
+
+    const ordered = sortSourcesByMatchedTickers(
+      sources,
+      resolved.matchedTickersByUrl
+    );
+    expect(ordered.map((s) => s.domain)).toEqual([
+      'univest.in',
+      'nsearchives.nseindia.com',
+    ]);
+    // CSV remains in portfolio-level Sources Consulted
+    expect(ordered).toHaveLength(2);
   });
 
   describe('PGlite lockValidatedPortfolio & getPortfolioDetail round-trip', () => {

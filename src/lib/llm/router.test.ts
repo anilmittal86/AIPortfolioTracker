@@ -705,4 +705,51 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(parsed.holdings[0].weight_rationale).toBeNull();
     expect(parsed.holdings[1].weight_rationale).toBeNull();
   });
+
+  it('strips index-constituent CSVs from holdings[].source_urls while preserving stock-specific screener URLs and prompt rule', () => {
+    const prompt = buildSystemPrompt(22, '2027-01-01', true);
+    expect(prompt).toContain('ind_*list.csv');
+    expect(prompt).toContain(
+      'Attach a URL to a holding ONLY when that source contains stock-specific financial metrics'
+    );
+
+    const capturedSources = [
+      {
+        url: 'https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv',
+        title: 'ind_niftysmallcap250list.csv',
+        excerpt: 'Company Name,Industry,Symbol,Series,ISIN Code',
+      },
+      {
+        url: 'https://univest.in/stocks/fincables-momentum-analysis',
+        title: 'FINCABLES Momentum Analysis',
+        excerpt: 'Finolex Cables earnings beat and volume expansion.',
+      },
+    ];
+
+    const parsed = parseAndValidateLlmJson(
+      JSON.stringify({
+        title: 'Smallcap Momentum',
+        holdings: [
+          {
+            symbol: 'FINCABLES',
+            weight_pct: 100,
+            rationale:
+              'Strong cables volume expansion, healthy balance sheet, and expanding margin trajectory.',
+            source_urls: [
+              'https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv',
+              'https://univest.in/stocks/fincables-momentum-analysis',
+            ],
+          },
+        ],
+      }),
+      22,
+      capturedSources
+    );
+
+    expect(parsed.holdings[0].source_urls).toEqual([
+      'https://univest.in/stocks/fincables-momentum-analysis',
+    ]);
+    // Top-level capturedSources array remains untouched for universe verification
+    expect(capturedSources).toHaveLength(2);
+  });
 });
