@@ -11,10 +11,12 @@ import {
 } from 'react';
 import { Lock, RefreshCw, X } from 'lucide-react';
 import type { PreviewItemResponse } from '@/app/api/portfolios/preview/route';
+import { AdminApprovalsPanel } from '@/components/admin/admin-approvals-panel';
 import { AdminJobsPanel } from '@/components/admin/admin-jobs-panel';
 import { AdminPortfoliosTree } from '@/components/admin/admin-portfolios-tree';
 import { AdminSettingsPanel } from '@/components/admin/admin-settings-panel';
 import { AdminSubmissionsPanel } from '@/components/admin/admin-submissions-panel';
+import type { CommunityApprovalItem } from '@/lib/admin/community-approvals';
 import { AppNav } from '@/components/app-nav';
 import { dispatchNavStart } from '@/components/nav-progress';
 import {
@@ -64,12 +66,14 @@ export type AdminTabKey =
   | 'generate'
   | 'portfolios'
   | 'submissions'
+  | 'approvals'
   | 'settings';
 
 const ADMIN_TABS: readonly AdminTabKey[] = [
   'generate',
   'portfolios',
   'submissions',
+  'approvals',
   'settings',
 ] as const;
 
@@ -78,6 +82,7 @@ export function parseAdminTabParam(value: string | null | undefined): AdminTabKe
     value === 'generate' ||
     value === 'portfolios' ||
     value === 'submissions' ||
+    value === 'approvals' ||
     value === 'settings'
   ) {
     return value;
@@ -108,6 +113,8 @@ interface AdminClientProps {
   passwordGateEnabled: boolean;
   initialSubmissions?: AdminPromptSubmissionItem[];
   initialPendingSubmissionsCount?: number;
+  initialApprovals?: CommunityApprovalItem[];
+  initialPendingApprovalsCount?: number;
   initialJobs?: GenerationJobItem[];
   initialJobsError?: string | null;
   initialMetadataSummary?: AdminMetadataSummary | null;
@@ -122,6 +129,8 @@ export function AdminClient({
   passwordGateEnabled,
   initialSubmissions = [],
   initialPendingSubmissionsCount = 0,
+  initialApprovals = [],
+  initialPendingApprovalsCount = 0,
   initialJobs = [],
   initialJobsError = null,
   initialMetadataSummary = null,
@@ -287,6 +296,18 @@ export function AdminClient({
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(
     null
   );
+
+  // Community Approvals queue
+  const [approvals, setApprovals] =
+    useState<CommunityApprovalItem[]>(initialApprovals);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(
+    initialPendingApprovalsCount
+  );
+  const [loadingApprovals, setLoadingApprovals] = useState(false);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [approvalsFilter, setApprovalsFilter] = useState<
+    'pending_review' | 'all'
+  >('pending_review');
 
   const handleUnauthorizedResponse = useCallback((res: Response): boolean => {
     if (res.status === 401) {
@@ -1496,6 +1517,77 @@ export function AdminClient({
     }
   }
 
+  async function handleRefreshApprovals(
+    statusFilter: 'pending_review' | 'all' = approvalsFilter
+  ) {
+    setApprovalsFilter(statusFilter);
+    setLoadingApprovals(true);
+    setApprovalsError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/community-approvals?status=${statusFilter}`,
+        { cache: 'no-store' }
+      );
+      if (handleUnauthorizedResponse(res)) return;
+      const body = (await res.json().catch(() => ({}))) as {
+        approvals?: CommunityApprovalItem[];
+        pending_count?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setApprovalsError(
+          body.error ?? 'Failed to load community approvals.'
+        );
+        return;
+      }
+      setApprovals(body.approvals ?? []);
+      if (typeof body.pending_count === 'number') {
+        setPendingApprovalsCount(body.pending_count);
+      }
+    } catch {
+      setApprovalsError('Network error while loading community approvals.');
+    } finally {
+      setLoadingApprovals(false);
+    }
+  }
+
+  async function handleModerateApproval(
+    id: string,
+    payload: {
+      action: 'approve' | 'reject' | 'revoke';
+      rejection_reason?: string;
+      display_title?: string;
+      universe_label?: string | null;
+    }
+  ): Promise<boolean> {
+    setApprovalsError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/community-approvals/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (handleUnauthorizedResponse(res)) return false;
+      const body = (await res.json().catch(() => ({}))) as {
+        approval?: CommunityApprovalItem;
+        error?: string;
+      };
+      if (!res.ok) {
+        setApprovalsError(body.error ?? 'Failed to update approval status.');
+        return false;
+      }
+      await handleRefreshApprovals(approvalsFilter);
+      router.refresh();
+      return true;
+    } catch {
+      setApprovalsError('Network error while moderating community group.');
+      return false;
+    }
+  }
+
   async function handleSignOut() {
     await fetch('/api/gate/logout', { method: 'POST' });
     window.location.assign('/login');
@@ -1670,7 +1762,9 @@ export function AdminClient({
                   ? 'Portfolios'
                   : tabKey === 'submissions'
                     ? 'Submissions'
-                    : 'Data & Settings';
+                    : tabKey === 'approvals'
+                      ? 'Approvals'
+                      : 'Data & Settings';
 
             return (
               <button
@@ -1705,6 +1799,12 @@ export function AdminClient({
                 {tabKey === 'submissions' && pendingSubmissionsCount > 0 ? (
                   <span className="rounded-full bg-zinc-950 px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-white dark:bg-zinc-100 dark:text-zinc-950">
                     {pendingSubmissionsCount}
+                  </span>
+                ) : null}
+
+                {tabKey === 'approvals' && pendingApprovalsCount > 0 ? (
+                  <span className="rounded-full bg-amber-600 px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-white dark:bg-amber-500 dark:text-zinc-950">
+                    {pendingApprovalsCount}
                   </span>
                 ) : null}
 
@@ -2661,6 +2761,17 @@ export function AdminClient({
               onUseInGenerator={handleLoadSubmission}
               onUpdateStatus={handleUpdateSubmissionStatus}
               onDelete={handleDeleteSubmission}
+            />
+          ) : null}
+
+          {activeTab === 'approvals' ? (
+            <AdminApprovalsPanel
+              approvals={approvals}
+              pendingCount={pendingApprovalsCount}
+              loading={loadingApprovals}
+              error={approvalsError}
+              onRefresh={handleRefreshApprovals}
+              onModerate={handleModerateApproval}
             />
           ) : null}
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import {
@@ -178,19 +178,26 @@ export async function findActiveDuplicateJob(
   db: AnyPgDb,
   promptText: string,
   modelId: string,
-  market: MarketCode = 'IN'
+  market: MarketCode = 'IN',
+  ownerUserId?: string | null
 ): Promise<GenerationJobRow | null> {
+  const conditions = [
+    eq(generationJobs.prompt_text, promptText.trim()),
+    eq(generationJobs.model_id, modelId.trim()),
+    eq(generationJobs.market, market),
+    inArray(generationJobs.status, [...ACTIVE_JOB_STATUSES]),
+  ];
+  if (ownerUserId !== undefined) {
+    conditions.push(
+      ownerUserId === null
+        ? isNull(generationJobs.owner_user_id)
+        : eq(generationJobs.owner_user_id, ownerUserId)
+    );
+  }
   const [row] = await db
     .select()
     .from(generationJobs)
-    .where(
-      and(
-        eq(generationJobs.prompt_text, promptText.trim()),
-        eq(generationJobs.model_id, modelId.trim()),
-        eq(generationJobs.market, market),
-        inArray(generationJobs.status, [...ACTIVE_JOB_STATUSES])
-      )
-    )
+    .where(and(...conditions))
     .orderBy(desc(generationJobs.created_at))
     .limit(1);
 

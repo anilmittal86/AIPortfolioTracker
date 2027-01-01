@@ -37,6 +37,7 @@ type MarketFilterValue = 'ALL' | MarketCode;
 interface DashboardClientProps {
   initialData: ListPortfoliosResult;
   initialDbWarning?: string | null;
+  isUserSignedIn?: boolean;
 }
 
 const BENCHMARK_STEPS = [
@@ -96,6 +97,7 @@ function cellColorClass(
 export function DashboardClient({
   initialData,
   initialDbWarning = null,
+  isUserSignedIn = false,
 }: DashboardClientProps) {
   const [marketFilter, setMarketFilter] = useState<MarketFilterValue>('ALL');
   const [universeFilter, setUniverseFilter] = useState<string>('ALL');
@@ -317,6 +319,13 @@ export function DashboardClient({
             </h1>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Link
+                href={isUserSignedIn ? '/dashboard' : '/auth/sign-in?next=/dashboard'}
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-zinc-950 px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs transition-opacity hover:opacity-90 sm:min-h-0 sm:py-1 dark:bg-zinc-100 dark:text-zinc-950"
+              >
+                Build Your Own Portfolio
+              </Link>
+
               <button
                 type="button"
                 onClick={() => setSuggestOpen(true)}
@@ -689,9 +698,21 @@ export function DashboardClient({
                           ) : null}
                         </div>
 
-                        <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                          {metaParts.join(' · ')}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                          <span>{metaParts.join(' · ')}</span>
+                          {group.is_community ? (
+                            <span className="inline-flex items-center gap-1 font-sans">
+                              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700">
+                                Community
+                              </span>
+                              {group.author_display_name ? (
+                                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                  by {group.author_display_name}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </div>
                       </button>
 
                       <div className="flex shrink-0 items-center justify-end gap-2">

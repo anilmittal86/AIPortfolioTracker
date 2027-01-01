@@ -764,6 +764,14 @@ export function AdminPortfoliosTree({
                             >
                               {g.visibility === 'public' ? 'Public' : 'Hidden'}
                             </span>
+                            {g.owner_user_id ? (
+                              <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700">
+                                Community
+                                {g.author_display_name
+                                  ? ` · ${g.author_display_name}`
+                                  : ''}
+                              </span>
+                            ) : null}
                             {g.polarity === 'bearish_watchlist' ? (
                               <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 ring-1 ring-inset ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700">
                                 Bearish Watchlist

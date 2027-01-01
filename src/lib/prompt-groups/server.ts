@@ -6,6 +6,7 @@ import {
   promptGroups,
   type PromptGroupPolarity,
   type PromptGroupVisibility,
+  type PublishStatus,
 } from '@/db/schema';
 import {
   getMarketConfig,
@@ -33,6 +34,9 @@ export interface AdminPromptGroupItem {
   display_title: string;
   canonical_prompt: string;
   prompt_hash: string;
+  owner_user_id: string | null;
+  author_display_name: string | null;
+  publish_status: PublishStatus;
   universe_label: string | null;
   market: MarketCode;
   target_stock_count: number | null;
@@ -218,6 +222,9 @@ export async function listAdminPromptGroups(
     display_title: g.display_title,
     canonical_prompt: g.canonical_prompt,
     prompt_hash: g.prompt_hash,
+    owner_user_id: g.owner_user_id ?? null,
+    author_display_name: g.author_display_name ?? null,
+    publish_status: g.publish_status ?? 'private',
     universe_label: g.universe_label,
     market: normalizeMarketCode(g.market),
     target_stock_count: g.target_stock_count,
@@ -279,10 +286,13 @@ export async function updatePromptGroupById(
     const existingMarket = normalizeMarketCode(existing.market);
     const nextHash = sha256PromptHash(trimmedPrompt, existingMarket);
     if (nextHash !== existing.prompt_hash) {
+      const ownerFilter = existing.owner_user_id
+        ? eq(promptGroups.owner_user_id, existing.owner_user_id)
+        : isNull(promptGroups.owner_user_id);
       const [conflict] = await db
         .select({ id: promptGroups.id, display_title: promptGroups.display_title })
         .from(promptGroups)
-        .where(eq(promptGroups.prompt_hash, nextHash))
+        .where(and(eq(promptGroups.prompt_hash, nextHash), ownerFilter))
         .limit(1);
       if (conflict && conflict.id !== id) {
         throw new PromptGroupConflictError(
@@ -313,6 +323,9 @@ export async function updatePromptGroupById(
     display_title: updated.display_title,
     canonical_prompt: updated.canonical_prompt,
     prompt_hash: updated.prompt_hash,
+    owner_user_id: updated.owner_user_id ?? null,
+    author_display_name: updated.author_display_name ?? null,
+    publish_status: updated.publish_status ?? 'private',
     universe_label: updated.universe_label,
     market: normalizeMarketCode(updated.market),
     target_stock_count: updated.target_stock_count,

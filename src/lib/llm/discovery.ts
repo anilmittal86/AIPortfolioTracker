@@ -692,3 +692,43 @@ export async function discoverAvailableModels(options?: {
 
   return result;
 }
+
+/**
+ * Curated OpenRouter-only model catalog for consumer BYOK runs.
+ * Always includes Google models routed via OpenRouter even when GEMINI_API_KEY is set on the platform.
+ */
+export function getConsumerOpenRouterModels(): ModelPreset[] {
+  return FRONTIER_OPENROUTER_MODELS.map((m) => ({
+    id: m.id,
+    label: m.label,
+    provider: 'openrouter',
+    apiModel: m.id,
+  }));
+}
+
+export function resolveConsumerOpenRouterModel(
+  modelId: string,
+  explicitApiModel?: string
+): ModelPreset | null {
+  const normalizedId = modelId.trim().toLowerCase();
+  if (!normalizedId) return null;
+
+  const matched = FRONTIER_OPENROUTER_MODELS.find(
+    (m) => m.id.toLowerCase() === normalizedId
+  );
+  if (!matched) return null;
+
+  if (explicitApiModel !== undefined) {
+    const normalizedApi = explicitApiModel.trim().toLowerCase();
+    if (normalizedApi && normalizedApi !== matched.id.toLowerCase()) {
+      return null;
+    }
+  }
+
+  return {
+    id: matched.id,
+    label: matched.label,
+    provider: 'openrouter',
+    apiModel: matched.id,
+  };
+}

@@ -4,6 +4,7 @@ import {
   ADMIN_SESSION_COOKIE_NAME,
   verifyAdminSessionToken,
 } from '@/lib/auth/admin';
+import { getAuthenticatedUser } from '@/lib/auth/user';
 import { getCachedPortfolioDetailWithFallback } from '@/lib/portfolios/cached';
 import { buildPortfolioWorkbookBuffer } from '@/lib/portfolios/export-excel';
 import { getPortfolioDetail } from '@/lib/portfolios/service';
@@ -31,9 +32,20 @@ export async function GET(
     const isAdmin = await verifyAdminSessionToken(
       request.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value
     );
-    const detail = isAdmin
-      ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
+    const user = await getAuthenticatedUser();
+    let detail = isAdmin
+      ? await getPortfolioDetail(getDb(), slug, {
+          includeHidden: true,
+          viewerUserId: user?.id ?? null,
+        })
       : await getCachedPortfolioDetailWithFallback(slug);
+
+    if (!detail && !isAdmin && user) {
+      detail = await getPortfolioDetail(getDb(), slug, {
+        includeHidden: false,
+        viewerUserId: user.id,
+      });
+    }
 
     if (!detail) {
       return NextResponse.json(

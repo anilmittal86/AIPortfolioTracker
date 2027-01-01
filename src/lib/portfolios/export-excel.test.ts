@@ -51,6 +51,9 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         initial_capital: 1_000_000,
         is_demo_seed: false,
         is_hidden: false,
+        owner_user_id: null,
+        author_display_name: null,
+        publish_status: null,
         rejected_symbols: [
           {
             symbol: 'JBCHEPHARM',
@@ -67,6 +70,7 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         search_queries: null,
       },
       is_hidden_view: false,
+      is_owner: false,
       metrics: {
         return_1m: null,
         return_3m: null,

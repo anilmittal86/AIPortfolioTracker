@@ -1,4 +1,5 @@
 import { DashboardClient } from '@/components/dashboard-client';
+import { getAuthenticatedUser } from '@/lib/auth/user';
 import { getCachedPortfoliosSummary } from '@/lib/portfolios/cached';
 import type { ListPortfoliosResult } from '@/lib/portfolios/service';
 
@@ -22,6 +23,7 @@ export default async function HomePage() {
     available_models: [],
   };
   let initialDbWarning: string | null = null;
+  const user = await getAuthenticatedUser();
 
   if (!process.env.DATABASE_URL?.trim()) {
     initialDbWarning =
@@ -41,6 +43,7 @@ export default async function HomePage() {
     <DashboardClient
       initialData={initialData}
       initialDbWarning={initialDbWarning}
+      isUserSignedIn={Boolean(user)}
     />
   );
 }

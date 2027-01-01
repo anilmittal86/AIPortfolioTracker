@@ -3,6 +3,10 @@ import { AdminLoginGate } from '@/components/admin-login-gate';
 import { getDb } from '@/db';
 import { isPasswordGateEnabled } from '@/lib/auth';
 import {
+  listCommunityApprovals,
+  type CommunityApprovalItem,
+} from '@/lib/admin/community-approvals';
+import {
   isAdminPasswordConfigured,
   isAdminRequestAuthenticated,
 } from '@/lib/auth/admin';
@@ -46,6 +50,7 @@ export default async function AdminPage() {
   const [
     summaryResult,
     submissionsResult,
+    approvalsResult,
     jobsResult,
     metadataSummary,
     discoveredModels,
@@ -53,6 +58,9 @@ export default async function AdminPage() {
     hasDb ? getCachedAdminPortfolios().catch(() => null) : Promise.resolve(null),
     hasDb
       ? listAdminPromptSubmissions(getDb(), 'all').catch(() => null)
+      : Promise.resolve(null),
+    hasDb
+      ? listCommunityApprovals(getDb(), 'pending_review').catch(() => null)
       : Promise.resolve(null),
     hasDb
       ? listAdminGenerationJobs(getDb(), 20).catch((err) => {
@@ -82,6 +90,9 @@ export default async function AdminPage() {
   const initialSubmissions: AdminPromptSubmissionItem[] =
     submissionsResult?.submissions ?? [];
   const initialPendingSubmissionsCount = submissionsResult?.pending_count ?? 0;
+  const initialApprovals: CommunityApprovalItem[] =
+    approvalsResult?.approvals ?? [];
+  const initialPendingApprovalsCount = approvalsResult?.pending_count ?? 0;
   const initialJobs: GenerationJobItem[] = jobsResult?.jobs ?? [];
 
   return (
@@ -94,6 +105,8 @@ export default async function AdminPage() {
       passwordGateEnabled={passwordGateEnabled}
       initialSubmissions={initialSubmissions}
       initialPendingSubmissionsCount={initialPendingSubmissionsCount}
+      initialApprovals={initialApprovals}
+      initialPendingApprovalsCount={initialPendingApprovalsCount}
       initialJobs={initialJobs}
       initialJobsError={initialJobsError}
       initialMetadataSummary={initialMetadataSummary}

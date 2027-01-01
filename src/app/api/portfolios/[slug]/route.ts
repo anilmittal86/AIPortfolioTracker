@@ -6,6 +6,7 @@ import {
   requireAdminApiAuth,
   verifyAdminSessionToken,
 } from '@/lib/auth/admin';
+import { getAuthenticatedUser } from '@/lib/auth/user';
 import {
   getCachedPortfolioDetailWithFallback,
   revalidatePortfoliosCache,
@@ -33,9 +34,26 @@ export async function GET(
     const isAdmin = await verifyAdminSessionToken(
       request.cookies.get(ADMIN_SESSION_COOKIE_NAME)?.value
     );
-    const detail = isAdmin
-      ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
+    const user = await getAuthenticatedUser();
+    let detail = isAdmin
+      ? await getPortfolioDetail(getDb(), slug, {
+          includeHidden: true,
+          viewerUserId: user?.id ?? null,
+        })
       : await getCachedPortfolioDetailWithFallback(slug);
+
+    let usedPrivateRead = isAdmin;
+    if (detail && !isAdmin && user && detail.portfolio.owner_user_id === user.id) {
+      detail = { ...detail, is_owner: true };
+      usedPrivateRead = true;
+    } else if (!detail && !isAdmin && user) {
+      detail = await getPortfolioDetail(getDb(), slug, {
+        includeHidden: false,
+        viewerUserId: user.id,
+      });
+      usedPrivateRead = Boolean(detail);
+    }
+
     if (!detail) {
       return NextResponse.json(
         { error: `Portfolio "${slug}" not found` },
@@ -46,7 +64,7 @@ export async function GET(
     return NextResponse.json(detail, {
       headers: {
         'Server-Timing': `app;dur=${dur}`,
-        ...(isAdmin ? { 'Cache-Control': 'private, no-store' } : {}),
+        ...(usedPrivateRead ? { 'Cache-Control': 'private, no-store' } : {}),
       },
     });
   } catch (err) {

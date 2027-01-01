@@ -10,10 +10,12 @@ import {
   promptGroups,
   syncLogs,
   tickerMetadata,
+  type BillingSource,
   type CitedSourceItem,
   type GenerationMode,
   type PromptGroupPolarity,
   type PromptGroupVisibility,
+  type PublishStatus,
   type ReasoningType,
   type RejectedSymbolAudit,
 } from '@/db/schema';
@@ -164,6 +166,8 @@ export interface PromptGroupSummaryItem {
   target_stock_count: number | null;
   polarity: PromptGroupPolarity;
   visibility: PromptGroupVisibility;
+  is_community: boolean;
+  author_display_name: string | null;
   is_persisted: boolean;
   model_count: number;
   has_mixed_start_dates: boolean;
@@ -247,6 +251,9 @@ export interface PortfolioDetailResponse {
     initial_capital: number;
     is_demo_seed: boolean;
     is_hidden: boolean;
+    owner_user_id: string | null;
+    author_display_name: string | null;
+    publish_status: PublishStatus | null;
     rejected_symbols: RejectedSymbolAudit[];
     methodology_notes: string[] | null;
     reasoning_trace: string | null;
@@ -255,6 +262,7 @@ export interface PortfolioDetailResponse {
     search_queries: string[] | null;
   };
   is_hidden_view: boolean;
+  is_owner: boolean;
   metrics: HorizonMetrics;
   alpha_metrics: BenchmarkAlphaMetrics;
   prompt_group: PortfolioPromptGroupDetail | null;
@@ -741,6 +749,9 @@ export async function lockValidatedPortfolio(
   groupOptions?: {
     prompt_group_id?: string | null;
     new_prompt_group?: NewPromptGroupInput | null;
+    owner_user_id?: string | null;
+    generation_job_id?: string | null;
+    billing_source?: BillingSource;
   }
 ): Promise<{
   id: string;
@@ -757,6 +768,10 @@ export async function lockValidatedPortfolio(
   }
 
   const t0Date = preview.t0_price_date;
+  const ownerUserId = groupOptions?.owner_user_id ?? null;
+  const generationJobId = groupOptions?.generation_job_id ?? null;
+  const billingSource: BillingSource =
+    groupOptions?.billing_source ?? 'platform';
 
   return db.transaction(async (tx) => {
     const slug = await generateUniqueSlug(tx, preview.title);
@@ -770,6 +785,7 @@ export async function lockValidatedPortfolio(
       portfolio_title: preview.title,
       holdings_count: preview.valid_holdings.length,
       market: marketCfg.code,
+      owner_user_id: ownerUserId,
       explicit_group_id: groupOptions?.prompt_group_id ?? null,
       new_group: groupOptions?.new_prompt_group ?? null,
     });
@@ -781,6 +797,9 @@ export async function lockValidatedPortfolio(
         title: preview.title,
         prompt_text: preview.prompt_text,
         prompt_group_id: promptGroupId,
+        owner_user_id: ownerUserId,
+        generation_job_id: generationJobId,
+        billing_source: billingSource,
         model_id: preview.model_id,
         model_provider: preview.model_provider,
         web_search_enabled: preview.web_search_enabled,
@@ -1525,6 +1544,13 @@ export async function listPortfoliosSummary(
         target_stock_count: persisted.target_stock_count,
         polarity: persisted.polarity,
         visibility: persisted.visibility,
+        is_community:
+          persisted.owner_user_id != null &&
+          persisted.publish_status === 'approved',
+        author_display_name:
+          persisted.owner_user_id != null
+            ? (persisted.author_display_name ?? null)
+            : null,
         is_persisted: true,
         model_count: items.length,
         has_mixed_start_dates: dateStats.hasMixedStartDates,
@@ -1549,6 +1575,8 @@ export async function listPortfoliosSummary(
         detectRequestedStockCount(solo.prompt_text) ?? solo.stocks_count,
       polarity: inferPromptPolarity(solo.prompt_text, solo.title),
       visibility: 'public',
+      is_community: false,
+      author_display_name: null,
       is_persisted: false,
       model_count: items.length,
       has_mixed_start_dates: false,
@@ -1592,7 +1620,7 @@ export async function listPortfoliosSummary(
 export async function getPortfolioDetail(
   db: AnyPgDb,
   slug: string,
-  options?: { includeHidden?: boolean }
+  options?: { includeHidden?: boolean; viewerUserId?: string | null }
 ): Promise<PortfolioDetailResponse | null> {
   const [p] = await db
     .select()
@@ -1623,6 +1651,7 @@ export async function getPortfolioDetail(
           .select({
             id: portfolios.id,
             slug: portfolios.slug,
+            owner_user_id: portfolios.owner_user_id,
             model_id: portfolios.model_id,
             model_provider: portfolios.model_provider,
             t0_price_date: portfolios.t0_price_date,
@@ -1640,15 +1669,27 @@ export async function getPortfolioDetail(
     publish_status: 'private' as const,
   };
   const isVisiblePublicly = isPubliclyVisiblePortfolio(p, effectiveGroup);
-  if (!isVisiblePublicly && !options?.includeHidden) {
+  const isOwner = Boolean(
+    options?.viewerUserId &&
+      p.owner_user_id &&
+      p.owner_user_id === options.viewerUserId
+  );
+  if (!isVisiblePublicly && !options?.includeHidden && !isOwner) {
     return null;
   }
 
   const siblingRows = options?.includeHidden
     ? siblingRowsRaw
-    : siblingRowsRaw.filter((s) =>
-        isPubliclyVisiblePortfolio(s, effectiveGroup)
-      );
+    : isOwner
+      ? siblingRowsRaw.filter(
+          (s) =>
+            isPubliclyVisiblePortfolio(s, effectiveGroup) ||
+            (s.owner_user_id != null &&
+              s.owner_user_id === options?.viewerUserId)
+        )
+      : siblingRowsRaw.filter((s) =>
+          isPubliclyVisiblePortfolio(s, effectiveGroup)
+        );
 
   const t0Date = String(p.t0_price_date).slice(0, 10);
   const navSeries: NavHistoryPoint[] = rawNavRows.map((n) => ({
@@ -1861,6 +1902,9 @@ export async function getPortfolioDetail(
       initial_capital: Number(p.initial_capital),
       is_demo_seed: p.is_demo_seed,
       is_hidden: p.is_hidden,
+      owner_user_id: p.owner_user_id ?? null,
+      author_display_name: groupRow?.author_display_name ?? null,
+      publish_status: groupRow?.publish_status ?? null,
       rejected_symbols: p.rejected_symbols_json ?? [],
       methodology_notes:
         Array.isArray(p.methodology_notes) && p.methodology_notes.length > 0
@@ -1880,6 +1924,7 @@ export async function getPortfolioDetail(
           : null,
     },
     is_hidden_view: !isVisiblePublicly,
+    is_owner: isOwner,
     metrics,
     alpha_metrics: alphaMetrics,
     prompt_group: promptGroupDetail,

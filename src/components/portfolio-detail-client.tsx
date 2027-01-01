@@ -229,17 +229,32 @@ export function PortfolioDetailClient({
             className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
           >
             <EyeOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span>Hidden — visible to admins only</span>
+            <span>
+              {detail.is_owner
+                ? portfolio.publish_status === 'pending_review'
+                  ? 'Pending Leaderboard Approval'
+                  : 'Private Portfolio · Only visible to you'
+                : 'Hidden — visible to admins only'}
+            </span>
           </div>
         ) : null}
 
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs">
-          <Link
-            href="/"
-            className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
-          >
-            Portfolios
-          </Link>
+          {detail.is_owner && detail.is_hidden_view ? (
+            <Link
+              href="/dashboard"
+              className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              ← Back to My Dashboard
+            </Link>
+          ) : (
+            <Link
+              href="/"
+              className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              Portfolios
+            </Link>
+          )}
           <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
             /
           </span>

@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { PortfolioDetailClient } from '@/components/portfolio-detail-client';
 import { getDb } from '@/db';
 import { isAdminRequestAuthenticated } from '@/lib/auth/admin';
+import { getAuthenticatedUser } from '@/lib/auth/user';
 import { getCachedPortfolioDetailWithFallback } from '@/lib/portfolios/cached';
 import { getPortfolioDetail } from '@/lib/portfolios/service';
 
@@ -31,10 +32,26 @@ export default async function PortfolioDetailPage({
     );
   }
 
-  const isAdmin = await isAdminRequestAuthenticated();
-  const detail = isAdmin
-    ? await getPortfolioDetail(getDb(), slug, { includeHidden: true })
+  const [isAdmin, user] = await Promise.all([
+    isAdminRequestAuthenticated(),
+    getAuthenticatedUser(),
+  ]);
+  let detail = isAdmin
+    ? await getPortfolioDetail(getDb(), slug, {
+        includeHidden: true,
+        viewerUserId: user?.id ?? null,
+      })
     : await getCachedPortfolioDetailWithFallback(slug);
+
+  if (detail && !isAdmin && user && detail.portfolio.owner_user_id === user.id) {
+    detail = { ...detail, is_owner: true };
+  } else if (!detail && !isAdmin && user) {
+    detail = await getPortfolioDetail(getDb(), slug, {
+      includeHidden: false,
+      viewerUserId: user.id,
+    });
+  }
+
   if (!detail) {
     notFound();
   }
