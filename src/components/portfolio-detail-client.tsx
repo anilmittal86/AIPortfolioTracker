@@ -46,13 +46,42 @@ export function PortfolioDetailClient({
   const [exportError, setExportError] = useState<string | null>(null);
   const [compositionFilter, setCompositionFilter] =
     useState<CompositionFilter>(null);
+  const [highlightedSymbol, setHighlightedSymbol] = useState<string | null>(
+    null
+  );
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
+
+  function jumpToHoldingRow(symbol: string) {
+    const cleanSym = symbol.trim().toUpperCase();
+    // Clear active composition filter if the target stock is hidden by it
+    if (
+      compositionFilter &&
+      !filteredHoldings.some((h) => h.symbol.toUpperCase() === cleanSym)
+    ) {
+      setCompositionFilter(null);
+    }
+    setHighlightedSymbol(cleanSym);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedSymbol((curr) => (curr === cleanSym ? null : curr));
+    }, 2200);
+
+    requestAnimationFrame(() => {
+      const desktopEl = document.getElementById(`holding-row-${cleanSym}`);
+      const mobileEl = document.getElementById(`holding-card-${cleanSym}`);
+      const target =
+        desktopEl && desktopEl.offsetParent !== null ? desktopEl : mobileEl;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 
   async function handleCopyPrompt() {
     try {
@@ -506,10 +535,14 @@ export function PortfolioDetailClient({
         {/* Section A — Model Selection Dossier */}
         <PortfolioDossier
           methodologyNotes={portfolio.methodology_notes ?? null}
+          excludedCandidates={portfolio.excluded_candidates ?? null}
+          limitations={portfolio.limitations ?? null}
           reasoningTrace={portfolio.reasoning_trace ?? null}
           reasoningType={portfolio.reasoning_type ?? null}
           citedSources={portfolio.cited_sources ?? null}
           searchQueries={portfolio.search_queries ?? null}
+          sourceMatchedTickers={detail.source_matched_tickers}
+          onSelectTicker={jumpToHoldingRow}
           createdAt={portfolio.created_at}
           generationMode={portfolio.generation_mode}
         />
@@ -560,8 +593,20 @@ export function PortfolioDetailClient({
             </div>
 
             <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-              {sortedHoldings.map((h) => (
-                <div key={h.symbol} className="px-4 py-3.5">
+              {sortedHoldings.map((h) => {
+                const isHighlighted =
+                  highlightedSymbol === h.symbol.trim().toUpperCase();
+                const hasMetaLine =
+                  Boolean(h.weight_rationale) ||
+                  Boolean(h.matched_sources && h.matched_sources.length > 0);
+                return (
+                <div
+                  key={h.symbol}
+                  id={`holding-card-${h.symbol.trim().toUpperCase()}`}
+                  className={`px-4 py-3.5 transition-colors duration-300 ${
+                    isHighlighted ? 'bg-amber-50/70 dark:bg-amber-950/25' : ''
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-zinc-50">
@@ -609,8 +654,33 @@ export function PortfolioDetailClient({
                       {h.rationale}
                     </p>
                   ) : null}
+                  {hasMetaLine ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                      {h.weight_rationale ? (
+                        <span>
+                          <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                            Weight:
+                          </span>{' '}
+                          {h.weight_rationale}
+                        </span>
+                      ) : null}
+                      {h.matched_sources?.slice(0, 2).map((src) => (
+                        <a
+                          key={src.url}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={src.title}
+                          className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-50"
+                        >
+                          {src.domain} ↗
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -683,10 +753,20 @@ export function PortfolioDetailClient({
                     4,
                     Math.min(100, (h.weight_pct / maxWeightPct) * 100)
                   );
+                  const isHighlighted =
+                    highlightedSymbol === h.symbol.trim().toUpperCase();
+                  const hasMetaLine =
+                    Boolean(h.weight_rationale) ||
+                    Boolean(h.matched_sources && h.matched_sources.length > 0);
                   return (
                     <tr
                       key={h.symbol}
-                      className="transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40"
+                      id={`holding-row-${h.symbol.trim().toUpperCase()}`}
+                      className={`transition-colors duration-300 hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40 ${
+                        isHighlighted
+                          ? 'bg-amber-50/75 dark:bg-amber-950/25'
+                          : ''
+                      }`}
                     >
                       <td className="whitespace-nowrap py-4 pr-3 pl-5 font-mono text-xs font-medium text-zinc-950 dark:text-zinc-50">
                         {h.symbol}
@@ -747,7 +827,31 @@ export function PortfolioDetailClient({
                         {formatReturnText(h.stock_return_pct)}
                       </td>
                       <td className="max-w-md py-4 pr-5 pl-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                        {h.rationale}
+                        <div>{h.rationale}</div>
+                        {hasMetaLine ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                            {h.weight_rationale ? (
+                              <span>
+                                <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                                  Weight:
+                                </span>{' '}
+                                {h.weight_rationale}
+                              </span>
+                            ) : null}
+                            {h.matched_sources?.slice(0, 2).map((src) => (
+                              <a
+                                key={src.url}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={src.title}
+                                className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-50"
+                              >
+                                {src.domain} ↗
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   );

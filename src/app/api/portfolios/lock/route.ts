@@ -11,7 +11,14 @@ import {
   generationJobs,
 } from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
-import { normalizeCitedSources, sanitizeMethodologyNotes } from '@/lib/llm/dossier';
+import {
+  normalizeCitedSources,
+  sanitizeExcludedCandidates,
+  sanitizeHoldingSourceUrls,
+  sanitizeLimitations,
+  sanitizeMethodologyNotes,
+  sanitizeWeightRationale,
+} from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
 import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
@@ -103,6 +110,21 @@ const lockRequestSchema = z
       .optional()
       .nullable(),
     search_queries: z.array(z.string().trim().min(1).max(500)).max(50).optional().nullable(),
+    excluded_candidates: z
+      .array(
+        z.object({
+          symbol: z.string().trim().min(1).max(30),
+          reason: z.string().trim().min(1).max(200),
+        })
+      )
+      .max(6)
+      .optional()
+      .nullable(),
+    limitations: z
+      .array(z.string().trim().min(1).max(240))
+      .max(4)
+      .optional()
+      .nullable(),
     holdings: z
       .array(
         z.object({
@@ -113,6 +135,8 @@ const lockRequestSchema = z
           entry_price: z.coerce.number().positive().optional(),
           units: z.coerce.number().positive().optional(),
           rationale: z.string().trim().min(1).default('Model selection'),
+          weight_rationale: z.string().max(240).optional().nullable(),
+          source_urls: z.array(z.string()).max(4).optional().nullable(),
         })
       )
       .min(1)
@@ -185,6 +209,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       reasoning_type?: 'raw' | 'summary' | null;
       cited_sources?: ReturnType<typeof normalizeCitedSources> | null;
       search_queries?: string[] | null;
+      excluded_candidates?: ReturnType<typeof sanitizeExcludedCandidates> | null;
+      limitations?: string[] | null;
     } = {};
     if (parsed.data.source_job_id) {
       const [jobRow] = await db
@@ -195,6 +221,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           cited_sources: generationJobs.cited_sources,
           search_queries: generationJobs.search_queries,
           search_queries_json: generationJobs.search_queries_json,
+          excluded_candidates: generationJobs.excluded_candidates,
+          limitations: generationJobs.limitations,
         })
         .from(generationJobs)
         .where(eq(generationJobs.id, parsed.data.source_job_id))
@@ -219,6 +247,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               ? normalizeCitedSources(jobRow.cited_sources)
               : null,
           search_queries: mergedQueries.length > 0 ? mergedQueries : null,
+          excluded_candidates:
+            sanitizeExcludedCandidates(jobRow.excluded_candidates) ?? null,
+          limitations: sanitizeLimitations(jobRow.limitations) ?? null,
         };
       }
     }
@@ -226,9 +257,27 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const sanitizedPayloadSources = parsed.data.cited_sources
       ? normalizeCitedSources(parsed.data.cited_sources)
       : null;
+    const effectiveSources =
+      jobDossier.cited_sources && jobDossier.cited_sources.length > 0
+        ? jobDossier.cited_sources
+        : sanitizedPayloadSources && sanitizedPayloadSources.length > 0
+          ? sanitizedPayloadSources
+          : null;
+    const selectedSymbolSet = new Set(
+      parsed.data.holdings
+        .map((h) => normalizeMarketTicker(h.symbol, parsed.data.market))
+        .filter(Boolean)
+    );
 
     const preview = await prepareLockPreviewFromSnapshot(db, {
       ...parsed.data,
+      holdings: parsed.data.holdings.map((h) => ({
+        ...h,
+        weight_rationale: sanitizeWeightRationale(h.weight_rationale) ?? null,
+        source_urls: effectiveSources
+          ? sanitizeHoldingSourceUrls(h.source_urls, effectiveSources)
+          : sanitizeHoldingSourceUrls(h.source_urls),
+      })),
       methodology_notes:
         jobDossier.methodology_notes ??
         sanitizeMethodologyNotes(parsed.data.methodology_notes) ??
@@ -237,14 +286,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         jobDossier.reasoning_trace ?? parsed.data.reasoning_trace ?? null,
       reasoning_type:
         jobDossier.reasoning_type ?? parsed.data.reasoning_type ?? null,
-      cited_sources:
-        jobDossier.cited_sources && jobDossier.cited_sources.length > 0
-          ? jobDossier.cited_sources
-          : sanitizedPayloadSources && sanitizedPayloadSources.length > 0
-            ? sanitizedPayloadSources
-            : null,
+      cited_sources: effectiveSources,
       search_queries:
         jobDossier.search_queries ?? parsed.data.search_queries ?? null,
+      excluded_candidates:
+        sanitizeExcludedCandidates(
+          jobDossier.excluded_candidates ?? parsed.data.excluded_candidates,
+          selectedSymbolSet
+        ) ?? null,
+      limitations:
+        jobDossier.limitations ??
+        sanitizeLimitations(parsed.data.limitations) ??
+        null,
     });
     if (!preview.can_lock) {
       return NextResponse.json(

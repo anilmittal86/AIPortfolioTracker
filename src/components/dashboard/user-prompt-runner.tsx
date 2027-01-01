@@ -313,6 +313,8 @@ export function UserPromptRunner({
           company_name: h.company_name,
           weight_pct: h.weight_pct,
           rationale: h.rationale,
+          weight_rationale: h.weight_rationale ?? null,
+          source_urls: h.source_urls ?? null,
         })),
       };
 

@@ -2,18 +2,26 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronDown, ExternalLink, Search } from 'lucide-react';
-import type { CitedSourceItem, ReasoningType } from '@/db/schema';
-import { sanitizeDisplayUrl } from '@/lib/llm/dossier';
+import type {
+  CitedSourceItem,
+  ExcludedCandidateItem,
+  ReasoningType,
+} from '@/db/schema';
+import { normalizeSourceUrl, sanitizeDisplayUrl } from '@/lib/llm/dossier';
 
 export const DOSSIER_ROLLOUT_DATE = '31 Dec 2026';
 const DOSSIER_ROLLOUT_ISO_MS = Date.parse('2026-12-31T00:00:00.000Z');
 
 export interface PortfolioDossierProps {
   methodologyNotes: string[] | null;
+  excludedCandidates?: ExcludedCandidateItem[] | null;
+  limitations?: string[] | null;
   reasoningTrace: string | null;
   reasoningType: ReasoningType | null;
   citedSources: CitedSourceItem[] | null;
   searchQueries: string[] | null;
+  sourceMatchedTickers?: Record<string, string[]>;
+  onSelectTicker?: (symbol: string) => void;
   createdAt?: string;
   generationMode?: string;
 }
@@ -21,6 +29,8 @@ export interface PortfolioDossierProps {
 export function hasDossierContent(props: PortfolioDossierProps): boolean {
   return Boolean(
     (props.methodologyNotes && props.methodologyNotes.length > 0) ||
+      (props.excludedCandidates && props.excludedCandidates.length > 0) ||
+      (props.limitations && props.limitations.length > 0) ||
       (props.reasoningTrace && props.reasoningTrace.trim().length > 0) ||
       (props.citedSources && props.citedSources.length > 0) ||
       (props.searchQueries && props.searchQueries.length > 0)
@@ -29,10 +39,14 @@ export function hasDossierContent(props: PortfolioDossierProps): boolean {
 
 export function PortfolioDossier({
   methodologyNotes,
+  excludedCandidates,
+  limitations,
   reasoningTrace,
   reasoningType,
   citedSources,
   searchQueries,
+  sourceMatchedTickers,
+  onSelectTicker,
   createdAt,
   generationMode,
 }: PortfolioDossierProps) {
@@ -51,11 +65,15 @@ export function PortfolioDossier({
   }, [citedSources]);
 
   const notes = methodologyNotes ?? [];
+  const excluded = excludedCandidates ?? [];
+  const limitItems = limitations ?? [];
   const queries = searchQueries ?? [];
   const trimmedTrace = reasoningTrace?.trim() ?? '';
 
   if (
     notes.length === 0 &&
+    excluded.length === 0 &&
+    limitItems.length === 0 &&
     !trimmedTrace &&
     safeSources.length === 0 &&
     queries.length === 0
@@ -81,7 +99,11 @@ export function PortfolioDossier({
   }
 
   const hasLeftColumn =
-    notes.length > 0 || Boolean(trimmedTrace) || queries.length > 0;
+    notes.length > 0 ||
+    excluded.length > 0 ||
+    limitItems.length > 0 ||
+    Boolean(trimmedTrace) ||
+    queries.length > 0;
   const visibleSources = showAllSources
     ? safeSources
     : safeSources.slice(0, 5);
@@ -126,8 +148,57 @@ export function PortfolioDossier({
             </div>
           ) : null}
 
+          {excluded.length > 0 ? (
+            <div
+              className={
+                notes.length > 0
+                  ? 'border-t border-zinc-100 pt-4 dark:border-zinc-800/70'
+                  : ''
+              }
+            >
+              <h3 className="text-xs font-semibold text-zinc-950 dark:text-zinc-100">
+                Considered &amp; Excluded
+              </h3>
+              <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                {excluded.map((item) => (
+                  <li key={item.symbol}>
+                    <span className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                      {item.symbol}
+                    </span>{' '}
+                    — {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {limitItems.length > 0 ? (
+            <div
+              className={
+                notes.length > 0 || excluded.length > 0
+                  ? 'border-t border-zinc-100 pt-4 dark:border-zinc-800/70'
+                  : ''
+              }
+            >
+              <h3 className="text-xs font-semibold text-zinc-950 dark:text-zinc-100">
+                Verification &amp; Data Limits
+              </h3>
+              <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                {limitItems.map((limitText, idx) => (
+                  <li key={`${idx}-${limitText.slice(0, 16)}`}>{limitText}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {trimmedTrace ? (
-            <div className={notes.length > 0 ? 'border-t border-zinc-100 pt-4 dark:border-zinc-800/70' : ''}>
+            <div
+              className={
+                notes.length > 0 || excluded.length > 0 || limitItems.length > 0
+                  ? 'border-t border-zinc-100 pt-4 dark:border-zinc-800/70'
+                  : ''
+              }
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -165,7 +236,10 @@ export function PortfolioDossier({
           {queries.length > 0 ? (
             <div
               className={
-                notes.length > 0 || trimmedTrace
+                notes.length > 0 ||
+                excluded.length > 0 ||
+                limitItems.length > 0 ||
+                trimmedTrace
                   ? 'border-t border-zinc-100 pt-4 dark:border-zinc-800/70'
                   : ''
               }
@@ -200,46 +274,68 @@ export function PortfolioDossier({
               Sources Consulted ({safeSources.length})
             </h3>
             <ul className="mt-2.5 space-y-2.5">
-              {visibleSources.map((src) => (
-                <li
-                  key={src.url}
-                  className="rounded-lg border border-zinc-200/70 bg-zinc-50/50 p-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/40"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {src.domain}
-                    </span>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
-                        src.cited
-                          ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-500/25'
-                          : 'bg-zinc-100 text-zinc-600 ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/80'
-                      }`}
-                    >
-                      {src.cited ? 'Cited' : 'Consulted'}
-                    </span>
-                  </div>
-                  <a
-                    href={src.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1 inline-flex max-w-full items-start gap-1 text-xs font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-100"
+              {visibleSources.map((src) => {
+                const normKey = normalizeSourceUrl(src.url) ?? src.url;
+                const matchedTickers =
+                  sourceMatchedTickers?.[normKey] ??
+                  sourceMatchedTickers?.[src.url] ??
+                  [];
+
+                return (
+                  <li
+                    key={src.url}
+                    className="rounded-lg border border-zinc-200/70 bg-zinc-50/50 p-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/40"
                   >
-                    <span className="line-clamp-2 break-words">
-                      {src.title || src.url}
-                    </span>
-                    <ExternalLink
-                      aria-hidden="true"
-                      className="mt-0.5 h-3 w-3 shrink-0 text-zinc-400"
-                    />
-                  </a>
-                  {src.excerpt ? (
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
-                      {src.excerpt}
-                    </p>
-                  ) : null}
-                </li>
-              ))}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                        {src.domain}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
+                          src.cited
+                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-500/25'
+                            : 'bg-zinc-100 text-zinc-600 ring-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/80'
+                        }`}
+                      >
+                        {src.cited ? 'Cited' : 'Consulted'}
+                      </span>
+                    </div>
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-flex max-w-full items-start gap-1 text-xs font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-100"
+                    >
+                      <span className="line-clamp-2 break-words">
+                        {src.title || src.url}
+                      </span>
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="mt-0.5 h-3 w-3 shrink-0 text-zinc-400"
+                      />
+                    </a>
+                    {src.excerpt ? (
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
+                        {src.excerpt}
+                      </p>
+                    ) : null}
+                    {matchedTickers.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {matchedTickers.map((sym) => (
+                          <button
+                            key={sym}
+                            type="button"
+                            onClick={() => onSelectTicker?.(sym)}
+                            className="rounded border border-zinc-200/80 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-50"
+                          >
+                            {sym}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
 
             {hiddenSourcesCount > 0 ? (

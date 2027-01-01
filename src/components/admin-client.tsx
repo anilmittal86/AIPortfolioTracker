@@ -1003,6 +1003,8 @@ export function AdminClient({
           reasoning_type: p.reasoning_type ?? null,
           cited_sources: p.cited_sources ?? null,
           search_queries: p.search_queries ?? null,
+          excluded_candidates: p.excluded_candidates ?? null,
+          limitations: p.limitations ?? null,
           prompt_group_id:
             lockGroupSelection !== 'NEW' ? lockGroupSelection : null,
           initialVisibility:
@@ -1030,6 +1032,8 @@ export function AdminClient({
             entry_price: h.entry_price,
             units: h.units,
             rationale: h.rationale,
+            weight_rationale: h.weight_rationale ?? null,
+            source_urls: h.source_urls ?? null,
           })),
         }),
       });

@@ -1,4 +1,8 @@
-import type { CitedSourceItem, ReasoningType } from '@/db/schema';
+import type {
+  CitedSourceItem,
+  ExcludedCandidateItem,
+  ReasoningType,
+} from '@/db/schema';
 
 export function sanitizeDisplayUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -354,4 +358,114 @@ export function sanitizeMethodologyNotes(raw: unknown): string[] | undefined {
     .map((s) => (s.length > 240 ? `${s.slice(0, 237)}...` : s))
     .slice(0, 5);
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function isBareDomainUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (parsed.pathname === '' || parsed.pathname === '/') && !parsed.search;
+  } catch {
+    return true;
+  }
+}
+
+export function sanitizeWeightRationale(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > 140 ? `${cleaned.slice(0, 137)}...` : cleaned;
+}
+
+/**
+ * Sanitizes per-holding `source_urls`:
+ * - Strictly allows `http:` / `https:` non-bare-domain URLs.
+ * - When `allowedSources` is provided, strictly intersects against captured web-search URLs
+ *   from the same run (dropping any hallucinated or ungrounded URL).
+ * - Deduplicates and caps at 2 URLs per holding.
+ */
+export function sanitizeHoldingSourceUrls(
+  raw: unknown,
+  allowedSources?: ReadonlyArray<{ url: string }> | null
+): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+
+  let allowedSet: Set<string> | null = null;
+  if (allowedSources !== undefined) {
+    allowedSet = new Set<string>();
+    if (Array.isArray(allowedSources)) {
+      for (const src of allowedSources) {
+        if (!src?.url) continue;
+        const norm = normalizeSourceUrl(src.url);
+        if (norm && !isBareDomainUrl(norm)) {
+          allowedSet.add(norm.toLowerCase());
+        }
+      }
+    }
+    if (allowedSet.size === 0) return [];
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const norm = normalizeSourceUrl(item);
+    if (!norm || isBareDomainUrl(norm)) continue;
+    const key = norm.toLowerCase();
+    if (allowedSet && !allowedSet.has(key)) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(norm);
+    if (out.length >= 2) break;
+  }
+  return out;
+}
+
+export function sanitizeExcludedCandidates(
+  raw: unknown,
+  selectedSymbols?: ReadonlySet<string>
+): ExcludedCandidateItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: ExcludedCandidateItem[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { symbol?: unknown; reason?: unknown };
+    if (typeof rec.symbol !== 'string' || typeof rec.reason !== 'string') {
+      continue;
+    }
+    const symbol = rec.symbol.trim().toUpperCase().replace(/\.NS$/i, '');
+    const reasonRaw = rec.reason.replace(/\s+/g, ' ').trim();
+    if (!symbol || !reasonRaw) continue;
+    if (selectedSymbols && selectedSymbols.has(symbol)) continue;
+    if (seen.has(symbol)) continue;
+    seen.add(symbol);
+    out.push({
+      symbol: symbol.slice(0, 30),
+      reason:
+        reasonRaw.length > 160 ? `${reasonRaw.slice(0, 157)}...` : reasonRaw,
+    });
+    if (out.length >= 6) break;
+  }
+
+  return out.length > 0 ? out : undefined;
+}
+
+export function sanitizeLimitations(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    const capped =
+      cleaned.length > 200 ? `${cleaned.slice(0, 197)}...` : cleaned;
+    const key = capped.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(capped);
+    if (out.length >= 4) break;
+  }
+  return out.length > 0 ? out : undefined;
 }

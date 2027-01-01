@@ -12,7 +12,11 @@ import {
 import { requireUserApiAuth } from '@/lib/auth/user';
 import {
   normalizeCitedSources,
+  sanitizeExcludedCandidates,
+  sanitizeHoldingSourceUrls,
+  sanitizeLimitations,
   sanitizeMethodologyNotes,
+  sanitizeWeightRationale,
 } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
@@ -66,6 +70,8 @@ const myLockRequestSchema = z.object({
         company_name: z.string().trim().optional(),
         weight_pct: z.coerce.number().positive().max(100),
         rationale: z.string().trim().min(1).default('Model selection'),
+        weight_rationale: z.string().max(240).optional().nullable(),
+        source_urls: z.array(z.string()).max(4).optional().nullable(),
       })
     )
     .min(1)
@@ -205,6 +211,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ])
     );
 
+    const effectiveSources =
+      Array.isArray(jobRow.cited_sources) && jobRow.cited_sources.length > 0
+        ? normalizeCitedSources(jobRow.cited_sources)
+        : null;
+
     const preview = await prepareLockPreviewFromSnapshot(db, {
       title: payload.title,
       prompt_text: jobRow.prompt_text,
@@ -216,17 +227,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       t0_price_date: payload.t0_price_date ?? null,
       benchmark_symbol: payload.benchmark_symbol,
       rejected_symbols: payload.rejected_symbols,
-      holdings: payload.holdings,
+      holdings: payload.holdings.map((h) => ({
+        ...h,
+        weight_rationale: sanitizeWeightRationale(h.weight_rationale) ?? null,
+        source_urls: effectiveSources
+          ? sanitizeHoldingSourceUrls(h.source_urls, effectiveSources)
+          : sanitizeHoldingSourceUrls(h.source_urls),
+      })),
       methodology_notes: sanitizeMethodologyNotes(jobRow.methodology_notes) ?? null,
       reasoning_trace: jobRow.reasoning_trace?.trim() || null,
       reasoning_type: jobRow.reasoning_trace?.trim()
         ? (jobRow.reasoning_type ?? null)
         : null,
-      cited_sources:
-        Array.isArray(jobRow.cited_sources) && jobRow.cited_sources.length > 0
-          ? normalizeCitedSources(jobRow.cited_sources)
-          : null,
+      cited_sources: effectiveSources,
       search_queries: mergedQueries.length > 0 ? mergedQueries : null,
+      excluded_candidates:
+        sanitizeExcludedCandidates(jobRow.excluded_candidates, seen) ?? null,
+      limitations: sanitizeLimitations(jobRow.limitations) ?? null,
     });
 
     if (!preview.can_lock) {

@@ -78,10 +78,10 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
       mockCaller
     );
 
-    expect(calls[0].systemPrompt).toContain('<= 18 words maximum');
+    expect(calls[0].systemPrompt).toContain('<= 22 words maximum');
     expect(smallRes.conciseRationaleEnforced).toBe(true);
     expect(smallRes.holdings[0].rationale.split(/\s+/).length).toBeLessThanOrEqual(
-      18
+      22
     );
   });
 
@@ -134,7 +134,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(result.apiModelUsed).toBe('anthropic/claude-sonnet-4:online');
     expect(calls[0].webSearchEnabled).toBe(true);
     expect(calls[0].disableThinking).toBeUndefined();
-    expect(calls[0].systemPrompt).toContain('<= 12 words maximum');
+    expect(calls[0].systemPrompt).toContain('<= 22 words maximum');
     expect(calls[1].webSearchEnabled).toBe(false);
     expect(calls[1].disableThinking).toBe(true);
     expect(calls[1].timeoutMs).toBe(LLM_REPAIR_TIMEOUT_MS);
@@ -143,7 +143,7 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(result.holdings[0].symbol).toBe('TCS');
     expect(
       result.holdings[0].rationale.split(/\s+/).length
-    ).toBeLessThanOrEqual(12);
+    ).toBeLessThanOrEqual(22);
   });
 
   it('fails fast on timeout errors without re-invoking the provider', async () => {
@@ -590,8 +590,83 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(
       openAiEvents.filter((e) => e.type === 'chunk' && e.isThought)
     ).toHaveLength(1);
-    expect(parseAndValidateLlmJson(oOut.text, 12).title).toBe(
+    expect(parseAndValidateLlmJson(oOut.text, 22).title).toBe(
       'OpenAI Responses'
     );
+  });
+
+  it('parses optional dossier rationale fields safely, enforces URL grounding, strips overlapping exclusions, and caps lengths', () => {
+    // 1. Backward compatible when all new optional fields are omitted
+    const minimal = parseAndValidateLlmJson(
+      JSON.stringify({
+        title: 'Minimal Legacy Output',
+        holdings: [
+          {
+            symbol: 'INFY',
+            weight_pct: 100,
+            rationale: 'Consistent cash conversion and enterprise deal pipeline.',
+          },
+        ],
+      })
+    );
+    expect(minimal.excluded_candidates).toBeUndefined();
+    expect(minimal.limitations).toBeUndefined();
+    expect(minimal.holdings[0].weight_rationale).toBeUndefined();
+    expect(minimal.holdings[0].source_urls).toEqual([]);
+
+    // 2. Grounding, non-HTTP, bare-domain, overlap stripping, and length caps
+    const allowedSources = [
+      { url: 'https://ebitta.com/reports/momentum-2026' },
+      { url: 'https://flashfinance.news/india/auto-leaders' },
+      { url: 'https://quantsapp.com/' },
+    ];
+    const richRaw = JSON.stringify({
+      title: 'Grounded Momentum Basket',
+      excluded_candidates: [
+        { symbol: 'forcemot.ns', reason: 'Should be dropped — already selected.' },
+        { symbol: 'CUPID', reason: 'High volatility and ' + 'x'.repeat(200) },
+        { symbol: 'cupid', reason: 'Duplicate excluded ticker.' },
+        { symbol: 'APLLTD', reason: 'Weak 3M relative strength.' },
+      ],
+      limitations: [
+        'Hit 4-search limit; ' + 'y'.repeat(220),
+        'Qualitative moat check only.',
+        'Third limit.',
+        'Fourth limit.',
+        'Fifth limit should be capped.',
+      ],
+      holdings: [
+        {
+          symbol: 'FORCEMOT',
+          weight_pct: 100,
+          rationale:
+            'Strong volume expansion and earnings momentum driven by defense and commercial vehicle exports across key domestic segments.',
+          weight_rationale: '7% cap — ' + 'w'.repeat(180),
+          source_urls: [
+            'https://evil.example/ungrounded',
+            'javascript:alert(1)',
+            'https://quantsapp.com',
+            'https://ebitta.com/reports/momentum-2026',
+            'https://flashfinance.news/india/auto-leaders/',
+            'https://ebitta.com/reports/momentum-2026#frag',
+          ],
+        },
+      ],
+    });
+
+    const parsed = parseAndValidateLlmJson(richRaw, 22, allowedSources);
+    expect(parsed.holdings[0].source_urls).toEqual([
+      'https://ebitta.com/reports/momentum-2026',
+      'https://flashfinance.news/india/auto-leaders',
+    ]);
+    expect(parsed.holdings[0].weight_rationale!.length).toBeLessThanOrEqual(140);
+    expect(parsed.excluded_candidates).toHaveLength(2);
+    expect(parsed.excluded_candidates!.map((c) => c.symbol)).toEqual([
+      'CUPID',
+      'APLLTD',
+    ]);
+    expect(parsed.excluded_candidates![0].reason.length).toBeLessThanOrEqual(160);
+    expect(parsed.limitations).toHaveLength(4);
+    expect(parsed.limitations![0].length).toBeLessThanOrEqual(200);
   });
 });

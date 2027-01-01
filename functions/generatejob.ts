@@ -8,6 +8,7 @@ import * as schema from '../src/db/schema';
 import {
   generationJobs,
   type CitedSourceItem,
+  type ExcludedCandidateItem,
   type GenerationJobRow,
   type ReasoningType,
 } from '../src/db/schema';
@@ -197,6 +198,14 @@ async function runGenerationJobPipeline(
   let methodologyNotes: string[] | null =
     startFromSavedRaw && Array.isArray(job.methodology_notes)
       ? job.methodology_notes
+      : null;
+  let excludedCandidates: ExcludedCandidateItem[] | null =
+    startFromSavedRaw && Array.isArray(job.excluded_candidates)
+      ? job.excluded_candidates
+      : null;
+  let limitations: string[] | null =
+    startFromSavedRaw && Array.isArray(job.limitations)
+      ? job.limitations
       : null;
 
   let currentProgressStage = startFromSavedRaw
@@ -416,7 +425,11 @@ async function runGenerationJobPipeline(
 
     let parsedOutput: LlmPortfolioOutput;
     try {
-      parsedOutput = parseAndValidateLlmJson(rawLlmOutput ?? '', maxRationaleWords);
+      parsedOutput = parseAndValidateLlmJson(
+        rawLlmOutput ?? '',
+        maxRationaleWords,
+        citedSources
+      );
     } catch (parseErr) {
       if (finishReason === 'MAX_TOKENS') {
         throw new LlmTruncatedError(
@@ -453,7 +466,11 @@ async function runGenerationJobPipeline(
       });
 
       const repairedText = repairOut.text;
-      parsedOutput = parseAndValidateLlmJson(repairedText, maxRationaleWords);
+      parsedOutput = parseAndValidateLlmJson(
+        repairedText,
+        maxRationaleWords,
+        citedSources
+      );
       rawLlmOutput = repairedText;
       finishReason = repairOut.finishReason ?? finishReason;
       await db
@@ -470,6 +487,18 @@ async function runGenerationJobPipeline(
       parsedOutput.methodology_notes.length > 0
     ) {
       methodologyNotes = parsedOutput.methodology_notes;
+    }
+    if (
+      Array.isArray(parsedOutput.excluded_candidates) &&
+      parsedOutput.excluded_candidates.length > 0
+    ) {
+      excludedCandidates = parsedOutput.excluded_candidates;
+    }
+    if (
+      Array.isArray(parsedOutput.limitations) &&
+      parsedOutput.limitations.length > 0
+    ) {
+      limitations = parsedOutput.limitations;
     }
 
     if (await checkCancelFlag()) {
@@ -505,6 +534,8 @@ async function runGenerationJobPipeline(
         reasoning_type: reasoningType,
         cited_sources: citedSources.length > 0 ? citedSources : null,
         search_queries: normalizedQueries.length > 0 ? normalizedQueries : null,
+        excluded_candidates: excludedCandidates,
+        limitations,
       },
       {
         signal: abortController.signal,
@@ -544,6 +575,8 @@ async function runGenerationJobPipeline(
         reasoning_type: reasoningType,
         cited_sources: citedSources.length > 0 ? citedSources : null,
         search_queries: normalizedQueries.length > 0 ? normalizedQueries : null,
+        excluded_candidates: excludedCandidates,
+        limitations,
         finish_reason: finishReason,
         actual_web_search_used: actualWebSearchUsed,
         search_queries_count: normalizedQueries.length,
@@ -607,6 +640,8 @@ async function runGenerationJobPipeline(
         reasoning_type: reasoningType,
         cited_sources: citedSources.length > 0 ? citedSources : null,
         search_queries: searchQueries.size > 0 ? Array.from(searchQueries) : null,
+        excluded_candidates: excludedCandidates,
+        limitations,
         finish_reason: finishReason,
         actual_web_search_used: actualWebSearchUsed,
         search_queries_count: searchQueries.size,
@@ -720,6 +755,8 @@ export default async function handler(request: Request): Promise<Response> {
               reasoning_trace: null,
               reasoning_type: null,
               cited_sources: null,
+              excluded_candidates: null,
+              limitations: null,
             }
           : {}),
         attempt_count: sql`${generationJobs.attempt_count} + 1`,

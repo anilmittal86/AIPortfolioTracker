@@ -12,6 +12,7 @@ import {
   tickerMetadata,
   type BillingSource,
   type CitedSourceItem,
+  type ExcludedCandidateItem,
   type GenerationMode,
   type PromptGroupPolarity,
   type PromptGroupVisibility,
@@ -70,7 +71,13 @@ import {
   type MarketCode,
   type MarketCurrency,
 } from '@/lib/markets/registry';
-import { computeMaxWeightPct } from '@/lib/portfolios/preview-helpers';
+import {
+  computeMaxWeightPct,
+} from '@/lib/portfolios/preview-helpers';
+import {
+  resolveHoldingSourcesAndReverseMap,
+  type MatchedHoldingSource,
+} from '@/lib/portfolios/source-matching';
 import {
   validatePortfolioCandidate,
   type PortfolioValidationPreview,
@@ -110,6 +117,9 @@ export interface PortfolioHoldingItem {
   contribution_pct: number;
   units: number;
   rationale: string;
+  weight_rationale?: string | null;
+  source_urls?: string[] | null;
+  matched_sources?: MatchedHoldingSource[];
   sector?: string;
   industry?: string | null;
   market_cap_inr?: number | null;
@@ -260,7 +270,10 @@ export interface PortfolioDetailResponse {
     reasoning_type: ReasoningType | null;
     cited_sources: CitedSourceItem[] | null;
     search_queries: string[] | null;
+    excluded_candidates: ExcludedCandidateItem[] | null;
+    limitations: string[] | null;
   };
+  source_matched_tickers?: Record<string, string[]>;
   is_hidden_view: boolean;
   is_owner: boolean;
   metrics: HorizonMetrics;
@@ -470,6 +483,8 @@ export interface LockSnapshotInput {
   reasoning_type?: ReasoningType | null;
   cited_sources?: CitedSourceItem[] | null;
   search_queries?: string[] | null;
+  excluded_candidates?: ExcludedCandidateItem[] | null;
+  limitations?: string[] | null;
   holdings: Array<{
     symbol: string;
     yf_ticker?: string;
@@ -478,6 +493,8 @@ export interface LockSnapshotInput {
     entry_price?: number;
     units?: number;
     rationale: string;
+    weight_rationale?: string | null;
+    source_urls?: string[] | null;
   }>;
 }
 
@@ -509,6 +526,8 @@ export async function prepareLockPreviewFromSnapshot(
         company_name: h.company_name?.trim() || '',
         weight_pct: roundTo(h.weight_pct, 4),
         rationale: h.rationale.trim() || 'Model selection',
+        weight_rationale: h.weight_rationale ?? null,
+        source_urls: h.source_urls ?? null,
       };
     });
 
@@ -627,6 +646,8 @@ export async function prepareLockPreviewFromSnapshot(
           price_date: h.price_date,
           units: unitsMap.get(h.symbol) ?? 0,
           rationale: h.rationale,
+          weight_rationale: h.weight_rationale ?? null,
+          source_urls: h.source_urls ?? null,
         }));
 
       return {
@@ -660,6 +681,8 @@ export async function prepareLockPreviewFromSnapshot(
         reasoning_type: input.reasoning_type ?? null,
         cited_sources: input.cited_sources ?? null,
         search_queries: input.search_queries ?? null,
+        excluded_candidates: input.excluded_candidates ?? null,
+        limitations: input.limitations ?? null,
       };
     }
   }
@@ -678,12 +701,18 @@ export async function prepareLockPreviewFromSnapshot(
         symbol: h.symbol,
         weight_pct: h.weight_pct,
         rationale: h.rationale,
+        ...(h.weight_rationale !== undefined
+          ? { weight_rationale: h.weight_rationale }
+          : {}),
+        ...(h.source_urls !== undefined ? { source_urls: h.source_urls } : {}),
       })),
       methodology_notes: input.methodology_notes ?? null,
       reasoning_trace: input.reasoning_trace ?? null,
       reasoning_type: input.reasoning_type ?? null,
       cited_sources: input.cited_sources ?? null,
       search_queries: input.search_queries ?? null,
+      excluded_candidates: input.excluded_candidates ?? null,
+      limitations: input.limitations ?? null,
     },
     { yahooClient: options?.yahooClient, todayIso, now }
   );
@@ -827,6 +856,14 @@ export async function lockValidatedPortfolio(
           preview.search_queries && preview.search_queries.length > 0
             ? preview.search_queries
             : null,
+        excluded_candidates:
+          preview.excluded_candidates && preview.excluded_candidates.length > 0
+            ? preview.excluded_candidates
+            : null,
+        limitations:
+          preview.limitations && preview.limitations.length > 0
+            ? preview.limitations
+            : null,
       })
       .returning({
         id: portfolios.id,
@@ -846,6 +883,11 @@ export async function lockValidatedPortfolio(
         entry_price: h.entry_price.toFixed(4),
         units: h.units.toFixed(6),
         rationale: h.rationale,
+        weight_rationale: h.weight_rationale?.trim() || null,
+        source_urls:
+          Array.isArray(h.source_urls) && h.source_urls.length > 0
+            ? h.source_urls.slice(0, 2)
+            : null,
       }))
     );
 
@@ -1848,10 +1890,25 @@ export async function getPortfolioDetail(
   const analytics = computeHoldingsAnalytics(allocated, pricesMap, asOfDate);
   const analyticsMap = new Map(analytics.map((a) => [a.symbol, a]));
 
+  const normalizedCitedSources =
+    Array.isArray(p.cited_sources) && p.cited_sources.length > 0
+      ? p.cited_sources
+      : null;
+
+  const sourceResolution = resolveHoldingSourcesAndReverseMap({
+    holdings: pHoldings.map((h) => ({
+      symbol: h.symbol,
+      company_name: h.company_name,
+      source_urls: Array.isArray(h.source_urls) ? h.source_urls : null,
+    })),
+    sources: normalizedCitedSources,
+  });
+
   const holdings: PortfolioHoldingItem[] = pHoldings
     .map((h) => {
       const a = analyticsMap.get(h.symbol);
       const meta = metaByTicker.get(h.yf_ticker);
+      const symKey = h.symbol.trim().toUpperCase();
       return {
         symbol: h.symbol,
         yf_ticker: h.yf_ticker,
@@ -1863,6 +1920,12 @@ export async function getPortfolioDetail(
         contribution_pct: a?.contribution_pct ?? 0,
         units: Number(h.units),
         rationale: h.rationale,
+        weight_rationale: h.weight_rationale?.trim() || null,
+        source_urls:
+          Array.isArray(h.source_urls) && h.source_urls.length > 0
+            ? h.source_urls
+            : null,
+        matched_sources: sourceResolution.sourcesBySymbol[symKey] ?? [],
         sector: classifySector(meta),
         industry: meta?.industry ?? null,
         market_cap_inr: meta?.market_cap_inr ?? null,
@@ -1914,15 +1977,21 @@ export async function getPortfolioDetail(
       reasoning_type: p.reasoning_trace?.trim()
         ? (p.reasoning_type ?? null)
         : null,
-      cited_sources:
-        Array.isArray(p.cited_sources) && p.cited_sources.length > 0
-          ? p.cited_sources
-          : null,
+      cited_sources: normalizedCitedSources,
       search_queries:
         Array.isArray(p.search_queries) && p.search_queries.length > 0
           ? p.search_queries
           : null,
+      excluded_candidates:
+        Array.isArray(p.excluded_candidates) && p.excluded_candidates.length > 0
+          ? p.excluded_candidates
+          : null,
+      limitations:
+        Array.isArray(p.limitations) && p.limitations.length > 0
+          ? p.limitations
+          : null,
     },
+    source_matched_tickers: sourceResolution.matchedTickersByUrl,
     is_hidden_view: !isVisiblePublicly,
     is_owner: isOwner,
     metrics,

@@ -81,6 +81,11 @@ export interface CitedSourceItem {
   cited: boolean;
 }
 
+export interface ExcludedCandidateItem {
+  symbol: string;
+  reason: string;
+}
+
 export interface RejectedSymbolAudit {
   symbol: string;
   weight_pct: number;
@@ -193,6 +198,10 @@ export const portfolios = pgTable(
     reasoning_type: text('reasoning_type', { enum: REASONING_TYPES }),
     cited_sources: jsonb('cited_sources').$type<CitedSourceItem[] | null>(),
     search_queries: jsonb('search_queries').$type<string[] | null>(),
+    excluded_candidates: jsonb('excluded_candidates').$type<
+      ExcludedCandidateItem[] | null
+    >(),
+    limitations: jsonb('limitations').$type<string[] | null>(),
   },
   (table) => [
     index('idx_portfolios_model_id').on(table.model_id),
@@ -217,6 +226,8 @@ export const portfolioHoldings = pgTable(
     entry_price: numeric('entry_price', { precision: 12, scale: 4 }).notNull(),
     units: numeric('units', { precision: 16, scale: 6 }).notNull(),
     rationale: text('rationale').notNull(),
+    weight_rationale: text('weight_rationale'),
+    source_urls: jsonb('source_urls').$type<string[] | null>(),
   },
   (table) => [
     uniqueIndex('uq_portfolio_holdings_symbol').on(
@@ -346,6 +357,10 @@ export const generationJobs = pgTable(
     reasoning_type: text('reasoning_type', { enum: REASONING_TYPES }),
     cited_sources: jsonb('cited_sources').$type<CitedSourceItem[] | null>(),
     search_queries: jsonb('search_queries').$type<string[] | null>(),
+    excluded_candidates: jsonb('excluded_candidates').$type<
+      ExcludedCandidateItem[] | null
+    >(),
+    limitations: jsonb('limitations').$type<string[] | null>(),
     preview_json: jsonb('preview_json').$type<Record<string, unknown> | null>(),
     error_code: text('error_code'),
     error_message: text('error_message'),

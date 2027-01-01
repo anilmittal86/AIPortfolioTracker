@@ -6,6 +6,7 @@ import {
   nseSymbols,
   tickerMetadata,
   type CitedSourceItem,
+  type ExcludedCandidateItem,
   type GenerationMode,
   type ReasoningType,
   type RejectedSymbolAudit,
@@ -55,6 +56,8 @@ export interface CandidateHoldingInput {
   symbol: string;
   weight_pct: number;
   rationale: string;
+  weight_rationale?: string | null;
+  source_urls?: string[] | null;
 }
 
 export type SingleTickerVerifyResult =
@@ -423,6 +426,8 @@ export async function validatePortfolioCandidate(
     reasoning_type?: ReasoningType | null;
     cited_sources?: CitedSourceItem[] | null;
     search_queries?: string[] | null;
+    excluded_candidates?: ExcludedCandidateItem[] | null;
+    limitations?: string[] | null;
   },
   options?: {
     yahooClient?: YahooChartClient;
@@ -453,6 +458,8 @@ export async function validatePortfolioCandidate(
     yf_ticker: string;
     weight_pct: number;
     rationale: string;
+    weight_rationale?: string | null;
+    source_urls?: string[] | null;
   }> = [];
   const seenSymbols = new Set<string>();
 
@@ -485,6 +492,10 @@ export async function validatePortfolioCandidate(
       yf_ticker: toYfTicker(sym, market),
       weight_pct: h.weight_pct,
       rationale: h.rationale.trim() || 'Model selection',
+      ...(h.weight_rationale !== undefined
+        ? { weight_rationale: h.weight_rationale }
+        : {}),
+      ...(h.source_urls !== undefined ? { source_urls: h.source_urls } : {}),
     });
   }
 
@@ -660,6 +671,8 @@ export async function validatePortfolioCandidate(
     entry_price: number;
     price_date: string;
     rationale: string;
+    weight_rationale?: string | null;
+    source_urls?: string[] | null;
   }> = [];
 
   for (const c of dedupedCandidates) {
@@ -699,6 +712,10 @@ export async function validatePortfolioCandidate(
       entry_price: eod.adjClose,
       price_date: eod.tradeDate,
       rationale: c.rationale,
+      ...(c.weight_rationale !== undefined
+        ? { weight_rationale: c.weight_rationale }
+        : {}),
+      ...(c.source_urls !== undefined ? { source_urls: c.source_urls } : {}),
     });
   }
 
@@ -794,5 +811,7 @@ export async function validatePortfolioCandidate(
     reasoning_type: input.reasoning_type ?? null,
     cited_sources: input.cited_sources ?? null,
     search_queries: input.search_queries ?? null,
+    excluded_candidates: input.excluded_candidates ?? null,
+    limitations: input.limitations ?? null,
   };
 }

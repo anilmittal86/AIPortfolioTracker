@@ -68,6 +68,8 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
         reasoning_type: null,
         cited_sources: null,
         search_queries: null,
+        excluded_candidates: null,
+        limitations: null,
       },
       is_hidden_view: false,
       is_owner: false,
@@ -175,7 +177,9 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
 
     const holdings = parsedWorkbook.getWorksheet('Holdings')!;
     expect(holdings.views?.[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
-    expect(holdings.autoFilter).toBe('A1:J1');
+    expect(holdings.autoFilter).toBe('A1:K1');
+    expect(holdings.getCell('K1').value).toBe('Weight Rationale');
+    expect(holdings.getCell('K2').value).toBe('');
 
     // Verify Row 2 (CDSL) numeric decimal storage & string sanitization
     expect(holdings.getCell('A2').value).toBe('CDSL');

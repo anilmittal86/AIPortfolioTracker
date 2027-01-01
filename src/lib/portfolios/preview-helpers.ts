@@ -1,5 +1,6 @@
 import type {
   CitedSourceItem,
+  ExcludedCandidateItem,
   ReasoningType,
   RejectedSymbolAudit,
 } from '@/db/schema';
@@ -28,6 +29,8 @@ export interface ValidatedHoldingPreview {
   price_date: string;
   units: number;
   rationale: string;
+  weight_rationale?: string | null;
+  source_urls?: string[] | null;
 }
 
 export interface PortfolioValidationPreview {
@@ -59,6 +62,8 @@ export interface PortfolioValidationPreview {
   reasoning_type?: ReasoningType | null;
   cited_sources?: CitedSourceItem[] | null;
   search_queries?: string[] | null;
+  excluded_candidates?: ExcludedCandidateItem[] | null;
+  limitations?: string[] | null;
 }
 
 export interface VerifiedTickerPayload {
@@ -118,6 +123,8 @@ function rebuildPreviewWithBaseHoldings(
     entry_price: number;
     price_date: string;
     rationale: string;
+    weight_rationale?: string | null;
+    source_urls?: string[] | null;
   }>,
   nextRejected: RejectedSymbolAudit[]
 ): PortfolioValidationPreview {
@@ -156,6 +163,10 @@ function rebuildPreviewWithBaseHoldings(
       price_date: h.price_date,
       units: unitsMap.get(h.symbol) ?? 0,
       rationale: h.rationale,
+      ...(h.weight_rationale !== undefined
+        ? { weight_rationale: h.weight_rationale }
+        : {}),
+      ...(h.source_urls !== undefined ? { source_urls: h.source_urls } : {}),
     })
   );
 
@@ -239,6 +250,8 @@ export function applyManualTickerSubstitution(
       entry_price: h.entry_price,
       price_date: h.price_date,
       rationale: h.rationale,
+      weight_rationale: h.weight_rationale ?? null,
+      source_urls: h.source_urls ?? null,
     })),
     {
       symbol: replacementClean,
@@ -250,6 +263,8 @@ export function applyManualTickerSubstitution(
       rationale:
         replacement.rationale?.trim() ||
         `Manual substitute for ${targetRejected.symbol}.`,
+      weight_rationale: null,
+      source_urls: null,
     },
   ];
 
@@ -297,6 +312,8 @@ export function applyAiReplacementsToPreview(
         entry_price: h.entry_price,
         price_date: h.price_date,
         rationale: h.rationale,
+        weight_rationale: h.weight_rationale ?? null,
+        source_urls: h.source_urls ?? null,
       })),
       [...preview.rejected_symbols, ...additionalRejected]
     );
@@ -336,6 +353,8 @@ export function applyAiReplacementsToPreview(
       entry_price: h.entry_price,
       price_date: h.price_date,
       rationale: h.rationale,
+      weight_rationale: h.weight_rationale ?? null,
+      source_urls: h.source_urls ?? null,
     })),
     ...uniqueAdditions.map((rep) => ({
       symbol: rep.symbol.trim().toUpperCase(),
@@ -345,6 +364,8 @@ export function applyAiReplacementsToPreview(
       entry_price: rep.entry_price,
       price_date: rep.price_date,
       rationale: rep.rationale?.trim() || 'AI replacement for omitted ticker.',
+      weight_rationale: null,
+      source_urls: null,
     })),
   ];
 

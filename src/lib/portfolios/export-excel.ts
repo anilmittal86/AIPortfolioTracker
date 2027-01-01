@@ -54,7 +54,7 @@ function styleHeaderRow(row: ExcelJS.Row, colCount: number): void {
     cell.border = HAIRLINE_BORDER;
     cell.alignment = {
       vertical: 'middle',
-      horizontal: c >= 4 && colCount === 10 && c <= 9 ? 'right' : 'left',
+      horizontal: c >= 4 && colCount >= 10 && c <= 9 ? 'right' : 'left',
     };
   }
 }
@@ -280,6 +280,7 @@ export async function buildPortfolioWorkbookBuffer(
     { key: 'stock_return', width: 15 },
     { key: 'contribution', width: 15 },
     { key: 'rationale', width: 48 },
+    { key: 'weight_rationale', width: 38 },
   ];
 
   const holdingsHeader = holdingsSheet.addRow([
@@ -293,12 +294,16 @@ export async function buildPortfolioWorkbookBuffer(
     'Stock Return',
     'Contribution',
     'Rationale',
+    'Weight Rationale',
   ]);
-  styleHeaderRow(holdingsHeader, 10);
-  holdingsSheet.autoFilter = 'A1:J1';
+  styleHeaderRow(holdingsHeader, 11);
+  holdingsSheet.autoFilter = 'A1:K1';
 
   holdings.forEach((h, idx) => {
     const rationale = sanitizeExcelCellString(h.rationale);
+    const weightRationale = h.weight_rationale
+      ? sanitizeExcelCellString(h.weight_rationale)
+      : '';
     const row = holdingsSheet.addRow([
       sanitizeExcelCellString(h.symbol),
       sanitizeExcelCellString(h.yf_ticker),
@@ -310,6 +315,7 @@ export async function buildPortfolioWorkbookBuffer(
       h.stock_return_pct / 100,
       h.contribution_pct / 100,
       rationale,
+      weightRationale,
     ]);
 
     row.getCell(4).numFmt = PCT_NUM_FMT;
@@ -319,12 +325,16 @@ export async function buildPortfolioWorkbookBuffer(
     row.getCell(8).numFmt = SIGNED_PCT_NUM_FMT;
     row.getCell(9).numFmt = SIGNED_PCT_NUM_FMT;
 
-    const rationaleLines = Math.max(1, Math.ceil(rationale.length / 44));
+    const rationaleLines = Math.max(
+      1,
+      Math.ceil(rationale.length / 44),
+      Math.ceil(weightRationale.length / 36)
+    );
     if (rationaleLines > 1) {
       row.height = Math.min(90, rationaleLines * 15);
     }
 
-    for (let c = 1; c <= 10; c++) {
+    for (let c = 1; c <= 11; c++) {
       const cell = row.getCell(c);
       cell.border = HAIRLINE_BORDER;
       if (idx % 2 === 1) {
@@ -332,7 +342,7 @@ export async function buildPortfolioWorkbookBuffer(
       }
       if (c >= 4 && c <= 9) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
-      } else if (c === 10) {
+      } else if (c === 10 || c === 11) {
         cell.alignment = { wrapText: true, vertical: 'top' };
       } else {
         cell.alignment = { vertical: 'middle' };
@@ -363,6 +373,7 @@ export async function buildPortfolioWorkbookBuffer(
       ? { formula: `SUM(I2:I${lastDataRow})`, result: totalContribSum }
       : 0,
     '',
+    '',
   ]);
 
   totalRow.height = 22;
@@ -370,7 +381,7 @@ export async function buildPortfolioWorkbookBuffer(
   totalRow.getCell(4).numFmt = PCT_NUM_FMT;
   totalRow.getCell(9).numFmt = SIGNED_PCT_NUM_FMT;
 
-  for (let c = 1; c <= 10; c++) {
+  for (let c = 1; c <= 11; c++) {
     const cell = totalRow.getCell(c);
     cell.font = { bold: true, size: 10, color: { argb: 'FF111111' } };
     cell.fill = SUBTLE_FILL;

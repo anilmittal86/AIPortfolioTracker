@@ -6,14 +6,22 @@ import {
 } from '@google/genai';
 import OpenAI from 'openai';
 import { z } from 'zod';
-import type { CitedSourceItem, ReasoningType } from '@/db/schema';
+import type {
+  CitedSourceItem,
+  ExcludedCandidateItem,
+  ReasoningType,
+} from '@/db/schema';
 import {
   extractAnthropicCitations,
   extractGoogleGroundingSources,
   extractOpenRouterAnnotations,
   normalizeCitedSources,
   parseOpenRouterReasoningDetails,
+  sanitizeExcludedCandidates,
+  sanitizeHoldingSourceUrls,
+  sanitizeLimitations,
   sanitizeMethodologyNotes,
+  sanitizeWeightRationale,
   type OpenRouterAnnotationLike,
   type OpenRouterReasoningDetailLike,
 } from '@/lib/llm/dossier';
@@ -33,7 +41,19 @@ export { MODEL_PRESETS, type LlmProvider, type ModelPreset };
 export const llmHoldingSchema = z.object({
   symbol: z.string().trim().min(1).max(30),
   weight_pct: z.coerce.number().positive().max(100),
-  rationale: z.string().trim().min(1).max(400),
+  rationale: z.string().trim().min(1).max(500),
+  weight_rationale: z
+    .unknown()
+    .optional()
+    .transform((v) => sanitizeWeightRationale(v)),
+  source_urls: z
+    .unknown()
+    .optional()
+    .transform((v) =>
+      Array.isArray(v)
+        ? v.filter((item): item is string => typeof item === 'string')
+        : undefined
+    ),
 });
 
 export const llmPortfolioSchema = z.object({
@@ -42,6 +62,14 @@ export const llmPortfolioSchema = z.object({
     .unknown()
     .optional()
     .transform((v) => sanitizeMethodologyNotes(v)),
+  excluded_candidates: z
+    .unknown()
+    .optional()
+    .transform((v) => sanitizeExcludedCandidates(v)),
+  limitations: z
+    .unknown()
+    .optional()
+    .transform((v) => sanitizeLimitations(v)),
   holdings: z.array(llmHoldingSchema).min(1).max(250),
 });
 
@@ -136,6 +164,8 @@ export interface LlmGenerationRequest {
 export interface LlmGenerationResult {
   title: string;
   methodology_notes?: string[];
+  excluded_candidates?: ExcludedCandidateItem[];
+  limitations?: string[];
   holdings: LlmHoldingOutput[];
   modelId: string;
   modelProvider: LlmProvider;
@@ -227,13 +257,9 @@ export function getMaxRationaleWords(
   requestedCount: number | null,
   actualCount?: number
 ): number {
-  if (
-    (requestedCount !== null && requestedCount >= 15) ||
-    (actualCount !== undefined && actualCount >= 15)
-  ) {
-    return 12;
-  }
-  return 18;
+  void requestedCount;
+  void actualCount;
+  return 22;
 }
 
 export function resolveModelAndProvider(
@@ -329,17 +355,26 @@ export function buildSystemPrompt(
 ): string {
   const isUs = market === 'US';
   const effectiveDate = todayLocal ?? getCurrentDateIsoForMarket(market);
-  const rationaleRule = `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum) to prevent output truncation.`;
+  const rationaleRule = [
+    `Keep every holding rationale strictly concise (15–${maxRationaleWords} words, <= ${maxRationaleWords} words maximum) to prevent output truncation.`,
+    'Optional holding field "weight_rationale" (<= 12 words): explain why this stock received its weight tier or constraint cap (omit if equal-weighted).',
+    'Optional holding field "source_urls" (0–2 items): ONLY include exact URLs returned by web search that directly support this stock; return [] if selected from background knowledge.',
+    'Optional top-level "excluded_candidates" (3–5 items of { "symbol": "TICKER", "reason": "<= 15 words" }): notable stocks considered and dropped or swapped out (volatility, drawdown, sector cap, index ineligibility).',
+    'Optional top-level "limitations" (1–3 bullets, <= 20 words each): candid disclosure of unverified assumptions, skipped screens, or search-cap limits.',
+  ].join('\n');
+
+  const schemaLine =
+    '{ "title": "Short descriptive portfolio title", "methodology_notes": ["3-5 concise bullets covering screening criteria, valuation/leverage filters, and sector/cap balance"], "excluded_candidates": [{ "symbol": "TICKER", "reason": "Why dropped (<= 15 words)" }], "limitations": ["1-3 candid data or verification limits (<= 20 words each)"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise selection thesis (15-22 words)", "weight_rationale": "Optional sizing/cap reason (<= 12 words)", "source_urls": ["https://exact-search-url-if-any"] }] }';
 
   const outputInstruction = webSearchEnabled
     ? [
         'First write 2–3 concise bullet points summarizing what you found from your live web searches (dates, sectors, and leaders).',
         'Then output a single fenced ```json code block matching this exact schema:',
-        '{ "title": "Short descriptive portfolio title", "methodology_notes": ["3-5 concise bullets covering screening criteria, valuation/leverage filters, and sector/cap balance"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+        schemaLine,
       ]
     : [
         'Return ONLY raw JSON matching this exact schema (no markdown commentary outside JSON):',
-        '{ "title": "Short descriptive portfolio title", "methodology_notes": ["3-5 concise bullets covering screening criteria, valuation/leverage filters, and sector/cap balance"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+        schemaLine,
       ];
 
   return [
@@ -361,8 +396,9 @@ export function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
     'You are a strict JSON repair formatter.',
     'Do NOT perform web searches or add extra explanation.',
     `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum).`,
+    'Preserve optional fields ("weight_rationale", "source_urls", "excluded_candidates", "limitations") when present in the malformed input.',
     'Return ONLY raw JSON matching this exact schema:',
-    '{ "title": "Short descriptive portfolio title", "methodology_notes": ["Optional 3-5 concise construction bullets"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis" }] }',
+    '{ "title": "Short descriptive portfolio title", "methodology_notes": ["Optional 3-5 concise construction bullets"], "excluded_candidates": [{ "symbol": "TICKER", "reason": "Optional <= 15 words" }], "limitations": ["Optional 1-3 bullets <= 20 words"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis", "weight_rationale": "Optional <= 12 words", "source_urls": [] }] }',
   ].join('\n');
 }
 
@@ -438,14 +474,46 @@ export function enforceWordLimit(text: string, maxWords: number): string {
 
 export function parseAndValidateLlmJson(
   rawText: string,
-  maxRationaleWords = 18
+  maxRationaleWords = 22,
+  allowedSources?: ReadonlyArray<{ url: string }> | null
 ): LlmPortfolioOutput {
   const jsonText = extractJsonObjectText(rawText);
   const parsedJson: unknown = JSON.parse(jsonText);
   const validated = llmPortfolioSchema.parse(parsedJson);
-  const effectiveMaxWords = Math.min(
-    maxRationaleWords,
-    validated.holdings.length >= 15 ? 12 : 18
+
+  const rawObj =
+    parsedJson && typeof parsedJson === 'object'
+      ? (parsedJson as {
+          excluded_candidates?: unknown;
+          limitations?: unknown;
+          holdings?: Array<{ source_urls?: unknown }>;
+        })
+      : {};
+
+  const normalizedHoldings = validated.holdings.map((h, idx) => {
+    const symbol = h.symbol.trim().toUpperCase().replace(/\.NS$/i, '');
+    const rawSourceUrls = rawObj.holdings?.[idx]?.source_urls ?? h.source_urls;
+    const groundedUrls =
+      allowedSources !== undefined
+        ? sanitizeHoldingSourceUrls(rawSourceUrls, allowedSources)
+        : sanitizeHoldingSourceUrls(rawSourceUrls);
+    const weightRationale = sanitizeWeightRationale(h.weight_rationale);
+    return {
+      symbol,
+      weight_pct: Number(h.weight_pct),
+      rationale: enforceWordLimit(h.rationale, maxRationaleWords),
+      ...(weightRationale ? { weight_rationale: weightRationale } : {}),
+      source_urls: groundedUrls,
+    };
+  });
+
+  const selectedSymbols = new Set(normalizedHoldings.map((h) => h.symbol));
+  const excludedCandidates = sanitizeExcludedCandidates(
+    rawObj.excluded_candidates ?? validated.excluded_candidates,
+    selectedSymbols
+  );
+  const limitations = sanitizeLimitations(
+    rawObj.limitations ?? validated.limitations
   );
 
   return {
@@ -453,11 +521,9 @@ export function parseAndValidateLlmJson(
     ...(validated.methodology_notes
       ? { methodology_notes: validated.methodology_notes }
       : {}),
-    holdings: validated.holdings.map((h) => ({
-      symbol: h.symbol.trim().toUpperCase().replace(/\.NS$/i, ''),
-      weight_pct: Number(h.weight_pct),
-      rationale: enforceWordLimit(h.rationale, effectiveMaxWords),
-    })),
+    ...(excludedCandidates ? { excluded_candidates: excludedCandidates } : {}),
+    ...(limitations ? { limitations } : {}),
+    holdings: normalizedHoldings,
   };
 }
 
@@ -1837,7 +1903,7 @@ async function executeLlmWithRepair<T>(params: {
   repairSchemaHint: string;
   signal?: AbortSignal;
   onStage?: (stage: 'llm_generating' | 'llm_repair', message: string) => void;
-  parseOutput: (rawText: string) => T;
+  parseOutput: (rawText: string, capturedSources: CitedSourceItem[]) => T;
   callProvider: ProviderCaller;
 }): Promise<{
   parsed: T;
@@ -1993,7 +2059,7 @@ async function executeLlmWithRepair<T>(params: {
     lastRawText = raw;
 
     try {
-      const parsed = params.parseOutput(raw);
+      const parsed = params.parseOutput(raw, capturedSources);
       const effectiveModel =
         provider === 'openrouter' &&
         params.webSearchEnabled &&
@@ -2074,7 +2140,8 @@ export async function generatePortfolioWithLlm(
         : 'Match schema { "title": string, "holdings": [{ "symbol": string, "weight_pct": number, "rationale": string }] }.',
     signal: req.signal,
     onStage: req.onStage,
-    parseOutput: (raw) => parseAndValidateLlmJson(raw, maxRationaleWords),
+    parseOutput: (raw, capturedSources) =>
+      parseAndValidateLlmJson(raw, maxRationaleWords, capturedSources),
     callProvider,
   });
 
@@ -2083,6 +2150,10 @@ export async function generatePortfolioWithLlm(
     ...(out.parsed.methodology_notes
       ? { methodology_notes: out.parsed.methodology_notes }
       : {}),
+    ...(out.parsed.excluded_candidates
+      ? { excluded_candidates: out.parsed.excluded_candidates }
+      : {}),
+    ...(out.parsed.limitations ? { limitations: out.parsed.limitations } : {}),
     holdings: out.parsed.holdings,
     modelId: req.modelId,
     modelProvider: out.provider,

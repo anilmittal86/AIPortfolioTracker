@@ -167,6 +167,8 @@ async function runApiModelPreview(
           llmRes.searchQueries && llmRes.searchQueries.length > 0
             ? llmRes.searchQueries
             : null,
+        excluded_candidates: llmRes.excluded_candidates ?? null,
+        limitations: llmRes.limitations ?? null,
       },
       {
         signal,

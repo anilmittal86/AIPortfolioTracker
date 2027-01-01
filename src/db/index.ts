@@ -102,7 +102,9 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     reasoning_trace TEXT,
     reasoning_type TEXT,
     cited_sources JSONB,
-    search_queries JSONB
+    search_queries JSONB,
+    excluded_candidates JSONB,
+    limitations JSONB
   )`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_model_id ON portfolios (model_id)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolios_t0_date ON portfolios (t0_price_date)`,
@@ -118,7 +120,9 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     weight_pct NUMERIC(7, 4) NOT NULL,
     entry_price NUMERIC(12, 4) NOT NULL,
     units NUMERIC(16, 6) NOT NULL,
-    rationale TEXT NOT NULL
+    rationale TEXT NOT NULL,
+    weight_rationale TEXT,
+    source_urls JSONB
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS uq_portfolio_holdings_symbol ON portfolio_holdings (portfolio_id, symbol)`,
   `CREATE INDEX IF NOT EXISTS idx_portfolio_holdings_portfolio_id ON portfolio_holdings (portfolio_id)`,
@@ -191,6 +195,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     reasoning_type TEXT,
     cited_sources JSONB,
     search_queries JSONB,
+    excluded_candidates JSONB,
+    limitations JSONB,
     preview_json JSONB,
     error_code TEXT,
     error_message TEXT,
