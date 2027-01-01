@@ -669,4 +669,40 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     expect(parsed.limitations).toHaveLength(4);
     expect(parsed.limitations![0].length).toBeLessThanOrEqual(200);
   });
+
+  it('enforces non-overlap and top-tier sizing consistency rules in Stage 1 prompt and nulls duplicate weight_rationale', () => {
+    const prompt = buildSystemPrompt(22, '2027-01-01', true);
+    expect(prompt).toContain(
+      'Do NOT mention portfolio weight, position size, tier, or caps in rationale.'
+    );
+    expect(prompt).toContain('Top/maximum weight tier stocks:');
+    expect(prompt).toContain('Mid/lower weight tier stocks:');
+    expect(prompt).toContain(
+      'do NOT claim risk, valuation, or cyclicality "limited", "capped", or "restrained" sizing on a max-weight stock'
+    );
+
+    const parsed = parseAndValidateLlmJson(
+      JSON.stringify({
+        title: 'Duplicate Suppression Check',
+        holdings: [
+          {
+            symbol: 'HAL',
+            weight_pct: 60,
+            rationale: 'Monopoly defense order book and strong cash flows.',
+            weight_rationale:
+              '  monopoly defense order book, and strong cash flows! ',
+          },
+          {
+            symbol: 'BEL',
+            weight_pct: 40,
+            rationale: 'Radar electronics moat with rising export share.',
+            weight_rationale: '   ',
+          },
+        ],
+      }),
+      22
+    );
+    expect(parsed.holdings[0].weight_rationale).toBeNull();
+    expect(parsed.holdings[1].weight_rationale).toBeNull();
+  });
 });

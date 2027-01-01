@@ -76,6 +76,7 @@ import {
 } from '@/lib/portfolios/preview-helpers';
 import {
   resolveHoldingSourcesAndReverseMap,
+  sortSourcesByMatchedTickers,
   type MatchedHoldingSource,
 } from '@/lib/portfolios/source-matching';
 import {
@@ -1904,6 +1905,13 @@ export async function getPortfolioDetail(
     sources: normalizedCitedSources,
   });
 
+  const orderedCitedSources = normalizedCitedSources
+    ? sortSourcesByMatchedTickers(
+        normalizedCitedSources,
+        sourceResolution.matchedTickersByUrl
+      )
+    : null;
+
   const holdings: PortfolioHoldingItem[] = pHoldings
     .map((h) => {
       const a = analyticsMap.get(h.symbol);
@@ -1977,7 +1985,7 @@ export async function getPortfolioDetail(
       reasoning_type: p.reasoning_trace?.trim()
         ? (p.reasoning_type ?? null)
         : null,
-      cited_sources: normalizedCitedSources,
+      cited_sources: orderedCitedSources,
       search_queries:
         Array.isArray(p.search_queries) && p.search_queries.length > 0
           ? p.search_queries

@@ -199,6 +199,10 @@ export function PortfolioDetailClient({
   const headingTitle = prompt_group?.display_title ?? portfolio.title;
   const isBearish = prompt_group?.polarity === 'bearish_watchlist';
   const showPeerSwitcher = Boolean(prompt_group && prompt_group.peers.length > 1);
+  const hasMixedPeerStartDates = useMemo(() => {
+    if (!prompt_group || prompt_group.peers.length <= 1) return false;
+    return new Set(prompt_group.peers.map((peer) => peer.t0_price_date)).size > 1;
+  }, [prompt_group]);
 
   const totalWeightPct = useMemo(
     () => sortedHoldings.reduce((sum, h) => sum + h.weight_pct, 0),
@@ -365,9 +369,16 @@ export function PortfolioDetailClient({
             aria-label="Compare peer models"
             className="mt-5 rounded-xl border border-zinc-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none"
           >
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
-              Compare Peer Models ({prompt_group.peers.length})
-            </p>
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-400 dark:text-zinc-500">
+                Compare Peer Models ({prompt_group.peers.length})
+              </p>
+              {hasMixedPeerStartDates ? (
+                <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                  Mixed start dates · Returns measured from each model&apos;s own inception date
+                </p>
+              ) : null}
+            </div>
             <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap">
               {prompt_group.peers.map((peer) => {
                 const providerMeta = getModelProviderMeta(

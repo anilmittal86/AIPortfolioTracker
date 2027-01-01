@@ -8,6 +8,10 @@ import type {
   ReasoningType,
 } from '@/db/schema';
 import { normalizeSourceUrl, sanitizeDisplayUrl } from '@/lib/llm/dossier';
+import {
+  formatSourceDisplayTitle,
+  sortSourcesByMatchedTickers,
+} from '@/lib/portfolios/source-matching';
 
 export const DOSSIER_ROLLOUT_DATE = '31 Dec 2026';
 const DOSSIER_ROLLOUT_ISO_MS = Date.parse('2026-12-31T00:00:00.000Z');
@@ -55,14 +59,15 @@ export function PortfolioDossier({
 
   const safeSources = useMemo(() => {
     if (!citedSources || citedSources.length === 0) return [];
-    return citedSources
+    const normalized = citedSources
       .map((src) => {
         const safeUrl = sanitizeDisplayUrl(src.url);
         if (!safeUrl) return null;
         return { ...src, url: safeUrl };
       })
       .filter((s): s is CitedSourceItem => s !== null);
-  }, [citedSources]);
+    return sortSourcesByMatchedTickers(normalized, sourceMatchedTickers);
+  }, [citedSources, sourceMatchedTickers]);
 
   const notes = methodologyNotes ?? [];
   const excluded = excludedCandidates ?? [];
@@ -307,7 +312,7 @@ export function PortfolioDossier({
                       className="mt-1 inline-flex max-w-full items-start gap-1 text-xs font-medium text-zinc-900 underline-offset-2 hover:underline dark:text-zinc-100"
                     >
                       <span className="line-clamp-2 break-words">
-                        {src.title || src.url}
+                        {formatSourceDisplayTitle(src)}
                       </span>
                       <ExternalLink
                         aria-hidden="true"

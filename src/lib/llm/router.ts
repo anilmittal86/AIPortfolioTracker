@@ -45,7 +45,11 @@ export const llmHoldingSchema = z.object({
   weight_rationale: z
     .unknown()
     .optional()
-    .transform((v) => sanitizeWeightRationale(v)),
+    .transform((v): string | null | undefined => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      return sanitizeWeightRationale(v) ?? null;
+    }),
   source_urls: z
     .unknown()
     .optional()
@@ -356,8 +360,8 @@ export function buildSystemPrompt(
   const isUs = market === 'US';
   const effectiveDate = todayLocal ?? getCurrentDateIsoForMarket(market);
   const rationaleRule = [
-    `Keep every holding rationale strictly concise (15–${maxRationaleWords} words, <= ${maxRationaleWords} words maximum) to prevent output truncation.`,
-    'Optional holding field "weight_rationale" (<= 12 words): explain why this stock received its weight tier or constraint cap (omit if equal-weighted).',
+    `Keep every holding rationale strictly concise (15–${maxRationaleWords} words, <= ${maxRationaleWords} words maximum) to prevent output truncation. State ONLY the business moat, fundamental/momentum metrics, or catalyst explaining why the stock was selected. Do NOT mention portfolio weight, position size, tier, or caps in rationale.`,
+    'Optional holding field "weight_rationale" (<= 12 words): state ONLY why this stock received its specific weight tier relative to other holdings, without repeating facts already stated in rationale. Top/maximum weight tier stocks: explain why it earned the highest allocation (e.g., "Top 8% tier: #1 Next 50 scale and monopoly order book" or "Hit 8% single-stock cap; highest-conviction Nifty 50 candidate") — do NOT claim risk, valuation, or cyclicality "limited", "capped", or "restrained" sizing on a max-weight stock unless specifically noting it hit the hard single-stock cap. Mid/lower weight tier stocks: explain the specific trade-off or constraint that scaled it below top-tier picks (e.g., "5% tier: capital-goods sector cap and cyclicality" or "Trimmed to 5% on rich valuation vs. core holdings"). Omit or return null if equal-weighted.',
     'Optional holding field "source_urls" (0–2 items): ONLY include exact URLs returned by web search that directly support this stock; return [] if selected from background knowledge.',
     'Optional top-level "excluded_candidates" (3–5 items of { "symbol": "TICKER", "reason": "<= 15 words" }): notable stocks considered and dropped or swapped out (volatility, drawdown, sector cap, index ineligibility).',
     'Optional top-level "limitations" (1–3 bullets, <= 20 words each): candid disclosure of unverified assumptions, skipped screens, or search-cap limits.',
@@ -396,7 +400,7 @@ export function buildJsonRepairSystemPrompt(maxRationaleWords: number): string {
     'You are a strict JSON repair formatter.',
     'Do NOT perform web searches or add extra explanation.',
     `Keep every holding rationale strictly concise (<= ${maxRationaleWords} words maximum).`,
-    'Preserve optional fields ("weight_rationale", "source_urls", "excluded_candidates", "limitations") when present in the malformed input.',
+    'Preserve optional fields ("weight_rationale", "source_urls", "excluded_candidates", "limitations") when present in the malformed input, keeping sizing/weight details in weight_rationale and business/catalyst thesis in rationale.',
     'Return ONLY raw JSON matching this exact schema:',
     '{ "title": "Short descriptive portfolio title", "methodology_notes": ["Optional 3-5 concise construction bullets"], "excluded_candidates": [{ "symbol": "TICKER", "reason": "Optional <= 15 words" }], "limitations": ["Optional 1-3 bullets <= 20 words"], "holdings": [{ "symbol": "TICKER", "weight_pct": 5.0, "rationale": "Concise thesis", "weight_rationale": "Optional <= 12 words", "source_urls": [] }] }',
   ].join('\n');
@@ -472,6 +476,13 @@ export function enforceWordLimit(text: string, maxWords: number): string {
   return `${words.slice(0, maxWords).join(' ')}...`;
 }
 
+function normalizeForDuplicateCheck(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
 export function parseAndValidateLlmJson(
   rawText: string,
   maxRationaleWords = 22,
@@ -486,7 +497,7 @@ export function parseAndValidateLlmJson(
       ? (parsedJson as {
           excluded_candidates?: unknown;
           limitations?: unknown;
-          holdings?: Array<{ source_urls?: unknown }>;
+          holdings?: Array<{ source_urls?: unknown; weight_rationale?: unknown }>;
         })
       : {};
 
@@ -497,12 +508,39 @@ export function parseAndValidateLlmJson(
       allowedSources !== undefined
         ? sanitizeHoldingSourceUrls(rawSourceUrls, allowedSources)
         : sanitizeHoldingSourceUrls(rawSourceUrls);
-    const weightRationale = sanitizeWeightRationale(h.weight_rationale);
+
+    const finalRationale = enforceWordLimit(h.rationale, maxRationaleWords);
+    const hasExplicitWeightRationale =
+      rawObj.holdings?.[idx] !== undefined &&
+      Object.prototype.hasOwnProperty.call(
+        rawObj.holdings[idx],
+        'weight_rationale'
+      );
+    const sanitizedWeight = sanitizeWeightRationale(h.weight_rationale);
+    const normRationale = normalizeForDuplicateCheck(h.rationale);
+    const normFinalRationale = normalizeForDuplicateCheck(finalRationale);
+    const normWeight = sanitizedWeight
+      ? normalizeForDuplicateCheck(sanitizedWeight)
+      : '';
+    const isDuplicate =
+      Boolean(normWeight) &&
+      (normWeight === normRationale || normWeight === normFinalRationale);
+
+    const weightField: { weight_rationale?: string | null } =
+      hasExplicitWeightRationale
+        ? {
+            weight_rationale:
+              !sanitizedWeight || isDuplicate ? null : sanitizedWeight,
+          }
+        : sanitizedWeight && !isDuplicate
+          ? { weight_rationale: sanitizedWeight }
+          : {};
+
     return {
       symbol,
       weight_pct: Number(h.weight_pct),
-      rationale: enforceWordLimit(h.rationale, maxRationaleWords),
-      ...(weightRationale ? { weight_rationale: weightRationale } : {}),
+      rationale: finalRationale,
+      ...weightField,
       source_urls: groundedUrls,
     };
   });

@@ -18,8 +18,10 @@ import {
 } from '@/lib/portfolios/service';
 import type { PortfolioValidationPreview } from '@/lib/portfolios/preview-helpers';
 import {
+  formatSourceDisplayTitle,
   matchHoldingSources,
   resolveHoldingSourcesAndReverseMap,
+  sortSourcesByMatchedTickers,
 } from '@/lib/portfolios/source-matching';
 
 describe('Deterministic Source Matching & Dossier Rationale Round-Trip', () => {
@@ -147,6 +149,91 @@ describe('Deterministic Source Matching & Dossier Rationale Round-Trip', () => {
       'TCS',
     ]);
     expect(resolved.sourcesBySymbol.INFY).toEqual([]);
+  });
+
+  it('formats raw file URL titles cleanly while preserving HTML titles and handling malformed URLs', () => {
+    expect(
+      formatSourceDisplayTitle({
+        url: 'https://nsearchives.nseindia.com/content/indices/ind_niftynext50list.csv',
+        title:
+          'https://nsearchives.nseindia.com/content/indices/ind_niftynext50list.csv',
+        domain: 'nsearchives.nseindia.com',
+      })
+    ).toBe('ind_niftynext50list.csv');
+
+    expect(
+      formatSourceDisplayTitle({
+        url: 'https://example.com/reports/Annual%20Report%202026.pdf',
+        title: '   ',
+        domain: 'example.com',
+      })
+    ).toBe('Annual Report 2026.pdf');
+
+    expect(
+      formatSourceDisplayTitle({
+        url: 'https://arthneeti.com/nifty-next-50-analysis/',
+        title: 'Nifty Next 50 Quality Screen — Arthneeti',
+        domain: 'arthneeti.com',
+      })
+    ).toBe('Nifty Next 50 Quality Screen — Arthneeti');
+
+    expect(
+      formatSourceDisplayTitle({
+        url: 'https://arthneeti.com/screens/momentum-list/',
+        title: '',
+        domain: 'arthneeti.com',
+      })
+    ).toBe('arthneeti.com/screens/momentum-list');
+
+    expect(
+      formatSourceDisplayTitle({
+        url: 'not a valid url',
+        title: '',
+        domain: 'fallback.example',
+      })
+    ).toBe('fallback.example');
+  });
+
+  it('sorts Sources Consulted by linked-holding count descending with stable tie-breaking', () => {
+    const sources: CitedSourceItem[] = [
+      {
+        url: 'https://index.example/list.csv',
+        domain: 'index.example',
+        title: 'list.csv',
+        cited: false,
+      },
+      {
+        url: 'https://univest.in/tie-a',
+        domain: 'univest.in',
+        title: 'Tie A',
+        cited: true,
+      },
+      {
+        url: 'https://arthneeti.com/top-3',
+        domain: 'arthneeti.com',
+        title: 'Top 3',
+        cited: true,
+      },
+      {
+        url: 'https://quantsapp.com/tie-b',
+        domain: 'quantsapp.com',
+        title: 'Tie B',
+        cited: true,
+      },
+    ];
+
+    const sorted = sortSourcesByMatchedTickers(sources, {
+      'https://arthneeti.com/top-3': ['A', 'B', 'C'],
+      'https://univest.in/tie-a': ['D'],
+      'https://quantsapp.com/tie-b': ['E'],
+    });
+
+    expect(sorted.map((s) => s.domain)).toEqual([
+      'arthneeti.com',
+      'univest.in',
+      'quantsapp.com',
+      'index.example',
+    ]);
   });
 
   describe('PGlite lockValidatedPortfolio & getPortfolioDetail round-trip', () => {

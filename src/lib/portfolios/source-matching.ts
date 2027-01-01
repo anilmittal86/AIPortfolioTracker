@@ -151,6 +151,81 @@ export function matchHoldingSources(
   return { sourcesBySymbol, matchedTickersByUrl };
 }
 
+const DOC_EXTENSION_REGEX = /\.(?:csv|pdf|xlsx|xls|json)$/i;
+
+/**
+ * Produces a clean human-readable display title for a source card:
+ * - Preserves legitimate HTML `<title>` strings untouched.
+ * - When missing, whitespace-only, or stored as a raw `http(s)://` URL, extracts the decoded
+ *   filename for data/document extensions (`.csv`, `.pdf`, `.xlsx`, `.xls`, `.json`), or falls
+ *   back to a protocol-free path/hostname.
+ */
+export function formatSourceDisplayTitle(source: {
+  url: string;
+  title?: string | null;
+  domain?: string | null;
+}): string {
+  const rawTitle = (source.title ?? '').trim();
+  if (rawTitle && !/^https?:\/\//i.test(rawTitle)) {
+    return rawTitle;
+  }
+
+  const candidateUrl = /^https?:\/\//i.test(rawTitle) ? rawTitle : source.url;
+  try {
+    const parsed = new URL(candidateUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length > 0) {
+      let lastSegment = segments[segments.length - 1];
+      try {
+        lastSegment = decodeURIComponent(lastSegment);
+      } catch {
+        // Keep raw segment if percent-encoding is malformed
+      }
+      if (DOC_EXTENSION_REGEX.test(lastSegment)) {
+        return lastSegment;
+      }
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      let cleanPath = parsed.pathname.replace(/\/+$/, '');
+      try {
+        cleanPath = decodeURIComponent(cleanPath);
+      } catch {
+        // Keep raw pathname
+      }
+      return `${host}${cleanPath}`;
+    }
+    return parsed.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    const fallbackDomain = (source.domain ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/^www\./, '');
+    return fallbackDomain || rawTitle || 'Source';
+  }
+}
+
+/**
+ * Stable sort descending by the number of holdings referencing each source URL.
+ */
+export function sortSourcesByMatchedTickers<T extends { url: string }>(
+  sources: ReadonlyArray<T>,
+  matchedTickersByUrl?: Record<string, string[]> | null
+): T[] {
+  if (!matchedTickersByUrl || sources.length <= 1) {
+    return [...sources];
+  }
+  return sources
+    .map((src, idx) => {
+      const normKey = normalizeSourceUrl(src.url) ?? src.url;
+      const count =
+        matchedTickersByUrl[normKey]?.length ??
+        matchedTickersByUrl[src.url]?.length ??
+        0;
+      return { src, idx, count };
+    })
+    .sort((a, b) => b.count - a.count || a.idx - b.idx)
+    .map((entry) => entry.src);
+}
+
 /**
  * Uses saved `holding.source_urls` when present on a holding; otherwise falls back to
  * deterministic matching against `sources`. Builds one unified reverse `url -> tickers[]` map.
