@@ -66,7 +66,7 @@ export function DashboardWorkspaceClient({
     <div className="min-h-screen overflow-x-clip bg-[#F9F9FB] text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <AppNav active="dashboard" />
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
         <header className="flex flex-col gap-3 border-b border-zinc-200/80 pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800">
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
