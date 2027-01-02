@@ -411,6 +411,32 @@ export const tickerMetadata = pgTable(
   ]
 );
 
+export const tickerFundamentals = pgTable(
+  'ticker_fundamentals',
+  {
+    yf_ticker: text('yf_ticker').primaryKey(),
+    market: text('market').notNull(),
+    trailing_pe: doublePrecision('trailing_pe'),
+    forward_pe: doublePrecision('forward_pe'),
+    price_to_book: doublePrecision('price_to_book'),
+    roe: doublePrecision('roe'),
+    dividend_yield: doublePrecision('dividend_yield'),
+    revenue_growth_yoy: doublePrecision('revenue_growth_yoy'),
+    earnings_growth_yoy: doublePrecision('earnings_growth_yoy'),
+    debt_to_equity: doublePrecision('debt_to_equity'),
+    insiders_pct: doublePrecision('insiders_pct'),
+    institutions_pct: doublePrecision('institutions_pct'),
+    avg_daily_volume: doublePrecision('avg_daily_volume'),
+    market_cap: doublePrecision('market_cap'),
+    fetched_at: timestamp('fetched_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('idx_ticker_fundamentals_fetched_at').on(table.fetched_at),
+  ]
+);
+
 export const benchmarkSettings = pgTable('benchmark_settings', {
   id: integer('id').primaryKey(),
   large_cap_cutoff_cr: integer('large_cap_cutoff_cr').notNull().default(106300),
@@ -466,5 +492,6 @@ export type SyncLogRow = typeof syncLogs.$inferSelect;
 export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;
 export type GenerationJobRow = typeof generationJobs.$inferSelect;
 export type TickerMetadataRow = typeof tickerMetadata.$inferSelect;
+export type TickerFundamentalsRow = typeof tickerFundamentals.$inferSelect;
 export type BenchmarkSettingsRow = typeof benchmarkSettings.$inferSelect;
 export type UserApiKeyRow = typeof userApiKeys.$inferSelect;

@@ -9,6 +9,7 @@ import {
   portfolios,
   promptGroups,
   syncLogs,
+  tickerFundamentals,
   tickerMetadata,
   type BillingSource,
   type CitedSourceItem,
@@ -43,10 +44,18 @@ import {
   buildPortfolioComposition,
   classifyMarketCap,
   classifySector,
+  computeCurrentDriftedWeights,
   type MarketCapBucket,
   type MarketCapSettings,
   type PortfolioCompositionSummary,
 } from '@/lib/market-data/classification';
+import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
+import {
+  computeHoldingDailyTurnover,
+  computePortfolioFundamentals,
+  type HoldingFundamentalsData,
+  type PortfolioFundamentalsSummary,
+} from '@/lib/portfolios/fundamentals';
 import {
   getBenchmarkMarketCapSettings,
   syncTickerMetadata,
@@ -128,6 +137,9 @@ export interface PortfolioHoldingItem {
   market_cap_bucket?: MarketCapBucket;
   amfi_category?: string | null;
   amfi_period?: string | null;
+  current_weight_pct?: number;
+  avg_daily_turnover?: number | null;
+  fundamentals?: HoldingFundamentalsData | null;
 }
 
 export interface PortfolioSummaryItem {
@@ -281,6 +293,7 @@ export interface PortfolioDetailResponse {
   alpha_metrics: BenchmarkAlphaMetrics;
   prompt_group: PortfolioPromptGroupDetail | null;
   composition: PortfolioCompositionSummary;
+  portfolio_fundamentals?: PortfolioFundamentalsSummary;
   classification_settings: MarketCapSettings;
   holdings: PortfolioHoldingItem[];
 }
@@ -1074,6 +1087,7 @@ export async function refreshAllPortfoliosAndPrices(
   let latestTradeDate: string | null = null;
   let lastSyncLogId = 0;
   let updated = 0;
+  const allEquityTickers = new Map<string, MarketCode>();
 
   for (const market of marketsToSync) {
     const marketCfg = getMarketConfig(market);
@@ -1085,6 +1099,9 @@ export async function refreshAllPortfoliosAndPrices(
     for (const p of marketPortfolios) {
       for (const h of holdingsByPortfolio.get(p.id) ?? []) {
         equityTickers.add(h.yf_ticker);
+        if (!allEquityTickers.has(h.yf_ticker)) {
+          allEquityTickers.set(h.yf_ticker, market);
+        }
       }
     }
 
@@ -1235,6 +1252,23 @@ export async function refreshAllPortfoliosAndPrices(
         }
       );
     }
+  }
+
+  // Non-blocking 7-day fundamentals hydration across all synced markets (capped per cron run)
+  if (!options?.yahooClient && allEquityTickers.size > 0) {
+    const fundamentalsTargets = Array.from(allEquityTickers.entries()).map(
+      ([yfTicker, market]) => ({ yfTicker, market })
+    );
+    await refreshStaleFundamentals(db, fundamentalsTargets, {
+      maxBatch: 60,
+    }).catch((err) => {
+      console.warn(
+        JSON.stringify({
+          event: 'post_sync_fundamentals_error',
+          error: err instanceof Error ? err.message : String(err ?? ''),
+        })
+      );
+    });
   }
 
   return {
@@ -1756,40 +1790,60 @@ export async function getPortfolioDetail(
   const marketCfg = getMarketConfig(market);
   const portfolioBenchmarkSym = p.benchmark_symbol || marketCfg.benchmarkSymbol;
 
-  const [pricesMap, benchmarkPricesMap, peerNavRows, metaRows, marketCapSettings] =
-    await Promise.all([
-      loadLatestPricesMap(
-        db,
-        pHoldings.map((h) => h.yf_ticker),
-        asOfDate
-      ),
-      loadPricesMap(
-        db,
-        [portfolioBenchmarkSym],
-        addCalendarDays(minBenchT0, -14)
-      ),
-      siblingIds.length > 0
-        ? db
-            .select()
-            .from(portfolioNavHistory)
-            .where(inArray(portfolioNavHistory.portfolio_id, siblingIds))
-            .orderBy(asc(portfolioNavHistory.trade_date))
-        : Promise.resolve([]),
-      pHoldings.length > 0
-        ? db
-            .select()
-            .from(tickerMetadata)
-            .where(
-              inArray(
-                tickerMetadata.symbol,
-                pHoldings.map((h) => h.yf_ticker)
-              )
+  const [
+    pricesMap,
+    benchmarkPricesMap,
+    peerNavRows,
+    metaRows,
+    fundamentalsRows,
+    marketCapSettings,
+  ] = await Promise.all([
+    loadLatestPricesMap(
+      db,
+      pHoldings.map((h) => h.yf_ticker),
+      asOfDate
+    ),
+    loadPricesMap(
+      db,
+      [portfolioBenchmarkSym],
+      addCalendarDays(minBenchT0, -14)
+    ),
+    siblingIds.length > 0
+      ? db
+          .select()
+          .from(portfolioNavHistory)
+          .where(inArray(portfolioNavHistory.portfolio_id, siblingIds))
+          .orderBy(asc(portfolioNavHistory.trade_date))
+      : Promise.resolve([]),
+    pHoldings.length > 0
+      ? db
+          .select()
+          .from(tickerMetadata)
+          .where(
+            inArray(
+              tickerMetadata.symbol,
+              pHoldings.map((h) => h.yf_ticker)
             )
-        : Promise.resolve([]),
-      getBenchmarkMarketCapSettings(db),
-    ]);
+          )
+      : Promise.resolve([]),
+    pHoldings.length > 0
+      ? db
+          .select()
+          .from(tickerFundamentals)
+          .where(
+            inArray(
+              tickerFundamentals.yf_ticker,
+              pHoldings.map((h) => h.yf_ticker)
+            )
+          )
+      : Promise.resolve([]),
+    getBenchmarkMarketCapSettings(db),
+  ]);
 
   const metaByTicker = new Map(metaRows.map((m) => [m.symbol, m]));
+  const fundamentalsByTicker = new Map(
+    fundamentalsRows.map((f) => [f.yf_ticker, f])
+  );
 
   const benchSeriesMap =
     benchmarkPricesMap.get(portfolioBenchmarkSym) ??
@@ -1912,18 +1966,37 @@ export async function getPortfolioDetail(
       )
     : null;
 
-  const holdings: PortfolioHoldingItem[] = pHoldings
+  const rawHoldings: PortfolioHoldingItem[] = pHoldings
     .map((h) => {
       const a = analyticsMap.get(h.symbol);
       const meta = metaByTicker.get(h.yf_ticker);
+      const fundRow = fundamentalsByTicker.get(h.yf_ticker);
+      const latestPrice = a?.latest_price ?? Number(h.entry_price);
       const symKey = h.symbol.trim().toUpperCase();
+      const fundamentals: HoldingFundamentalsData | null = fundRow
+        ? {
+            trailing_pe: fundRow.trailing_pe,
+            forward_pe: fundRow.forward_pe,
+            price_to_book: fundRow.price_to_book,
+            roe: fundRow.roe,
+            dividend_yield: fundRow.dividend_yield,
+            revenue_growth_yoy: fundRow.revenue_growth_yoy,
+            earnings_growth_yoy: fundRow.earnings_growth_yoy,
+            debt_to_equity: fundRow.debt_to_equity,
+            insiders_pct: fundRow.insiders_pct,
+            institutions_pct: fundRow.institutions_pct,
+            avg_daily_volume: fundRow.avg_daily_volume,
+            market_cap: fundRow.market_cap,
+            fetched_at: fundRow.fetched_at.toISOString(),
+          }
+        : null;
       return {
         symbol: h.symbol,
         yf_ticker: h.yf_ticker,
         company_name: h.company_name,
         weight_pct: Number(h.weight_pct),
         entry_price: Number(h.entry_price),
-        latest_price: a?.latest_price ?? Number(h.entry_price),
+        latest_price: latestPrice,
         stock_return_pct: a?.stock_return_pct ?? 0,
         contribution_pct: a?.contribution_pct ?? 0,
         units: Number(h.units),
@@ -1941,15 +2014,30 @@ export async function getPortfolioDetail(
         market_cap_bucket: classifyMarketCap(meta, marketCapSettings, market),
         amfi_category: meta?.amfi_category ?? null,
         amfi_period: meta?.amfi_period ?? null,
+        avg_daily_turnover: computeHoldingDailyTurnover(
+          fundamentals?.avg_daily_volume,
+          latestPrice
+        ),
+        fundamentals,
       };
     })
     .sort((a, b) => b.weight_pct - a.weight_pct);
+
+  const driftedWeights = computeCurrentDriftedWeights(rawHoldings);
+  const driftedWeightBySym = new Map(
+    driftedWeights.map((d) => [d.symbol, d.current_weight_pct])
+  );
+  const holdings: PortfolioHoldingItem[] = rawHoldings.map((h) => ({
+    ...h,
+    current_weight_pct: driftedWeightBySym.get(h.symbol) ?? h.weight_pct,
+  }));
 
   const composition = buildPortfolioComposition(
     holdings,
     marketCapSettings,
     market
   );
+  const portfolioFundamentals = computePortfolioFundamentals(holdings, market);
 
   return {
     portfolio: {
@@ -2006,6 +2094,7 @@ export async function getPortfolioDetail(
     alpha_metrics: alphaMetrics,
     prompt_group: promptGroupDetail,
     composition,
+    portfolio_fundamentals: portfolioFundamentals,
     classification_settings: marketCapSettings,
     holdings,
   };

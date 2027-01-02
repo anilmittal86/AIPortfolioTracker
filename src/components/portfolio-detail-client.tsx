@@ -9,6 +9,7 @@ import {
   type CompositionFilter,
 } from '@/components/portfolio-composition';
 import { PortfolioDossier } from '@/components/portfolio-dossier';
+import { PortfolioFundamentals } from '@/components/portfolio-fundamentals';
 import {
   formatDisplayDate,
   formatReturnText,
@@ -23,6 +24,14 @@ import {
   formatCurrencyAmount,
   getMarketConfig,
 } from '@/lib/markets/registry';
+import {
+  computeHoldingDailyTurnover,
+  computePortfolioFundamentals,
+  formatDecimalPct,
+  formatMultiple,
+  formatTurnover,
+  isFinancialServicesSector,
+} from '@/lib/portfolios/fundamentals';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 type HoldingSortKey =
@@ -33,6 +42,21 @@ type HoldingSortKey =
   | 'latest_price'
   | 'stock_return_pct';
 
+type FundamentalsSortKey =
+  | 'symbol'
+  | 'company_name'
+  | 'weight_pct'
+  | 'trailing_pe'
+  | 'price_to_book'
+  | 'roe'
+  | 'revenue_growth_yoy'
+  | 'earnings_growth_yoy'
+  | 'debt_to_equity'
+  | 'institutions_pct'
+  | 'avg_daily_turnover';
+
+type HoldingsTableTab = 'overview' | 'fundamentals';
+
 export function PortfolioDetailClient({
   detail,
 }: {
@@ -40,6 +64,10 @@ export function PortfolioDetailClient({
 }) {
   const [sortKey, setSortKey] = useState<HoldingSortKey>('weight_pct');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [holdingsTab, setHoldingsTab] = useState<HoldingsTableTab>('overview');
+  const [fundSortKey, setFundSortKey] =
+    useState<FundamentalsSortKey>('weight_pct');
+  const [fundSortDir, setFundSortDir] = useState<'asc' | 'desc'>('desc');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -140,6 +168,15 @@ export function PortfolioDetailClient({
     }
   }
 
+  function toggleFundSort(key: FundamentalsSortKey) {
+    if (fundSortKey === key) {
+      setFundSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setFundSortKey(key);
+      setFundSortDir('desc');
+    }
+  }
+
   const effectiveComposition = useMemo(
     () =>
       detail.composition ??
@@ -181,9 +218,93 @@ export function PortfolioDetailClient({
     return copy;
   }, [filteredHoldings, sortKey, sortDir]);
 
+  const sortedFundamentalsHoldings = useMemo(() => {
+    const copy = [...filteredHoldings];
+    const dir = fundSortDir === 'asc' ? 1 : -1;
+    const getNumericVal = (
+      h: (typeof copy)[number],
+      key: FundamentalsSortKey
+    ): number | null => {
+      const f = h.fundamentals;
+      switch (key) {
+        case 'weight_pct':
+          return h.weight_pct;
+        case 'trailing_pe':
+          return f?.trailing_pe ?? null;
+        case 'price_to_book':
+          return f?.price_to_book ?? null;
+        case 'roe':
+          return f?.roe ?? null;
+        case 'revenue_growth_yoy':
+          return f?.revenue_growth_yoy ?? null;
+        case 'earnings_growth_yoy':
+          return f?.earnings_growth_yoy ?? null;
+        case 'debt_to_equity':
+          return isFinancialServicesSector(h.sector)
+            ? null
+            : (f?.debt_to_equity ?? null);
+        case 'institutions_pct':
+          return f?.institutions_pct ?? null;
+        case 'avg_daily_turnover':
+          return (
+            h.avg_daily_turnover ??
+            computeHoldingDailyTurnover(f?.avg_daily_volume, h.latest_price)
+          );
+        default:
+          return null;
+      }
+    };
+    copy.sort((a, b) => {
+      if (fundSortKey === 'symbol') {
+        return a.symbol.localeCompare(b.symbol) * dir;
+      }
+      if (fundSortKey === 'company_name') {
+        return a.company_name.localeCompare(b.company_name) * dir;
+      }
+      const av = getNumericVal(a, fundSortKey);
+      const bv = getNumericVal(b, fundSortKey);
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return (av - bv) * dir;
+    });
+    return copy;
+  }, [filteredHoldings, fundSortKey, fundSortDir]);
+
+  const portfolioHasFundamentals = useMemo(
+    () =>
+      (detail.portfolio_fundamentals?.covered_holdings_count ?? 0) > 0 ||
+      detail.holdings.some((h) => Boolean(h.fundamentals?.fetched_at)),
+    [detail.portfolio_fundamentals, detail.holdings]
+  );
+
+  const activeFundamentals = useMemo(() => {
+    if (!compositionFilter && detail.portfolio_fundamentals) {
+      return detail.portfolio_fundamentals;
+    }
+    return computePortfolioFundamentals(
+      filteredHoldings,
+      detail.portfolio.market
+    );
+  }, [
+    compositionFilter,
+    detail.portfolio_fundamentals,
+    filteredHoldings,
+    detail.portfolio.market,
+  ]);
+
   const sortIndicator = (key: HoldingSortKey) => {
     if (sortKey !== key) return null;
     return sortDir === 'desc' ? (
+      <ArrowDown className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
+    ) : (
+      <ArrowUp className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
+    );
+  };
+
+  const fundSortIndicator = (key: FundamentalsSortKey) => {
+    if (fundSortKey !== key) return null;
+    return fundSortDir === 'desc' ? (
       <ArrowDown className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
     ) : (
       <ArrowUp className="h-3 w-3 text-zinc-900 dark:text-zinc-100" />
@@ -565,32 +686,77 @@ export function PortfolioDetailClient({
           onFilterChange={setCompositionFilter}
         />
 
-        {/* Active Cross-Filter Pill */}
-        {compositionFilter ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
-            <span>
-              Filtered by:{' '}
-              <span className="font-semibold text-zinc-950 dark:text-zinc-50">
-                {compositionFilter.value}
-              </span>{' '}
-              <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                ({sortedHoldings.length} stock
-                {sortedHoldings.length === 1 ? '' : 's'})
-              </span>
-            </span>
+        {/* Section C — Portfolio Fundamentals */}
+        <PortfolioFundamentals
+          summary={activeFundamentals}
+          portfolioHasFundamentals={portfolioHasFundamentals}
+          market={portfolio.market}
+          activeFilter={compositionFilter}
+        />
+
+        {/* Holdings View Switcher & Active Cross-Filter Pill */}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Holdings table view"
+            className="inline-flex h-8 items-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
+          >
             <button
               type="button"
-              onClick={() => setCompositionFilter(null)}
-              className="inline-flex min-h-[32px] items-center gap-1 rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-950 sm:min-h-0 sm:py-0.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+              role="tab"
+              aria-selected={holdingsTab === 'overview'}
+              onClick={() => setHoldingsTab('overview')}
+              className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+                holdingsTab === 'overview'
+                  ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
             >
-              <X aria-hidden="true" className="h-3 w-3" />
-              <span>Clear</span>
+              Overview
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={holdingsTab === 'fundamentals'}
+              onClick={() => setHoldingsTab('fundamentals')}
+              className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+                holdingsTab === 'fundamentals'
+                  ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              Fundamentals
             </button>
           </div>
-        ) : null}
+
+          {compositionFilter ? (
+            <div className="flex items-center gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
+              <span>
+                Filtered by:{' '}
+                <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+                  {compositionFilter.value}
+                </span>{' '}
+                <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                  ({sortedHoldings.length} stock
+                  {sortedHoldings.length === 1 ? '' : 's'})
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompositionFilter(null)}
+                className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-1.5 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-950 sm:min-h-0 sm:py-0.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50"
+              >
+                <X aria-hidden="true" className="h-3 w-3" />
+                <span>Clear</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
 
         {/* Holdings Sheet */}
-        <section className={`${compositionFilter ? 'mt-3' : 'mt-6'} overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none`}>
+        <section className="mt-3 overflow-hidden rounded-xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_1px_1px_rgba(0,0,0,0.02)] dark:border-zinc-800/90 dark:bg-zinc-900 dark:shadow-none">
+          {holdingsTab === 'overview' ? (
+            <>
           {/* Mobile Holdings Card List */}
           <div className="md:hidden">
             <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50/70 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/90">
@@ -885,6 +1051,371 @@ export function PortfolioDetailClient({
               </tfoot>
             </table>
           </div>
+            </>
+          ) : (
+            <>
+              {/* Mobile Fundamentals Card List */}
+              <div className="md:hidden">
+                <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50/70 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/90">
+                  <span className="font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
+                    {sortedFundamentalsHoldings.length} Stocks · Fundamentals
+                  </span>
+                </div>
+                <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                  {sortedFundamentalsHoldings.map((h) => {
+                    const f = h.fundamentals;
+                    const isFin = isFinancialServicesSector(h.sector);
+                    const turnover =
+                      h.avg_daily_turnover ??
+                      computeHoldingDailyTurnover(
+                        f?.avg_daily_volume,
+                        h.latest_price
+                      );
+                    const isHighlighted =
+                      highlightedSymbol === h.symbol.trim().toUpperCase();
+                    return (
+                      <div
+                        key={h.symbol}
+                        id={`holding-card-${h.symbol.trim().toUpperCase()}`}
+                        className={`px-4 py-3.5 transition-colors duration-300 ${
+                          isHighlighted
+                            ? 'bg-amber-50/70 dark:bg-amber-950/25'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="font-mono text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                              {h.symbol}
+                            </span>
+                            <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                              {h.weight_pct.toFixed(2)}%
+                            </span>
+                          </div>
+                          <span className="font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
+                            {formatTurnover(turnover, portfolio.market, {
+                              includePerDay: false,
+                            })}
+                            /d
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                          {h.company_name}
+                        </p>
+                        <div className="mt-2.5 grid grid-cols-4 gap-2 font-mono text-[11px] tabular-nums">
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              P/E
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {formatMultiple(f?.trailing_pe)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              P/B
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {formatMultiple(f?.price_to_book)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              ROE
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {formatDecimalPct(f?.roe)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              D/E
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {isFin ? (
+                                <span
+                                  title="Debt/Equity excluded for Financial Services"
+                                  className="text-zinc-400 dark:text-zinc-500"
+                                >
+                                  — Fin
+                                </span>
+                              ) : (
+                                formatMultiple(f?.debt_to_equity, 2)
+                              )}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              Sales YoY
+                            </span>
+                            <span
+                              className={
+                                f?.revenue_growth_yoy != null
+                                  ? returnColorClass(f.revenue_growth_yoy * 100)
+                                  : 'text-zinc-400 dark:text-zinc-500'
+                              }
+                            >
+                              {formatDecimalPct(f?.revenue_growth_yoy, {
+                                signed: true,
+                              })}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              Profit YoY
+                            </span>
+                            <span
+                              className={
+                                f?.earnings_growth_yoy != null
+                                  ? returnColorClass(
+                                      f.earnings_growth_yoy * 100
+                                    )
+                                  : 'text-zinc-400 dark:text-zinc-500'
+                              }
+                            >
+                              {formatDecimalPct(f?.earnings_growth_yoy, {
+                                signed: true,
+                              })}
+                            </span>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
+                              Inst. %
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {formatDecimalPct(f?.institutions_pct)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Desktop Fundamentals Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-400">
+                      <th className="py-3 pr-3 pl-5 text-left font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('symbol')}
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Ticker {fundSortIndicator('symbol')}
+                        </button>
+                      </th>
+                      <th className="px-3 py-3 text-left font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('company_name')}
+                          className="inline-flex items-center gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Company {fundSortIndicator('company_name')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('weight_pct')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Weight {fundSortIndicator('weight_pct')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('trailing_pe')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          P/E {fundSortIndicator('trailing_pe')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('price_to_book')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          P/B {fundSortIndicator('price_to_book')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('roe')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          ROE {fundSortIndicator('roe')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('revenue_growth_yoy')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Sales YoY {fundSortIndicator('revenue_growth_yoy')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('earnings_growth_yoy')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Profit YoY {fundSortIndicator('earnings_growth_yoy')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('debt_to_equity')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          D/E {fundSortIndicator('debt_to_equity')}
+                        </button>
+                      </th>
+                      <th className="px-2.5 py-3 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('institutions_pct')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Inst. % {fundSortIndicator('institutions_pct')}
+                        </button>
+                      </th>
+                      <th className="py-3 pr-5 pl-2.5 text-right font-medium">
+                        <button
+                          type="button"
+                          onClick={() => toggleFundSort('avg_daily_turnover')}
+                          className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-zinc-950 dark:hover:text-zinc-100"
+                        >
+                          Turnover/day {fundSortIndicator('avg_daily_turnover')}
+                        </button>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                    {sortedFundamentalsHoldings.map((h) => {
+                      const f = h.fundamentals;
+                      const isFin = isFinancialServicesSector(h.sector);
+                      const turnover =
+                        h.avg_daily_turnover ??
+                        computeHoldingDailyTurnover(
+                          f?.avg_daily_volume,
+                          h.latest_price
+                        );
+                      const isHighlighted =
+                        highlightedSymbol === h.symbol.trim().toUpperCase();
+                      return (
+                        <tr
+                          key={h.symbol}
+                          id={`holding-row-${h.symbol.trim().toUpperCase()}`}
+                          className={`transition-colors duration-300 hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40 ${
+                            isHighlighted
+                              ? 'bg-amber-50/75 dark:bg-amber-950/25'
+                              : ''
+                          }`}
+                        >
+                          <td className="whitespace-nowrap py-3.5 pr-3 pl-5 font-mono text-xs font-medium text-zinc-950 dark:text-zinc-50">
+                            {h.symbol}
+                          </td>
+                          <td
+                            title={h.company_name}
+                            className="max-w-[200px] truncate px-3 py-3.5 text-xs text-zinc-800 dark:text-zinc-200"
+                          >
+                            {h.company_name}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
+                            {h.weight_pct.toFixed(2)}%
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
+                            {formatMultiple(f?.trailing_pe)}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
+                            {formatMultiple(f?.price_to_book)}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
+                            {formatDecimalPct(f?.roe)}
+                          </td>
+                          <td
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${
+                              f?.revenue_growth_yoy != null
+                                ? returnColorClass(f.revenue_growth_yoy * 100)
+                                : 'text-zinc-400 dark:text-zinc-500'
+                            }`}
+                          >
+                            {formatDecimalPct(f?.revenue_growth_yoy, {
+                              signed: true,
+                            })}
+                          </td>
+                          <td
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${
+                              f?.earnings_growth_yoy != null
+                                ? returnColorClass(f.earnings_growth_yoy * 100)
+                                : 'text-zinc-400 dark:text-zinc-500'
+                            }`}
+                          >
+                            {formatDecimalPct(f?.earnings_growth_yoy, {
+                              signed: true,
+                            })}
+                          </td>
+                          <td
+                            title={
+                              isFin
+                                ? 'Debt/Equity excluded for Financial Services'
+                                : undefined
+                            }
+                            className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100"
+                          >
+                            {isFin ? (
+                              <span className="text-zinc-400 dark:text-zinc-500">
+                                —{' '}
+                                <span className="rounded bg-zinc-100 px-1 py-0.5 font-sans text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                  Fin
+                                </span>
+                              </span>
+                            ) : (
+                              formatMultiple(f?.debt_to_equity, 2)
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {formatDecimalPct(f?.institutions_pct)}
+                          </td>
+                          <td className="whitespace-nowrap py-3.5 pr-5 pl-2.5 text-right font-mono text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {formatTurnover(turnover, portfolio.market, {
+                              includePerDay: false,
+                            })}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-zinc-200/80 bg-zinc-50/70 text-xs font-medium text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-100">
+                      <td className="whitespace-nowrap py-3.5 pr-3 pl-5 font-mono">
+                        Total
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {sortedFundamentalsHoldings.length} Stocks
+                        {compositionFilter
+                          ? ` of ${detail.holdings.length}`
+                          : ''}
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono tabular-nums">
+                        {totalWeightPct.toFixed(2)}%
+                      </td>
+                      <td colSpan={8} className="py-3.5 pr-5 pl-2.5" />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )}
         </section>
 
         {portfolio.rejected_symbols.length > 0 ? (

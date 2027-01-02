@@ -19,6 +19,7 @@ import {
   sanitizeWeightRationale,
 } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
+import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
 import { normalizeMarketCode } from '@/lib/markets/registry';
 import {
@@ -286,6 +287,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       console.warn(
         JSON.stringify({
           event: 'my_post_lock_metadata_error',
+          slug: locked.slug,
+          error: err instanceof Error ? err.message : String(err ?? ''),
+        })
+      );
+    });
+    await Promise.race([
+      refreshStaleFundamentals(
+        db,
+        preview.valid_holdings.map((h) => ({
+          yfTicker: h.yf_ticker,
+          market: jobMarket,
+        })),
+        { maxBatch: 50, timeoutMs: 6_000 }
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+    ]).catch((err) => {
+      console.warn(
+        JSON.stringify({
+          event: 'my_post_lock_fundamentals_error',
           slug: locked.slug,
           error: err instanceof Error ? err.message : String(err ?? ''),
         })

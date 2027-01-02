@@ -20,6 +20,7 @@ import {
   sanitizeWeightRationale,
 } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
+import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
 import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
@@ -349,15 +350,35 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       prompt_group_id: parsed.data.prompt_group_id ?? null,
       new_prompt_group: newGroupPayload,
     });
-    // Non-blocking immediate enrichment for any newly locked tickers missing metadata
+    // Non-blocking immediate enrichment for any newly locked tickers missing metadata/fundamentals
+    const lockMarket = preview.market ?? parsed.data.market;
     await syncTickerMetadata(
       db,
       preview.valid_holdings.map((h) => h.yf_ticker),
-      { market: preview.market ?? parsed.data.market }
+      { market: lockMarket }
     ).catch((err) => {
       console.warn(
         JSON.stringify({
           event: 'post_lock_metadata_error',
+          slug: locked.slug,
+          error: err instanceof Error ? err.message : String(err ?? ''),
+        })
+      );
+    });
+    await Promise.race([
+      refreshStaleFundamentals(
+        db,
+        preview.valid_holdings.map((h) => ({
+          yfTicker: h.yf_ticker,
+          market: lockMarket,
+        })),
+        { maxBatch: 50, timeoutMs: 6_000 }
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+    ]).catch((err) => {
+      console.warn(
+        JSON.stringify({
+          event: 'post_lock_fundamentals_error',
           slug: locked.slug,
           error: err instanceof Error ? err.message : String(err ?? ''),
         })

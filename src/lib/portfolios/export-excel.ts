@@ -1,6 +1,10 @@
 import ExcelJS from 'exceljs';
 import { formatModelLabel } from '@/lib/format';
 import { getMarketConfig } from '@/lib/markets/registry';
+import {
+  computeHoldingDailyTurnover,
+  isFinancialServicesSector,
+} from '@/lib/portfolios/fundamentals';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
 const HEADER_FILL: ExcelJS.Fill = {
@@ -54,7 +58,10 @@ function styleHeaderRow(row: ExcelJS.Row, colCount: number): void {
     cell.border = HAIRLINE_BORDER;
     cell.alignment = {
       vertical: 'middle',
-      horizontal: c >= 4 && colCount >= 10 && c <= 9 ? 'right' : 'left',
+      horizontal:
+        (c >= 4 && colCount >= 10 && c <= 9) || (colCount >= 20 && c >= 12)
+          ? 'right'
+          : 'left',
     };
   }
 }
@@ -281,6 +288,15 @@ export async function buildPortfolioWorkbookBuffer(
     { key: 'contribution', width: 15 },
     { key: 'rationale', width: 48 },
     { key: 'weight_rationale', width: 38 },
+    { key: 'trailing_pe', width: 10 },
+    { key: 'price_to_book', width: 10 },
+    { key: 'roe', width: 11 },
+    { key: 'revenue_growth_yoy', width: 14 },
+    { key: 'earnings_growth_yoy', width: 14 },
+    { key: 'debt_to_equity', width: 15 },
+    { key: 'institutions_pct', width: 15 },
+    { key: 'insiders_pct', width: 12 },
+    { key: 'avg_daily_turnover', width: 22 },
   ];
 
   const holdingsHeader = holdingsSheet.addRow([
@@ -295,15 +311,29 @@ export async function buildPortfolioWorkbookBuffer(
     'Contribution',
     'Rationale',
     'Weight Rationale',
+    'P/E',
+    'P/B',
+    'ROE (%)',
+    'Sales YoY (%)',
+    'Profit YoY (%)',
+    'Debt/Equity (x)',
+    'Institutional (%)',
+    'Insider (%)',
+    `Avg Daily Turnover (${currencyCode})`,
   ]);
-  styleHeaderRow(holdingsHeader, 11);
-  holdingsSheet.autoFilter = 'A1:K1';
+  styleHeaderRow(holdingsHeader, 20);
+  holdingsSheet.autoFilter = 'A1:T1';
 
   holdings.forEach((h, idx) => {
     const rationale = sanitizeExcelCellString(h.rationale);
     const weightRationale = h.weight_rationale
       ? sanitizeExcelCellString(h.weight_rationale)
       : '';
+    const f = h.fundamentals;
+    const isFin = isFinancialServicesSector(h.sector);
+    const turnover =
+      h.avg_daily_turnover ??
+      computeHoldingDailyTurnover(f?.avg_daily_volume, h.latest_price);
     const row = holdingsSheet.addRow([
       sanitizeExcelCellString(h.symbol),
       sanitizeExcelCellString(h.yf_ticker),
@@ -316,6 +346,15 @@ export async function buildPortfolioWorkbookBuffer(
       h.contribution_pct / 100,
       rationale,
       weightRationale,
+      f?.trailing_pe ?? '—',
+      f?.price_to_book ?? '—',
+      f?.roe ?? '—',
+      f?.revenue_growth_yoy ?? '—',
+      f?.earnings_growth_yoy ?? '—',
+      isFin ? '—' : (f?.debt_to_equity ?? '—'),
+      f?.institutions_pct ?? '—',
+      f?.insiders_pct ?? '—',
+      turnover ?? '—',
     ]);
 
     row.getCell(4).numFmt = PCT_NUM_FMT;
@@ -324,6 +363,15 @@ export async function buildPortfolioWorkbookBuffer(
     row.getCell(7).numFmt = UNITS_NUM_FMT;
     row.getCell(8).numFmt = SIGNED_PCT_NUM_FMT;
     row.getCell(9).numFmt = SIGNED_PCT_NUM_FMT;
+    if (typeof row.getCell(12).value === 'number') row.getCell(12).numFmt = '0.0"x"';
+    if (typeof row.getCell(13).value === 'number') row.getCell(13).numFmt = '0.0"x"';
+    if (typeof row.getCell(14).value === 'number') row.getCell(14).numFmt = '0.0%';
+    if (typeof row.getCell(15).value === 'number') row.getCell(15).numFmt = '+0.0%;-0.0%;0.0%';
+    if (typeof row.getCell(16).value === 'number') row.getCell(16).numFmt = '+0.0%;-0.0%;0.0%';
+    if (typeof row.getCell(17).value === 'number') row.getCell(17).numFmt = '0.00"x"';
+    if (typeof row.getCell(18).value === 'number') row.getCell(18).numFmt = '0.0%';
+    if (typeof row.getCell(19).value === 'number') row.getCell(19).numFmt = '0.0%';
+    if (typeof row.getCell(20).value === 'number') row.getCell(20).numFmt = '#,##0';
 
     const rationaleLines = Math.max(
       1,
@@ -334,13 +382,13 @@ export async function buildPortfolioWorkbookBuffer(
       row.height = Math.min(90, rationaleLines * 15);
     }
 
-    for (let c = 1; c <= 11; c++) {
+    for (let c = 1; c <= 20; c++) {
       const cell = row.getCell(c);
       cell.border = HAIRLINE_BORDER;
       if (idx % 2 === 1) {
         cell.fill = SUBTLE_FILL;
       }
-      if (c >= 4 && c <= 9) {
+      if ((c >= 4 && c <= 9) || c >= 12) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' };
       } else if (c === 10 || c === 11) {
         cell.alignment = { wrapText: true, vertical: 'top' };
@@ -374,6 +422,15 @@ export async function buildPortfolioWorkbookBuffer(
       : 0,
     '',
     '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
   ]);
 
   totalRow.height = 22;
@@ -381,7 +438,7 @@ export async function buildPortfolioWorkbookBuffer(
   totalRow.getCell(4).numFmt = PCT_NUM_FMT;
   totalRow.getCell(9).numFmt = SIGNED_PCT_NUM_FMT;
 
-  for (let c = 1; c <= 11; c++) {
+  for (let c = 1; c <= 20; c++) {
     const cell = totalRow.getCell(c);
     cell.font = { bold: true, size: 10, color: { argb: 'FF111111' } };
     cell.fill = SUBTLE_FILL;

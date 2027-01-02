@@ -114,6 +114,22 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
           contribution_pct: 6,
           units: 400,
           rationale: '@SUM(A1) Monopoly market infrastructure.',
+          sector: 'Financial Services',
+          fundamentals: {
+            trailing_pe: 42.5,
+            forward_pe: 35,
+            price_to_book: 12.1,
+            roe: 0.31,
+            dividend_yield: 0.008,
+            revenue_growth_yoy: 0.24,
+            earnings_growth_yoy: 0.29,
+            debt_to_equity: 0.02,
+            insiders_pct: 0.15,
+            institutions_pct: 0.42,
+            avg_daily_volume: 1_000_000,
+            market_cap: 3e11,
+            fetched_at: '2027-01-02T00:00:00.000Z',
+          },
         },
         {
           symbol: 'MCX',
@@ -177,9 +193,22 @@ describe('Excel Portfolio Export & Prompt Guardrail', () => {
 
     const holdings = parsedWorkbook.getWorksheet('Holdings')!;
     expect(holdings.views?.[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
-    expect(holdings.autoFilter).toBe('A1:K1');
+    expect(holdings.autoFilter).toBe('A1:T1');
     expect(holdings.getCell('K1').value).toBe('Weight Rationale');
     expect(holdings.getCell('K2').value).toBe('');
+    expect(holdings.getCell('L1').value).toBe('P/E');
+    expect(holdings.getCell('M1').value).toBe('P/B');
+    expect(holdings.getCell('N1').value).toBe('ROE (%)');
+    expect(holdings.getCell('O1').value).toBe('Sales YoY (%)');
+    expect(holdings.getCell('P1').value).toBe('Profit YoY (%)');
+    expect(holdings.getCell('Q1').value).toBe('Debt/Equity (x)');
+    expect(holdings.getCell('R1').value).toBe('Institutional (%)');
+    expect(holdings.getCell('S1').value).toBe('Insider (%)');
+    expect(holdings.getCell('T1').value).toBe('Avg Daily Turnover (INR)');
+    expect(holdings.getCell('L2').value).toBeCloseTo(42.5, 4);
+    expect(holdings.getCell('Q2').value).toBe('—'); // Financial Services excluded
+    expect(holdings.getCell('T2').value).toBe(1_650_000_000);
+    expect(holdings.getCell('L3').value).toBe('—');
 
     // Verify Row 2 (CDSL) numeric decimal storage & string sanitization
     expect(holdings.getCell('A2').value).toBe('CDSL');
