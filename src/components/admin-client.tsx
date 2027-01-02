@@ -1045,10 +1045,13 @@ export function AdminClient({
 
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
+        message?: string;
         portfolio?: { slug: string };
       };
       if (!res.ok || !body.portfolio) {
-        setLockError(body.error ?? 'Failed to lock portfolio.');
+        setLockError(
+          body.message ?? body.error ?? 'Failed to lock portfolio.'
+        );
         setLockingModelId(null);
         return;
       }
@@ -2450,32 +2453,76 @@ export function AdminClient({
                         </div>
                       ) : null}
 
+                      {/* Universe Membership Violation Banner / Roster Notice */}
+                      {activePreview.preview.universeCheck?.status ===
+                      'failed' ? (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-rose-200/80 bg-rose-50/70 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-rose-200"
+                        >
+                          <p className="font-medium">
+                            Universe Violation:{' '}
+                            {
+                              activePreview.preview.universeCheck.violations
+                                .length
+                            }{' '}
+                            stock(s) are not in{' '}
+                            {activePreview.preview.universeCheck.indexLabel} (
+                            {activePreview.preview.universeCheck.violations
+                              .map((v) => v.ticker)
+                              .join(', ')}
+                            ). Locking is blocked.
+                          </p>
+                        </div>
+                      ) : activePreview.preview.universeCheck?.status ===
+                        'roster_unavailable' ? (
+                        <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                          Index roster for{' '}
+                          {activePreview.preview.universeCheck.indexLabel} is
+                          not synced yet — membership check skipped.
+                        </div>
+                      ) : null}
+
                       <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800">
                         {/* Mobile Compact Preview Rows */}
                         <div className="divide-y divide-zinc-100 md:hidden dark:divide-zinc-800/70">
-                          {activePreview.preview.valid_holdings.map((h) => (
-                            <div
-                              key={h.symbol}
-                              className="px-3.5 py-2.5 text-xs"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono font-medium text-zinc-950 dark:text-zinc-50">
-                                  {h.yf_ticker}
-                                </span>
-                                <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
-                                  {h.weight_pct.toFixed(2)}% ·{' '}
-                                  {formatCurrencyAmount(
-                                    h.entry_price,
-                                    activePreview.preview.currency ??
-                                      activePreview.preview.market
-                                  )}
-                                </span>
+                          {activePreview.preview.valid_holdings.map((h) => {
+                            const isOutOfIndex = Boolean(
+                              activePreview.preview.universeCheck?.violations.some(
+                                (v) =>
+                                  v.ticker.trim().toUpperCase() ===
+                                  h.symbol.trim().toUpperCase()
+                              )
+                            );
+                            return (
+                              <div
+                                key={h.symbol}
+                                className="px-3.5 py-2.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex min-w-0 items-center gap-1.5 font-mono font-medium text-zinc-950 dark:text-zinc-50">
+                                    <span>{h.yf_ticker}</span>
+                                    {isOutOfIndex ? (
+                                      <span className="rounded bg-rose-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-rose-700 ring-1 ring-inset ring-rose-600/20 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-500/30">
+                                        Out of Index
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                                    {h.weight_pct.toFixed(2)}% ·{' '}
+                                    {formatCurrencyAmount(
+                                      h.entry_price,
+                                      activePreview.preview.currency ??
+                                        activePreview.preview.market
+                                    )}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 truncate text-zinc-500 dark:text-zinc-400">
+                                  {h.company_name}
+                                </p>
                               </div>
-                              <p className="mt-0.5 truncate text-zinc-500 dark:text-zinc-400">
-                                {h.company_name}
-                              </p>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
 
                         {/* Desktop Preview Table */}
@@ -2497,29 +2544,45 @@ export function AdminClient({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-                            {activePreview.preview.valid_holdings.map((h) => (
-                              <tr key={h.symbol}>
-                                <td className="py-2.5 pr-3 pl-4 font-mono font-medium text-zinc-950 dark:text-zinc-50">
-                                  {h.yf_ticker}
-                                </td>
-                                <td
-                                  title={h.company_name}
-                                  className="max-w-[220px] truncate px-3 py-2.5 text-zinc-600 dark:text-zinc-300"
-                                >
-                                  {h.company_name}
-                                </td>
-                                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
-                                  {h.weight_pct.toFixed(2)}%
-                                </td>
-                                <td className="py-2.5 pr-4 pl-3 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
-                                  {formatCurrencyAmount(
-                                    h.entry_price,
-                                    activePreview.preview.currency ??
-                                      activePreview.preview.market
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            {activePreview.preview.valid_holdings.map((h) => {
+                              const isOutOfIndex = Boolean(
+                                activePreview.preview.universeCheck?.violations.some(
+                                  (v) =>
+                                    v.ticker.trim().toUpperCase() ===
+                                    h.symbol.trim().toUpperCase()
+                                )
+                              );
+                              return (
+                                <tr key={h.symbol}>
+                                  <td className="py-2.5 pr-3 pl-4 font-mono font-medium text-zinc-950 dark:text-zinc-50">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <span>{h.yf_ticker}</span>
+                                      {isOutOfIndex ? (
+                                        <span className="rounded bg-rose-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-rose-700 ring-1 ring-inset ring-rose-600/20 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-500/30">
+                                          Out of Index
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  </td>
+                                  <td
+                                    title={h.company_name}
+                                    className="max-w-[220px] truncate px-3 py-2.5 text-zinc-600 dark:text-zinc-300"
+                                  >
+                                    {h.company_name}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+                                    {h.weight_pct.toFixed(2)}%
+                                  </td>
+                                  <td className="py-2.5 pr-4 pl-3 text-right font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
+                                    {formatCurrencyAmount(
+                                      h.entry_price,
+                                      activePreview.preview.currency ??
+                                        activePreview.preview.market
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -2666,8 +2729,18 @@ export function AdminClient({
                       <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:gap-4">
                         <button
                           type="button"
+                          title={
+                            activePreview.preview.universeCheck?.status ===
+                            'failed'
+                              ? `Locking blocked: ${activePreview.preview.universeCheck.violations.length} out-of-index ticker(s) for ${activePreview.preview.universeCheck.indexLabel}`
+                              : !activePreview.preview.can_lock
+                                ? activePreview.preview.blocking_errors[0]
+                                : undefined
+                          }
                           disabled={
                             !activePreview.preview.can_lock ||
+                            activePreview.preview.universeCheck?.status ===
+                              'failed' ||
                             lockingModelId !== null ||
                             verifyingSwapSymbol !== null ||
                             fillingMissingModelId !== null ||

@@ -51,6 +51,14 @@ import {
 } from '@/lib/market-data/classification';
 import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
 import {
+  INDIA_INDEX_KEYS,
+  OutOfUniverseTickersError,
+  getIndiaRostersFreshness,
+  resolveUniverseIndexKey,
+  syncIndexConstituents,
+  validateHoldingsUniverse,
+} from '@/lib/market/index-constituents';
+import {
   computeHoldingDailyTurnover,
   computePortfolioFundamentals,
   type HoldingFundamentalsData,
@@ -488,6 +496,8 @@ export interface LockSnapshotInput {
   web_search_enabled: boolean;
   generation_mode: GenerationMode;
   market?: MarketCode;
+  universe_label?: string | null;
+  benchmark_index?: string | null;
   t0_price_date?: string | null;
   benchmark_symbol?: string;
   benchmark_entry_price?: number | null;
@@ -664,6 +674,25 @@ export async function prepareLockPreviewFromSnapshot(
           source_urls: h.source_urls ?? null,
         }));
 
+      const blockingErrors = weightValidation.valid
+        ? []
+        : [...weightValidation.errors];
+      const universeIndexKey = resolveUniverseIndexKey({
+        universeLabel: input.universe_label,
+        benchmarkIndex: input.benchmark_index,
+        prompt: input.prompt_text,
+        market: marketCfg.code,
+      });
+      const universeCheck = await validateHoldingsUniverse(db, {
+        indexKey: universeIndexKey,
+        holdings: validHoldings,
+      });
+      if (universeCheck.status === 'failed' && universeCheck.indexLabel) {
+        blockingErrors.push(
+          `Cannot lock: ${universeCheck.violations.length} ticker(s) are not constituents of ${universeCheck.indexLabel}.`
+        );
+      }
+
       return {
         title: input.title.trim(),
         prompt_text: input.prompt_text.trim(),
@@ -687,8 +716,9 @@ export async function prepareLockPreviewFromSnapshot(
         weight_validation: weightValidation,
         raw_valid_weight_sum: weightValidation.sumPct,
         auto_normalized: false,
-        can_lock: weightValidation.valid && validHoldings.length > 0,
-        blocking_errors: weightValidation.valid ? [] : weightValidation.errors,
+        can_lock: blockingErrors.length === 0 && validHoldings.length > 0,
+        blocking_errors: blockingErrors,
+        universeCheck,
         fetched_bars: [],
         methodology_notes: input.methodology_notes ?? null,
         reasoning_trace: input.reasoning_trace ?? null,
@@ -711,6 +741,8 @@ export async function prepareLockPreviewFromSnapshot(
       web_search_enabled: input.web_search_enabled,
       generation_mode: input.generation_mode,
       market: marketCfg.code,
+      universe_label: input.universe_label ?? null,
+      benchmark_index: input.benchmark_index ?? null,
       holdings: input.holdings.map((h) => ({
         symbol: h.symbol,
         weight_pct: h.weight_pct,
@@ -804,6 +836,40 @@ export async function lockValidatedPortfolio(
   holdings_count: number;
   prompt_group_id: string | null;
 }> {
+  const marketForCheck = normalizeMarketCode(
+    preview.market ?? getMarketConfigByBenchmark(preview.benchmark_symbol).code
+  );
+  let resolvedUniverseLabel =
+    groupOptions?.new_prompt_group?.universe_label ?? null;
+  if (!resolvedUniverseLabel && groupOptions?.prompt_group_id) {
+    const [existingGroup] = await db
+      .select({ universe_label: promptGroups.universe_label })
+      .from(promptGroups)
+      .where(eq(promptGroups.id, groupOptions.prompt_group_id))
+      .limit(1);
+    resolvedUniverseLabel = existingGroup?.universe_label ?? null;
+  }
+  const indexKeyForLock = resolveUniverseIndexKey({
+    universeLabel: resolvedUniverseLabel,
+    prompt: preview.prompt_text,
+    market: marketForCheck,
+  });
+  const lockUniverseCheck = await validateHoldingsUniverse(db, {
+    indexKey: indexKeyForLock,
+    holdings: preview.valid_holdings,
+  });
+  if (
+    lockUniverseCheck.status === 'failed' &&
+    lockUniverseCheck.indexKey &&
+    lockUniverseCheck.indexLabel
+  ) {
+    throw new OutOfUniverseTickersError({
+      violations: lockUniverseCheck.violations,
+      indexKey: lockUniverseCheck.indexKey,
+      indexLabel: lockUniverseCheck.indexLabel,
+    });
+  }
+
   if (!preview.can_lock || !preview.t0_price_date) {
     throw new Error(
       `Portfolio cannot be locked: ${preview.blocking_errors.join('; ') || 'missing T0 price date'}`
@@ -1269,6 +1335,23 @@ export async function refreshAllPortfoliosAndPrices(
         })
       );
     });
+  }
+
+  // Non-blocking lazy constituent roster refresh (> 7 days old)
+  if (!options?.yahooClient) {
+    try {
+      const freshness = await getIndiaRostersFreshness(db);
+      if (freshness.needsRefresh) {
+        await syncIndexConstituents(db, INDIA_INDEX_KEYS);
+      }
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          event: 'post_sync_index_constituents_error',
+          error: err instanceof Error ? err.message : String(err ?? ''),
+        })
+      );
+    }
   }
 
   return {

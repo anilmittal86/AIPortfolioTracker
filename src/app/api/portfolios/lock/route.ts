@@ -9,6 +9,7 @@ import {
   REASONING_TYPES,
   REJECTION_REASON_CODES,
   generationJobs,
+  promptGroups,
 } from '@/db/schema';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
 import {
@@ -21,6 +22,7 @@ import {
 } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
 import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
+import { OutOfUniverseTickersError } from '@/lib/market/index-constituents';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
 import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { revalidatePortfoliosCache } from '@/lib/portfolios/cached';
@@ -270,8 +272,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         .filter(Boolean)
     );
 
+    let explicitUniverseLabel =
+      parsed.data.new_prompt_group?.universe_label ?? null;
+    if (!explicitUniverseLabel && parsed.data.prompt_group_id) {
+      const [groupRow] = await db
+        .select({ universe_label: promptGroups.universe_label })
+        .from(promptGroups)
+        .where(eq(promptGroups.id, parsed.data.prompt_group_id))
+        .limit(1);
+      explicitUniverseLabel = groupRow?.universe_label ?? null;
+    }
+
     const preview = await prepareLockPreviewFromSnapshot(db, {
       ...parsed.data,
+      universe_label: explicitUniverseLabel,
       holdings: parsed.data.holdings.map((h) => ({
         ...h,
         weight_rationale: sanitizeWeightRationale(h.weight_rationale) ?? null,
@@ -301,6 +315,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         null,
     });
     if (!preview.can_lock) {
+      if (
+        preview.universeCheck?.status === 'failed' &&
+        preview.universeCheck.indexLabel
+      ) {
+        return NextResponse.json(
+          {
+            error: 'OUT_OF_UNIVERSE_TICKERS',
+            message: `Cannot lock: ${preview.universeCheck.violations.length} ticker(s) are not constituents of ${preview.universeCheck.indexLabel}.`,
+            violations: preview.universeCheck.violations,
+            preview,
+          },
+          { status: 422 }
+        );
+      }
       return NextResponse.json(
         {
           error:
@@ -394,6 +422,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     revalidatePortfoliosCache(locked.slug);
     return NextResponse.json({ portfolio: locked, preview }, { status: 201 });
   } catch (err) {
+    if (err instanceof OutOfUniverseTickersError) {
+      return NextResponse.json(
+        {
+          error: err.code,
+          message: err.message,
+          violations: err.violations,
+        },
+        { status: 422 }
+      );
+    }
     const message =
       err instanceof Error ? err.message : 'Failed to lock portfolio';
     return NextResponse.json({ error: message }, { status: 500 });

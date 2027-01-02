@@ -243,6 +243,17 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ticker_fundamentals_fetched_at ON ticker_fundamentals (fetched_at)`,
+  `CREATE TABLE IF NOT EXISTS index_constituents (
+    index_key TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    yf_ticker TEXT NOT NULL,
+    company_name TEXT,
+    isin TEXT,
+    source_url TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (index_key, symbol)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_index_constituents_key ON index_constituents (index_key)`,
   `CREATE TABLE IF NOT EXISTS benchmark_settings (
     id INTEGER PRIMARY KEY,
     large_cap_cutoff_cr INTEGER NOT NULL DEFAULT 106300,

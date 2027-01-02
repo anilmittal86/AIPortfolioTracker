@@ -30,6 +30,7 @@ import {
   formatDecimalPct,
   formatMultiple,
   formatTurnover,
+  getLowLiquidityThreshold,
   isFinancialServicesSector,
 } from '@/lib/portfolios/fundamentals';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
@@ -696,37 +697,52 @@ export function PortfolioDetailClient({
 
         {/* Holdings View Switcher & Active Cross-Filter Pill */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2.5">
-          <div
-            role="tablist"
-            aria-label="Holdings table view"
-            className="inline-flex h-8 items-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={holdingsTab === 'overview'}
-              onClick={() => setHoldingsTab('overview')}
-              className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
-                holdingsTab === 'overview'
-                  ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Holdings table view"
+              className="inline-flex h-8 items-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
             >
-              Overview
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={holdingsTab === 'fundamentals'}
-              onClick={() => setHoldingsTab('fundamentals')}
-              className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
-                holdingsTab === 'fundamentals'
-                  ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
-              }`}
-            >
-              Fundamentals
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={holdingsTab === 'overview'}
+                onClick={() => setHoldingsTab('overview')}
+                className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+                  holdingsTab === 'overview'
+                    ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={holdingsTab === 'fundamentals'}
+                onClick={() => setHoldingsTab('fundamentals')}
+                className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors ${
+                  holdingsTab === 'fundamentals'
+                    ? 'bg-white text-zinc-950 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50 dark:shadow-none'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                Fundamentals
+              </button>
+            </div>
+            {holdingsTab === 'fundamentals' ? (
+              <span
+                title="Checks: Profit YoY < 0%, ROE < 12%, Non-fin D/E > 1.0x, Turnover < ₹5 Cr / $2M"
+                className={`inline-flex h-6 cursor-help items-center rounded-md px-2 font-mono text-[11px] font-medium tabular-nums ring-1 ring-inset ${
+                  activeFundamentals.flagged_holdings_count > 0
+                    ? 'bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-500/25'
+                    : 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-500/25'
+                }`}
+              >
+                {activeFundamentals.flagged_holdings_count} flag
+                {activeFundamentals.flagged_holdings_count === 1 ? '' : 's'}
+              </span>
+            ) : null}
           </div>
 
           {compositionFilter ? (
@@ -1071,6 +1087,38 @@ export function PortfolioDetailClient({
                         f?.avg_daily_volume,
                         h.latest_price
                       );
+                    const liqThreshold = getLowLiquidityThreshold(portfolio.market);
+                    const isLowLiq = turnover !== null && turnover < liqThreshold;
+                    const roeClass =
+                      f?.roe == null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : f.roe < 0
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : f.roe < 0.12
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-zinc-900 dark:text-zinc-100';
+                    const salesClass =
+                      f?.revenue_growth_yoy == null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : f.revenue_growth_yoy < 0
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-zinc-700 dark:text-zinc-300';
+                    const profitClass =
+                      f?.earnings_growth_yoy == null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : f.earnings_growth_yoy < 0
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : f.earnings_growth_yoy >= 0.15
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-zinc-700 dark:text-zinc-300';
+                    const deClass =
+                      isFin || f?.debt_to_equity == null
+                        ? 'text-zinc-400 dark:text-zinc-500'
+                        : f.debt_to_equity > 1.0
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : f.debt_to_equity > 0.5
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-zinc-900 dark:text-zinc-100';
                     const isHighlighted =
                       highlightedSymbol === h.symbol.trim().toUpperCase();
                     return (
@@ -1092,7 +1140,13 @@ export function PortfolioDetailClient({
                               {h.weight_pct.toFixed(2)}%
                             </span>
                           </div>
-                          <span className="font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-300">
+                          <span
+                            className={`font-mono text-xs tabular-nums ${
+                              isLowLiq
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-zinc-600 dark:text-zinc-300'
+                            }`}
+                          >
                             {formatTurnover(turnover, portfolio.market, {
                               includePerDay: false,
                             })}
@@ -1123,7 +1177,7 @@ export function PortfolioDetailClient({
                             <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
                               ROE
                             </span>
-                            <span className="text-zinc-900 dark:text-zinc-100">
+                            <span className={roeClass}>
                               {formatDecimalPct(f?.roe)}
                             </span>
                           </div>
@@ -1131,14 +1185,16 @@ export function PortfolioDetailClient({
                             <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
                               D/E
                             </span>
-                            <span className="text-zinc-900 dark:text-zinc-100">
+                            <span
+                              title={
+                                isFin
+                                  ? 'Debt/Equity excluded for Financial Services'
+                                  : 'Consolidated Yahoo D/E (may include captive finance subsidiaries)'
+                              }
+                              className={deClass}
+                            >
                               {isFin ? (
-                                <span
-                                  title="Debt/Equity excluded for Financial Services"
-                                  className="text-zinc-400 dark:text-zinc-500"
-                                >
-                                  — Fin
-                                </span>
+                                <span>— Fin</span>
                               ) : (
                                 formatMultiple(f?.debt_to_equity, 2)
                               )}
@@ -1148,13 +1204,7 @@ export function PortfolioDetailClient({
                             <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
                               Sales YoY
                             </span>
-                            <span
-                              className={
-                                f?.revenue_growth_yoy != null
-                                  ? returnColorClass(f.revenue_growth_yoy * 100)
-                                  : 'text-zinc-400 dark:text-zinc-500'
-                              }
-                            >
+                            <span className={salesClass}>
                               {formatDecimalPct(f?.revenue_growth_yoy, {
                                 signed: true,
                               })}
@@ -1164,15 +1214,7 @@ export function PortfolioDetailClient({
                             <span className="block font-sans text-[10px] text-zinc-400 dark:text-zinc-500">
                               Profit YoY
                             </span>
-                            <span
-                              className={
-                                f?.earnings_growth_yoy != null
-                                  ? returnColorClass(
-                                      f.earnings_growth_yoy * 100
-                                    )
-                                  : 'text-zinc-400 dark:text-zinc-500'
-                              }
-                            >
+                            <span className={profitClass}>
                               {formatDecimalPct(f?.earnings_growth_yoy, {
                                 signed: true,
                               })}
@@ -1309,6 +1351,41 @@ export function PortfolioDetailClient({
                           f?.avg_daily_volume,
                           h.latest_price
                         );
+                      const liqThreshold = getLowLiquidityThreshold(
+                        portfolio.market
+                      );
+                      const isLowLiq =
+                        turnover !== null && turnover < liqThreshold;
+                      const roeClass =
+                        f?.roe == null
+                          ? 'text-zinc-400 dark:text-zinc-500'
+                          : f.roe < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : f.roe < 0.12
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-zinc-900 dark:text-zinc-100';
+                      const salesClass =
+                        f?.revenue_growth_yoy == null
+                          ? 'text-zinc-400 dark:text-zinc-500'
+                          : f.revenue_growth_yoy < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-zinc-700 dark:text-zinc-300';
+                      const profitClass =
+                        f?.earnings_growth_yoy == null
+                          ? 'text-zinc-400 dark:text-zinc-500'
+                          : f.earnings_growth_yoy < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : f.earnings_growth_yoy >= 0.15
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-zinc-700 dark:text-zinc-300';
+                      const deClass =
+                        isFin || f?.debt_to_equity == null
+                          ? 'text-zinc-400 dark:text-zinc-500'
+                          : f.debt_to_equity > 1.0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : f.debt_to_equity > 0.5
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-zinc-900 dark:text-zinc-100';
                       const isHighlighted =
                         highlightedSymbol === h.symbol.trim().toUpperCase();
                       return (
@@ -1339,26 +1416,20 @@ export function PortfolioDetailClient({
                           <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
                             {formatMultiple(f?.price_to_book)}
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
+                          <td
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${roeClass}`}
+                          >
                             {formatDecimalPct(f?.roe)}
                           </td>
                           <td
-                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${
-                              f?.revenue_growth_yoy != null
-                                ? returnColorClass(f.revenue_growth_yoy * 100)
-                                : 'text-zinc-400 dark:text-zinc-500'
-                            }`}
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${salesClass}`}
                           >
                             {formatDecimalPct(f?.revenue_growth_yoy, {
                               signed: true,
                             })}
                           </td>
                           <td
-                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${
-                              f?.earnings_growth_yoy != null
-                                ? returnColorClass(f.earnings_growth_yoy * 100)
-                                : 'text-zinc-400 dark:text-zinc-500'
-                            }`}
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${profitClass}`}
                           >
                             {formatDecimalPct(f?.earnings_growth_yoy, {
                               signed: true,
@@ -1368,12 +1439,12 @@ export function PortfolioDetailClient({
                             title={
                               isFin
                                 ? 'Debt/Equity excluded for Financial Services'
-                                : undefined
+                                : 'Consolidated Yahoo D/E (may include captive finance subsidiaries)'
                             }
-                            className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100"
+                            className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${deClass}`}
                           >
                             {isFin ? (
-                              <span className="text-zinc-400 dark:text-zinc-500">
+                              <span>
                                 —{' '}
                                 <span className="rounded bg-zinc-100 px-1 py-0.5 font-sans text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                                   Fin
@@ -1386,7 +1457,13 @@ export function PortfolioDetailClient({
                           <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
                             {formatDecimalPct(f?.institutions_pct)}
                           </td>
-                          <td className="whitespace-nowrap py-3.5 pr-5 pl-2.5 text-right font-mono text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
+                          <td
+                            className={`whitespace-nowrap py-3.5 pr-5 pl-2.5 text-right font-mono text-xs tabular-nums ${
+                              isLowLiq
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-zinc-700 dark:text-zinc-300'
+                            }`}
+                          >
                             {formatTurnover(turnover, portfolio.market, {
                               includePerDay: false,
                             })}

@@ -325,10 +325,13 @@ export function UserPromptRunner({
       });
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
+        message?: string;
         portfolio?: { slug: string };
       };
       if (!res.ok || !body.portfolio?.slug) {
-        setPreviewError(body.error ?? 'Failed to lock portfolio.');
+        setPreviewError(
+          body.message ?? body.error ?? 'Failed to lock portfolio.'
+        );
         return;
       }
 
@@ -605,6 +608,28 @@ export function UserPromptRunner({
               </div>
             ) : null}
 
+            {preview.universeCheck?.status === 'failed' ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200/80 bg-rose-50/70 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/35 dark:text-rose-200"
+              >
+                <p className="font-medium">
+                  Universe Violation:{' '}
+                  {preview.universeCheck.violations.length} stock(s) are not in{' '}
+                  {preview.universeCheck.indexLabel} (
+                  {preview.universeCheck.violations
+                    .map((v) => v.ticker)
+                    .join(', ')}
+                  ). Locking is blocked.
+                </p>
+              </div>
+            ) : preview.universeCheck?.status === 'roster_unavailable' ? (
+              <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                Index roster for {preview.universeCheck.indexLabel} is not
+                synced yet — membership check skipped.
+              </div>
+            ) : null}
+
             <div className="max-h-72 overflow-auto rounded-lg border border-zinc-200/80 dark:border-zinc-800">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-zinc-50 text-[10.5px] uppercase tracking-[0.06em] text-zinc-400 dark:bg-zinc-950 dark:text-zinc-500">
@@ -616,25 +641,41 @@ export function UserPromptRunner({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-                  {preview.valid_holdings.map((h) => (
-                    <tr key={h.yf_ticker}>
-                      <td className="px-3 py-2 font-mono font-medium text-zinc-950 dark:text-zinc-100">
-                        {h.symbol}
-                      </td>
-                      <td className="px-3 py-2 text-zinc-600 dark:text-zinc-400">
-                        {h.company_name}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {h.weight_pct.toFixed(2)}%
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyAmount(
-                          h.entry_price,
-                          getMarketConfig(preview.market).code
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {preview.valid_holdings.map((h) => {
+                    const isOutOfIndex = Boolean(
+                      preview.universeCheck?.violations.some(
+                        (v) =>
+                          v.ticker.trim().toUpperCase() ===
+                          h.symbol.trim().toUpperCase()
+                      )
+                    );
+                    return (
+                      <tr key={h.yf_ticker}>
+                        <td className="px-3 py-2 font-mono font-medium text-zinc-950 dark:text-zinc-100">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{h.symbol}</span>
+                            {isOutOfIndex ? (
+                              <span className="rounded bg-rose-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-rose-700 ring-1 ring-inset ring-rose-600/20 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-500/30">
+                                Out of Index
+                              </span>
+                            ) : null}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-zinc-600 dark:text-zinc-400">
+                          {h.company_name}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          {h.weight_pct.toFixed(2)}%
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          {formatCurrencyAmount(
+                            h.entry_price,
+                            getMarketConfig(preview.market).code
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -661,7 +702,18 @@ export function UserPromptRunner({
               </button>
               <button
                 type="button"
-                disabled={!preview.can_lock || locking}
+                title={
+                  preview.universeCheck?.status === 'failed'
+                    ? `Locking blocked: ${preview.universeCheck.violations.length} out-of-index ticker(s) for ${preview.universeCheck.indexLabel}`
+                    : !preview.can_lock
+                      ? preview.blocking_errors[0]
+                      : undefined
+                }
+                disabled={
+                  !preview.can_lock ||
+                  preview.universeCheck?.status === 'failed' ||
+                  locking
+                }
                 onClick={() => void handleLockPortfolio()}
                 className="min-h-[44px] rounded-lg bg-zinc-950 px-5 text-xs font-medium text-white disabled:opacity-50 sm:min-h-0 sm:py-2 dark:bg-zinc-100 dark:text-zinc-950"
               >

@@ -13,6 +13,7 @@ import {
   type WeightValidationResult,
 } from '@/lib/analytics/nav';
 import type { PriceBar } from '@/lib/market-data/yahoo';
+import type { UniverseCheckResult } from '@/lib/market/index-constituents';
 import {
   getMarketConfig,
   type MarketCode,
@@ -56,6 +57,7 @@ export interface PortfolioValidationPreview {
   auto_normalized: boolean;
   can_lock: boolean;
   blocking_errors: string[];
+  universeCheck?: UniverseCheckResult;
   fetched_bars: PriceBar[];
   methodology_notes?: string[] | null;
   reasoning_trace?: string | null;
@@ -195,6 +197,30 @@ function rebuildPreviewWithBaseHoldings(
     marketCfg.code
   );
 
+  const validSymbolSet = new Set(
+    validHoldings.map((h) => h.symbol.trim().toUpperCase())
+  );
+  let nextUniverseCheck = preview.universeCheck;
+  if (
+    nextUniverseCheck &&
+    (nextUniverseCheck.status === 'failed' ||
+      nextUniverseCheck.status === 'passed')
+  ) {
+    const remainingViolations = nextUniverseCheck.violations.filter((v) =>
+      validSymbolSet.has(v.ticker.trim().toUpperCase())
+    );
+    nextUniverseCheck = {
+      ...nextUniverseCheck,
+      status: remainingViolations.length > 0 ? 'failed' : 'passed',
+      violations: remainingViolations,
+    };
+    if (remainingViolations.length > 0 && nextUniverseCheck.indexLabel) {
+      blockingErrors.push(
+        `Cannot lock: ${remainingViolations.length} ticker(s) are not constituents of ${nextUniverseCheck.indexLabel}.`
+      );
+    }
+  }
+
   return {
     ...preview,
     max_weight_pct: maxWeightPct,
@@ -206,6 +232,7 @@ function rebuildPreviewWithBaseHoldings(
     auto_normalized: autoNormalized,
     can_lock: blockingErrors.length === 0,
     blocking_errors: blockingErrors,
+    ...(nextUniverseCheck ? { universeCheck: nextUniverseCheck } : {}),
   };
 }
 

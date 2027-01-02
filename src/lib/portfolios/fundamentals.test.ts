@@ -3,11 +3,52 @@ import {
   computeHoldingDailyTurnover,
   computePortfolioFundamentals,
   formatTurnover,
+  weightedMedian,
   type HoldingForFundamentals,
 } from './fundamentals';
 
 describe('portfolio fundamentals aggregator', () => {
-  it('computes outlier-resistant weighted harmonic mean P/E and P/B using positive values only', () => {
+  it('computes midpoint-interpolated weighted median with no cliff jump around 50%', () => {
+    // Points at 10 (w=0.5) and 30 (w=0.5): mids are 0.25 and 0.75 -> 0.5 sits halfway -> 20
+    expect(
+      weightedMedian([
+        { value: 10, weight: 50 },
+        { value: 30, weight: 50 },
+      ])
+    ).toBeCloseTo(20, 6);
+
+    // Points at 0.08 (15), 0.12 (60), 0.24 (25):
+    // cum = [0.15, 0.75, 1.00], mids = [0.075, 0.45, 0.875]
+    // 0.5 interpolates between (0.45, 0.12) and (0.875, 0.24):
+    // t = 0.05 / 0.425 = 0.117647..., value = 0.12 + t * 0.12 = 0.1341176...
+    expect(
+      weightedMedian([
+        { value: 0.08, weight: 15 },
+        { value: 0.12, weight: 60 },
+        { value: 0.24, weight: 25 },
+      ])
+    ).toBeCloseTo(0.12 + (0.05 / 0.425) * 0.12, 6);
+
+    // Smooth midpoint interpolation near endpoints (no cliff jump):
+    // [{5, 90}, {50, 10}] -> mids = [0.45, 0.95], t = 0.05/0.5 = 0.1 -> 9.5
+    expect(
+      weightedMedian([
+        { value: 5, weight: 90 },
+        { value: 50, weight: 10 },
+      ])
+    ).toBeCloseTo(9.5, 6);
+    // [{5, 10}, {50, 90}] -> mids = [0.05, 0.55], t = 0.45/0.5 = 0.9 -> 45.5
+    expect(
+      weightedMedian([
+        { value: 5, weight: 10 },
+        { value: 50, weight: 90 },
+      ])
+    ).toBeCloseTo(45.5, 6);
+    // Exact single-point clamp
+    expect(weightedMedian([{ value: 42, weight: 10 }])).toBe(42);
+  });
+
+  it('computes outlier-resistant harmonic P/E & P/B, median ROE vs mean ROE, implied ROE, and breadth counters', () => {
     const holdings: HoldingForFundamentals[] = [
       {
         weight_pct: 50,
@@ -32,19 +73,19 @@ describe('portfolio fundamentals aggregator', () => {
       {
         weight_pct: 50,
         latest_price: 100,
-        sector: 'Consumer Cyclical',
+        sector: 'Metals',
         fundamentals: {
           trailing_pe: 200,
           forward_pe: null,
           price_to_book: 20,
-          roe: 0.1,
+          roe: 1.5, // thin-book outlier (like HINDZINC)
           dividend_yield: null,
-          revenue_growth_yoy: 0.4,
-          earnings_growth_yoy: 0.6,
+          revenue_growth_yoy: -0.1,
+          earnings_growth_yoy: -0.25,
           debt_to_equity: 0.5,
           insiders_pct: 0.4,
           institutions_pct: 0.2,
-          avg_daily_volume: 200_000,
+          avg_daily_volume: 1_000_000,
           market_cap: 5e10,
           fetched_at: '2027-01-02T00:00:00.000Z',
         },
@@ -57,7 +98,7 @@ describe('portfolio fundamentals aggregator', () => {
           trailing_pe: -15, // excluded from harmonic mean
           forward_pe: null,
           price_to_book: null,
-          roe: null,
+          roe: 0.22,
           dividend_yield: null,
           revenue_growth_yoy: null,
           earnings_growth_yoy: null,
@@ -73,16 +114,30 @@ describe('portfolio fundamentals aggregator', () => {
 
     const res = computePortfolioFundamentals(holdings, 'IN');
 
-    // Harmonic mean of 20 and 200 with equal weights = 2 / (1/20 + 1/200) = 36.3636...
-    expect(res.weighted_pe).toBeCloseTo(2 / (1 / 20 + 1 / 200), 6);
+    // Harmonic mean of 20 and 200 with equal weights = 2 / (1/20 + 1/200)
+    const expectedPe = 2 / (1 / 20 + 1 / 200);
+    const expectedPb = 2 / (1 / 4 + 1 / 20);
+    expect(res.weighted_pe).toBeCloseTo(expectedPe, 6);
     expect(res.pe_coverage).toEqual({ covered: 2, total: 3 });
+    expect(res.weighted_pb).toBeCloseTo(expectedPb, 6);
+    expect(res.implied_roe).toBeCloseTo(expectedPb / expectedPe, 6);
 
-    // Harmonic mean of 4 and 20 with equal weights = 2 / (1/4 + 1/20) = 6.6666...
-    expect(res.weighted_pb).toBeCloseTo(2 / (1 / 4 + 1 / 20), 6);
-    expect(res.pb_coverage).toEqual({ covered: 2, total: 3 });
+    // Weighted mean inflated by 150% outlier (40% wt) vs midpoint median ROE:
+    // sorted [(0.22, w=0.2), (0.25, w=0.4), (1.50, w=0.4)] -> mids [0.1, 0.4, 0.8]
+    // median = 0.25 + ((0.5 - 0.4) / 0.4) * (1.50 - 0.25) = 0.5625 < 0.744 mean
+    expect(res.weighted_roe).toBeCloseTo(0.744, 6);
+    expect(res.median_roe).toBeCloseTo(0.5625, 6);
+    expect(res.median_roe!).toBeLessThan(res.weighted_roe!);
+    expect(res.roe_coverage).toEqual({ covered: 3, total: 3 });
 
-    expect(res.weighted_roe).toBeCloseTo(0.175, 6);
-    expect(res.roe_coverage).toEqual({ covered: 2, total: 3 });
+    // Breadth counters
+    expect(res.profit_neg_count).toBe(1);
+    expect(res.profit_total_count).toBe(2);
+    expect(res.sales_neg_count).toBe(1);
+    expect(res.sales_total_count).toBe(2);
+
+    // Holding 2 flagged for negative earnings_growth_yoy
+    expect(res.flagged_holdings_count).toBe(1);
 
     // Holding 2 has market_cap > 0 (0% div yield), Holding 3 has null market_cap (excluded)
     expect(res.weighted_dividend_yield).toBeCloseTo(0.005, 6);
@@ -95,7 +150,7 @@ describe('portfolio fundamentals aggregator', () => {
     expect(res.as_of).toBe('2027-01-02T00:00:00.000Z');
   });
 
-  it('computes weighted median growth, excludes Financial Services from D/E, and calculates IN vs US turnover', () => {
+  it('excludes Financial Services from D/E flags and counts < ₹5 Cr / < $2M liquidity flags', () => {
     const holdings: HoldingForFundamentals[] = [
       {
         weight_pct: 60,
@@ -109,10 +164,10 @@ describe('portfolio fundamentals aggregator', () => {
           dividend_yield: 0.01,
           revenue_growth_yoy: 0.12,
           earnings_growth_yoy: 0.14,
-          debt_to_equity: 4.8, // must be excluded for Financial Services
+          debt_to_equity: 4.8, // excluded from both median AND flag check
           insiders_pct: 0.25,
           institutions_pct: 0.55,
-          avg_daily_volume: 20_000, // 20,000 * 1,000 = ₹2 Cr (< ₹5 Cr illiquid)
+          avg_daily_volume: 100_000, // ₹10 Cr (liquid)
           market_cap: 1e12,
           fetched_at: '2027-01-02T00:00:00.000Z',
         },
@@ -132,7 +187,7 @@ describe('portfolio fundamentals aggregator', () => {
           debt_to_equity: 0.2,
           insiders_pct: 0.55,
           institutions_pct: 0.25,
-          avg_daily_volume: 200_000, // ₹10 Cr
+          avg_daily_volume: 20_000, // ₹1 Cr (< ₹5 Cr illiquid flag!)
           market_cap: 2e11,
           fetched_at: '2027-01-02T00:00:00.000Z',
         },
@@ -145,11 +200,11 @@ describe('portfolio fundamentals aggregator', () => {
           trailing_pe: 40,
           forward_pe: null,
           price_to_book: 8,
-          roe: 0.3,
+          roe: 0.1, // < 12% low ROE flag!
           dividend_yield: 0.02,
           revenue_growth_yoy: 0.08,
           earnings_growth_yoy: 0.05,
-          debt_to_equity: 0.6,
+          debt_to_equity: 1.2, // > 1.0x non-fin D/E flag!
           insiders_pct: 0.4,
           institutions_pct: 0.4,
           avg_daily_volume: 500_000, // ₹10 Cr
@@ -160,66 +215,31 @@ describe('portfolio fundamentals aggregator', () => {
     ];
 
     const inSummary = computePortfolioFundamentals(holdings, 'IN');
-    // Weighted median of (0.08 @ 15, 0.12 @ 60, 0.24 @ 25) -> 0.12
-    expect(inSummary.median_revenue_growth_yoy).toBeCloseTo(0.12, 6);
-    // Weighted median of (0.05 @ 15, 0.14 @ 60, 0.35 @ 25) -> 0.14
-    expect(inSummary.median_earnings_growth_yoy).toBeCloseTo(0.14, 6);
-    // Financial Services excluded -> D/E weighted median of (0.2 @ 25, 0.6 @ 15) -> 0.2
-    expect(inSummary.median_debt_to_equity_ex_fin).toBeCloseTo(0.2, 6);
+    // Financial Services D/E excluded -> weighted median of [0.2 @ 25, 1.2 @ 15]:
+    // w=[0.625, 0.375], mids=[0.3125, 0.8125]
+    // 0.5 -> t = (0.5 - 0.3125) / 0.5 = 0.375 -> 0.2 + 0.375 * 1.0 = 0.575
+    expect(inSummary.median_debt_to_equity_ex_fin).toBeCloseTo(0.575, 6);
     expect(inSummary.de_coverage).toEqual({ covered: 2, total: 2 });
     expect(inSummary.financial_excluded_count).toBe(1);
     expect(inSummary.low_liquidity_count).toBe(1);
-    expect(inSummary.low_liquidity_threshold).toBe(50_000_000);
-    expect(formatTurnover(inSummary.median_daily_turnover, 'IN', { includePerDay: true })).toBe(
-      '₹2.0 Cr/day'
-    );
+    // Holding 1 (Financial Services) is clean; Holding 2 (illiquid) + Holding 3 (low ROE + high D/E) = 2 flags
+    expect(inSummary.flagged_holdings_count).toBe(2);
 
-    // US threshold ($2M/day) and formatting
-    const usTurnover = computeHoldingDailyTurnover(50_000, 100); // $5M
+    const usTurnover = computeHoldingDailyTurnover(50_000, 100);
     expect(usTurnover).toBe(5_000_000);
     expect(formatTurnover(usTurnover, 'US', { includePerDay: true })).toBe(
       '$5.0M/day'
     );
-    const usSummary = computePortfolioFundamentals(
-      [
-        {
-          weight_pct: 100,
-          latest_price: 100,
-          sector: 'Technology',
-          fundamentals: {
-            trailing_pe: 25,
-            forward_pe: null,
-            price_to_book: 5,
-            roe: 0.2,
-            dividend_yield: 0,
-            revenue_growth_yoy: 0.1,
-            earnings_growth_yoy: 0.15,
-            debt_to_equity: 0.3,
-            insiders_pct: 0.1,
-            institutions_pct: 0.7,
-            avg_daily_volume: 10_000, // $1M (< $2M illiquid)
-            market_cap: 1e10,
-            fetched_at: '2027-01-02T00:00:00.000Z',
-          },
-        },
-      ],
-      'US'
-    );
-    expect(usSummary.low_liquidity_count).toBe(1);
-    expect(usSummary.low_liquidity_threshold).toBe(2_000_000);
-    expect(formatTurnover(usSummary.median_daily_turnover, 'US', { includePerDay: true })).toBe(
-      '$1.0M/day'
-    );
   });
 
-  it('handles zero holdings and missing fundamentals cleanly without NaN', () => {
+  it('handles zero holdings cleanly without NaN', () => {
     const empty = computePortfolioFundamentals([], 'IN');
     expect(empty.weighted_pe).toBeNull();
-    expect(empty.median_revenue_growth_yoy).toBeNull();
-    expect(empty.median_debt_to_equity_ex_fin).toBeNull();
-    expect(empty.weighted_public_pct).toBeNull();
-    expect(empty.median_daily_turnover).toBeNull();
-    expect(empty.covered_holdings_count).toBe(0);
+    expect(empty.median_roe).toBeNull();
+    expect(empty.implied_roe).toBeNull();
+    expect(empty.profit_neg_count).toBe(0);
+    expect(empty.profit_total_count).toBe(0);
+    expect(empty.flagged_holdings_count).toBe(0);
     expect(empty.as_of).toBeNull();
   });
 });

@@ -37,6 +37,10 @@ import {
   type YahooChartClient,
 } from '@/lib/market-data/yahoo';
 import {
+  resolveUniverseIndexKey,
+  validateHoldingsUniverse,
+} from '@/lib/market/index-constituents';
+import {
   getMarketConfig,
   normalizeMarketCode,
   type MarketCode,
@@ -420,6 +424,8 @@ export async function validatePortfolioCandidate(
     web_search_enabled: boolean;
     generation_mode: GenerationMode;
     market?: MarketCode;
+    universe_label?: string | null;
+    benchmark_index?: string | null;
     holdings: CandidateHoldingInput[];
     methodology_notes?: string[] | null;
     reasoning_trace?: string | null;
@@ -782,6 +788,22 @@ export async function validatePortfolioCandidate(
     market
   );
 
+  const universeIndexKey = resolveUniverseIndexKey({
+    universeLabel: input.universe_label,
+    benchmarkIndex: input.benchmark_index,
+    prompt: input.prompt_text,
+    market: marketCfg.code,
+  });
+  const universeCheck = await validateHoldingsUniverse(db, {
+    indexKey: universeIndexKey,
+    holdings: validHoldings,
+  });
+  if (universeCheck.status === 'failed' && universeCheck.indexLabel) {
+    blockingErrors.push(
+      `Cannot lock: ${universeCheck.violations.length} ticker(s) are not constituents of ${universeCheck.indexLabel}.`
+    );
+  }
+
   return {
     title: input.title.trim(),
     prompt_text: input.prompt_text.trim(),
@@ -805,6 +827,7 @@ export async function validatePortfolioCandidate(
     auto_normalized: autoNormalized,
     can_lock: blockingErrors.length === 0,
     blocking_errors: blockingErrors,
+    universeCheck,
     fetched_bars: fetchedBars,
     methodology_notes: input.methodology_notes ?? null,
     reasoning_trace: input.reasoning_trace ?? null,

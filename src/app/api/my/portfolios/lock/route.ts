@@ -20,6 +20,7 @@ import {
 } from '@/lib/llm/dossier';
 import { syncTickerMetadata } from '@/lib/market-data/metadata';
 import { refreshStaleFundamentals } from '@/lib/market/fundamentals';
+import { OutOfUniverseTickersError } from '@/lib/market/index-constituents';
 import { normalizeMarketTicker } from '@/lib/market-data/yahoo';
 import { normalizeMarketCode } from '@/lib/markets/registry';
 import {
@@ -176,9 +177,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     const targetGroupId =
       payload.prompt_group_id ?? jobRow.prompt_group_id ?? null;
+    let resolvedUniverseLabel = payload.new_prompt_group?.universe_label ?? null;
     if (targetGroupId) {
       const [groupRow] = await db
-        .select({ id: promptGroups.id, market: promptGroups.market })
+        .select({
+          id: promptGroups.id,
+          market: promptGroups.market,
+          universe_label: promptGroups.universe_label,
+        })
         .from(promptGroups)
         .where(
           and(
@@ -201,6 +207,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           { status: 400, headers: NO_STORE_HEADERS }
         );
       }
+      resolvedUniverseLabel = groupRow.universe_label ?? resolvedUniverseLabel;
     }
 
     const mergedQueries = Array.from(
@@ -225,6 +232,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       web_search_enabled: jobRow.web_search_enabled,
       generation_mode: 'api_web_search',
       market: jobMarket,
+      universe_label: resolvedUniverseLabel,
       t0_price_date: payload.t0_price_date ?? null,
       benchmark_symbol: payload.benchmark_symbol,
       rejected_symbols: payload.rejected_symbols,
@@ -248,6 +256,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     if (!preview.can_lock) {
+      if (
+        preview.universeCheck?.status === 'failed' &&
+        preview.universeCheck.indexLabel
+      ) {
+        return NextResponse.json(
+          {
+            error: 'OUT_OF_UNIVERSE_TICKERS',
+            message: `Cannot lock: ${preview.universeCheck.violations.length} ticker(s) are not constituents of ${preview.universeCheck.indexLabel}.`,
+            violations: preview.universeCheck.violations,
+            preview,
+          },
+          { status: 422, headers: NO_STORE_HEADERS }
+        );
+      }
       return NextResponse.json(
         {
           error:
@@ -317,6 +339,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 201, headers: NO_STORE_HEADERS }
     );
   } catch (err) {
+    if (err instanceof OutOfUniverseTickersError) {
+      return NextResponse.json(
+        {
+          error: err.code,
+          message: err.message,
+          violations: err.violations,
+        },
+        { status: 422, headers: NO_STORE_HEADERS }
+      );
+    }
     return NextResponse.json(
       {
         error:

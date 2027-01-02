@@ -437,6 +437,25 @@ export const tickerFundamentals = pgTable(
   ]
 );
 
+export const indexConstituents = pgTable(
+  'index_constituents',
+  {
+    index_key: text('index_key').notNull(),
+    symbol: text('symbol').notNull(),
+    yf_ticker: text('yf_ticker').notNull(),
+    company_name: text('company_name'),
+    isin: text('isin'),
+    source_url: text('source_url'),
+    updated_at: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.index_key, table.symbol] }),
+    index('idx_index_constituents_key').on(table.index_key),
+  ]
+);
+
 export const benchmarkSettings = pgTable('benchmark_settings', {
   id: integer('id').primaryKey(),
   large_cap_cutoff_cr: integer('large_cap_cutoff_cr').notNull().default(106300),
@@ -493,5 +512,6 @@ export type PromptSubmissionRow = typeof promptSubmissions.$inferSelect;
 export type GenerationJobRow = typeof generationJobs.$inferSelect;
 export type TickerMetadataRow = typeof tickerMetadata.$inferSelect;
 export type TickerFundamentalsRow = typeof tickerFundamentals.$inferSelect;
+export type IndexConstituentRow = typeof indexConstituents.$inferSelect;
 export type BenchmarkSettingsRow = typeof benchmarkSettings.$inferSelect;
 export type UserApiKeyRow = typeof userApiKeys.$inferSelect;

@@ -45,6 +45,11 @@ export function PortfolioFundamentals({
 
   const insiderLabel = market === 'IN' ? 'Promoter / Insider' : 'Insider';
   const thresholdLabel = formatLiquidityThresholdLabel(market);
+  const roeTooltip = `Weighted mean: ${formatDecimalPct(summary.weighted_roe)} · Implied (P/B ÷ P/E): ${formatDecimalPct(summary.implied_roe)}`;
+  const profitNegRatio =
+    summary.profit_total_count > 0
+      ? summary.profit_neg_count / summary.profit_total_count
+      : 0;
 
   const insidersPct =
     summary.weighted_insiders_pct !== null
@@ -105,11 +110,17 @@ export function PortfolioFundamentals({
 
             <div className="mt-4 space-y-2 border-t border-zinc-100 pt-3 text-xs dark:border-zinc-800/80">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500 dark:text-zinc-400">
-                  Weighted ROE
+                <span
+                  title={roeTooltip}
+                  className="cursor-help text-zinc-500 underline decoration-zinc-300 decoration-dotted underline-offset-2 dark:text-zinc-400 dark:decoration-zinc-700"
+                >
+                  Median ROE
                 </span>
-                <span className="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100">
-                  {formatDecimalPct(summary.weighted_roe)}
+                <span
+                  title={roeTooltip}
+                  className="font-mono font-medium tabular-nums text-zinc-900 dark:text-zinc-100"
+                >
+                  {formatDecimalPct(summary.median_roe)}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
@@ -166,6 +177,17 @@ export function PortfolioFundamentals({
                     signed: true,
                   })}
                 </p>
+                {summary.profit_total_count > 0 ? (
+                  <p
+                    className={`mt-0.5 font-mono text-[10.5px] tabular-nums ${
+                      profitNegRatio >= 0.25
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-zinc-400 dark:text-zinc-500'
+                    }`}
+                  >
+                    {summary.profit_neg_count}/{summary.profit_total_count} neg.
+                  </p>
+                ) : null}
               </div>
             </div>
 

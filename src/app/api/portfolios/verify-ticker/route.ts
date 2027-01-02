@@ -2,6 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db';
 import { requireAdminApiAuth } from '@/lib/auth/admin';
+import {
+  INDEX_KEYS,
+  resolveUniverseIndexKey,
+  validateHoldingsUniverse,
+} from '@/lib/market/index-constituents';
 import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { verifySingleTicker } from '@/lib/portfolios/validator';
 
@@ -17,6 +22,9 @@ const verifyTickerSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
   market: z.enum(SUPPORTED_MARKETS).default('IN'),
+  prompt_text: z.string().trim().max(4000).optional(),
+  universe_label: z.string().trim().max(80).optional().nullable(),
+  index_key: z.enum(INDEX_KEYS).optional().nullable(),
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -42,8 +50,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    const result = await verifySingleTicker(getDb(), parsed.data);
-    return NextResponse.json(result);
+    const db = getDb();
+    const result = await verifySingleTicker(db, parsed.data);
+    if (!result.ok) {
+      return NextResponse.json(result);
+    }
+    const indexKey =
+      parsed.data.index_key ??
+      resolveUniverseIndexKey({
+        universeLabel: parsed.data.universe_label,
+        prompt: parsed.data.prompt_text,
+        market: parsed.data.market,
+      });
+    const universeCheck = await validateHoldingsUniverse(db, {
+      indexKey,
+      holdings: [{ symbol: result.symbol, company_name: result.company_name }],
+    });
+    return NextResponse.json({ ...result, universeCheck });
   } catch (err) {
     return NextResponse.json(
       {
