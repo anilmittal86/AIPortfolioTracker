@@ -5,6 +5,7 @@ import * as schema from '@/db/schema';
 import { tickerFundamentals } from '@/db/schema';
 import { toYfTicker } from '@/lib/market-data/yahoo';
 import type { MarketCode } from '@/lib/markets/registry';
+import { sanitizePriceToBook } from '@/lib/portfolios/fundamentals';
 
 type AnyPgDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -144,13 +145,20 @@ export function normalizeQuoteSummaryFundamentals(
   const mh = summary?.majorHoldersBreakdown;
   const pr = summary?.price;
 
+  const trailingPe = positiveOrNull(sd?.trailingPE);
+  const roe = finiteOrNull(fd?.returnOnEquity);
+
   return {
     yf_ticker: yfTicker,
     market,
-    trailing_pe: positiveOrNull(sd?.trailingPE),
+    trailing_pe: trailingPe,
     forward_pe: positiveOrNull(sd?.forwardPE),
-    price_to_book: positiveOrNull(ks?.priceToBook),
-    roe: finiteOrNull(fd?.returnOnEquity),
+    price_to_book: sanitizePriceToBook(
+      finiteOrNull(ks?.priceToBook),
+      trailingPe,
+      roe
+    ),
+    roe,
     dividend_yield: normalizeDividendYield(sd?.dividendYield),
     revenue_growth_yoy: finiteOrNull(fd?.revenueGrowth),
     earnings_growth_yoy: finiteOrNull(fd?.earningsGrowth),

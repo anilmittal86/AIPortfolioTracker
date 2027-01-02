@@ -77,6 +77,37 @@ export function isFinancialServicesSector(
   return (sector ?? '').trim().toLowerCase() === 'financial services';
 }
 
+/**
+ * Rejects obvious dual-class / currency unit corruptions in Yahoo `priceToBook`
+ * (e.g., Class A book value divided into Class B price on `BRK-B` producing ~0.0012x)
+ * while preserving legitimate deep-value ratios.
+ */
+export function sanitizePriceToBook(
+  pb: number | null | undefined,
+  pe?: number | null,
+  roe?: number | null
+): number | null {
+  if (pb == null || !Number.isFinite(pb) || pb <= 0) {
+    return null;
+  }
+  if (pb < 0.05) {
+    return null;
+  }
+  if (
+    pb < 0.15 &&
+    pe != null &&
+    Number.isFinite(pe) &&
+    pe > 0 &&
+    roe != null &&
+    Number.isFinite(roe) &&
+    roe > 0 &&
+    (pe * roe) / pb > 10
+  ) {
+    return null;
+  }
+  return pb;
+}
+
 export function computeHoldingDailyTurnover(
   avgDailyVolume: number | null | undefined,
   latestClose: number | null | undefined
@@ -303,12 +334,13 @@ export function computePortfolioFundamentals(
     ) {
       peEntries.push({ value: f.trailing_pe, weight: w });
     }
-    if (
-      f.price_to_book !== null &&
-      Number.isFinite(f.price_to_book) &&
-      f.price_to_book > 0
-    ) {
-      pbEntries.push({ value: f.price_to_book, weight: w });
+    const sanitizedPb = sanitizePriceToBook(
+      f.price_to_book,
+      f.trailing_pe,
+      f.roe
+    );
+    if (sanitizedPb !== null) {
+      pbEntries.push({ value: sanitizedPb, weight: w });
     }
     if (f.roe !== null && Number.isFinite(f.roe)) {
       roeEntries.push({ value: f.roe, weight: w });

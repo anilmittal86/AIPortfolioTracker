@@ -95,6 +95,15 @@ describe('Yahoo quoteSummary fundamentals normalization', () => {
       }).dividend_yield
     ).toBeNull();
 
+    // Dual-class corrupt P/B (BRK-B ~0.0012x) rejected at ingest time
+    expect(
+      normalizeQuoteSummaryFundamentals('BRK-B', 'US', {
+        summaryDetail: { trailingPE: 20 },
+        defaultKeyStatistics: { priceToBook: 0.0012 },
+        financialData: { returnOnEquity: 0.12 },
+      }).price_to_book
+    ).toBeNull();
+
     // Missing payload stays all null
     const empty = normalizeQuoteSummaryFundamentals('EMPTY.NS', 'IN', {});
     expect(empty.trailing_pe).toBeNull();

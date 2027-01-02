@@ -32,6 +32,7 @@ import {
   formatTurnover,
   getLowLiquidityThreshold,
   isFinancialServicesSector,
+  sanitizePriceToBook,
 } from '@/lib/portfolios/fundamentals';
 import type { PortfolioDetailResponse } from '@/lib/portfolios/service';
 
@@ -233,7 +234,11 @@ export function PortfolioDetailClient({
         case 'trailing_pe':
           return f?.trailing_pe ?? null;
         case 'price_to_book':
-          return f?.price_to_book ?? null;
+          return sanitizePriceToBook(
+            f?.price_to_book,
+            f?.trailing_pe,
+            f?.roe
+          );
         case 'roe':
           return f?.roe ?? null;
         case 'revenue_growth_yoy':
@@ -789,9 +794,6 @@ export function PortfolioDetailClient({
               {sortedHoldings.map((h) => {
                 const isHighlighted =
                   highlightedSymbol === h.symbol.trim().toUpperCase();
-                const hasMetaLine =
-                  Boolean(h.weight_rationale) ||
-                  Boolean(h.matched_sources && h.matched_sources.length > 0);
                 return (
                 <div
                   key={h.symbol}
@@ -847,29 +849,13 @@ export function PortfolioDetailClient({
                       {h.rationale}
                     </p>
                   ) : null}
-                  {hasMetaLine ? (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-                      {h.weight_rationale ? (
-                        <span>
-                          <span className="font-medium text-zinc-600 dark:text-zinc-300">
-                            Weight:
-                          </span>{' '}
-                          {h.weight_rationale}
-                        </span>
-                      ) : null}
-                      {h.matched_sources?.slice(0, 2).map((src) => (
-                        <a
-                          key={src.url}
-                          href={src.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={src.title}
-                          className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-50"
-                        >
-                          {src.domain} ↗
-                        </a>
-                      ))}
-                    </div>
+                  {h.weight_rationale ? (
+                    <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                      <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                        Weight:
+                      </span>{' '}
+                      {h.weight_rationale}
+                    </p>
                   ) : null}
                 </div>
                 );
@@ -948,9 +934,6 @@ export function PortfolioDetailClient({
                   );
                   const isHighlighted =
                     highlightedSymbol === h.symbol.trim().toUpperCase();
-                  const hasMetaLine =
-                    Boolean(h.weight_rationale) ||
-                    Boolean(h.matched_sources && h.matched_sources.length > 0);
                   return (
                     <tr
                       key={h.symbol}
@@ -1021,28 +1004,12 @@ export function PortfolioDetailClient({
                       </td>
                       <td className="max-w-md py-4 pr-5 pl-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
                         <div>{h.rationale}</div>
-                        {hasMetaLine ? (
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-                            {h.weight_rationale ? (
-                              <span>
-                                <span className="font-medium text-zinc-600 dark:text-zinc-300">
-                                  Weight:
-                                </span>{' '}
-                                {h.weight_rationale}
-                              </span>
-                            ) : null}
-                            {h.matched_sources?.slice(0, 2).map((src) => (
-                              <a
-                                key={src.url}
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={src.title}
-                                className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-50"
-                              >
-                                {src.domain} ↗
-                              </a>
-                            ))}
+                        {h.weight_rationale ? (
+                          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                            <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                              Weight:
+                            </span>{' '}
+                            {h.weight_rationale}
                           </div>
                         ) : null}
                       </td>
@@ -1170,7 +1137,13 @@ export function PortfolioDetailClient({
                               P/B
                             </span>
                             <span className="text-zinc-900 dark:text-zinc-100">
-                              {formatMultiple(f?.price_to_book)}
+                              {formatMultiple(
+                                sanitizePriceToBook(
+                                  f?.price_to_book,
+                                  f?.trailing_pe,
+                                  f?.roe
+                                )
+                              )}
                             </span>
                           </div>
                           <div>
@@ -1414,7 +1387,13 @@ export function PortfolioDetailClient({
                             {formatMultiple(f?.trailing_pe)}
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums text-zinc-900 dark:text-zinc-100">
-                            {formatMultiple(f?.price_to_book)}
+                            {formatMultiple(
+                              sanitizePriceToBook(
+                                f?.price_to_book,
+                                f?.trailing_pe,
+                                f?.roe
+                              )
+                            )}
                           </td>
                           <td
                             className={`whitespace-nowrap px-2.5 py-3.5 text-right font-mono text-xs tabular-nums ${roeClass}`}

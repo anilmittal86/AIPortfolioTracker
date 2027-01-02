@@ -3,6 +3,7 @@ import {
   computeHoldingDailyTurnover,
   computePortfolioFundamentals,
   formatTurnover,
+  sanitizePriceToBook,
   weightedMedian,
   type HoldingForFundamentals,
 } from './fundamentals';
@@ -241,5 +242,71 @@ describe('portfolio fundamentals aggregator', () => {
     expect(empty.profit_total_count).toBe(0);
     expect(empty.flagged_holdings_count).toBe(0);
     expect(empty.as_of).toBeNull();
+  });
+
+  it('sanitizes corrupt dual-class P/B values and preserves legitimate deep-value ratios', () => {
+    expect(sanitizePriceToBook(0.0012)).toBeNull(); // BRK-B unit mismatch
+    expect(sanitizePriceToBook(0.04)).toBeNull(); // < 0.05 floor
+    expect(sanitizePriceToBook(0.1, 20, 0.12)).toBeNull(); // implied 2.4 / 0.10 = 24x > 10
+    expect(sanitizePriceToBook(0)).toBeNull();
+    expect(sanitizePriceToBook(-1.5)).toBeNull();
+    expect(sanitizePriceToBook(Number.NaN)).toBeNull();
+    expect(sanitizePriceToBook(null)).toBeNull();
+
+    // Legitimate deep-value ratios preserved
+    expect(sanitizePriceToBook(0.35)).toBe(0.35);
+    expect(sanitizePriceToBook(0.6)).toBe(0.6);
+    expect(sanitizePriceToBook(1.6)).toBe(1.6);
+    // Borderline 0.10 with coherent low ROE/PE (0.4 / 0.10 = 4 <= 10) preserved
+    expect(sanitizePriceToBook(0.1, 10, 0.04)).toBe(0.1);
+  });
+
+  it('prevents a single BRK-B-like 0.0012 P/B outlier from poisoning harmonic weighted_pb to 0.0x', () => {
+    const holdings: HoldingForFundamentals[] = [
+      ...Array.from({ length: 19 }, () => ({
+        weight_pct: 5,
+        latest_price: 100,
+        sector: 'Technology',
+        fundamentals: {
+          trailing_pe: 25,
+          forward_pe: null,
+          price_to_book: 6.0,
+          roe: 0.24,
+          dividend_yield: 0.01,
+          revenue_growth_yoy: 0.15,
+          earnings_growth_yoy: 0.2,
+          debt_to_equity: 0.2,
+          insiders_pct: 0.1,
+          institutions_pct: 0.7,
+          avg_daily_volume: 1_000_000,
+          market_cap: 1e11,
+          fetched_at: '2027-01-02T00:00:00.000Z',
+        },
+      })),
+      {
+        weight_pct: 5,
+        latest_price: 450,
+        sector: 'Financial Services',
+        fundamentals: {
+          trailing_pe: 20,
+          forward_pe: null,
+          price_to_book: 0.0012, // Yahoo dual-class corruption
+          roe: 0.12,
+          dividend_yield: 0,
+          revenue_growth_yoy: 0.08,
+          earnings_growth_yoy: 0.1,
+          debt_to_equity: null,
+          insiders_pct: 0.15,
+          institutions_pct: 0.4,
+          avg_daily_volume: 3_000_000,
+          market_cap: 1e12,
+          fetched_at: '2027-01-02T00:00:00.000Z',
+        },
+      },
+    ];
+
+    const summary = computePortfolioFundamentals(holdings, 'US');
+    expect(summary.weighted_pb).toBeCloseTo(6.0, 6);
+    expect(summary.pb_coverage).toEqual({ covered: 19, total: 20 });
   });
 });
