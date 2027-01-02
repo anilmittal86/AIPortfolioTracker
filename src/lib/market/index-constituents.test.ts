@@ -6,6 +6,7 @@ import * as schema from '@/db/schema';
 import { indexConstituents } from '@/db/schema';
 import {
   INDEX_UNIVERSE_REGISTRY,
+  loadUniverseConstituentSymbols,
   parseNseConstituentCsv,
   resolveUniverseIndexKey,
   syncIndexConstituents,
@@ -148,6 +149,33 @@ describe('index constituents parser, resolver, sync guard, and checker', () => {
       });
       expect(unseeded.status).toBe('roster_unavailable');
       expect(unseeded.violations).toEqual([]);
+
+      // loadUniverseConstituentSymbols returns sorted symbols when count >= minCount
+      const loaded = await loadUniverseConstituentSymbols(db, {
+        prompt: 'Pick 25 Nifty 500 GARP stocks',
+        market: 'IN',
+      });
+      expect(loaded).not.toBeNull();
+      expect(loaded?.indexKey).toBe('NIFTY_500');
+      expect(loaded?.indexLabel).toBe('Nifty 500');
+      expect(loaded?.symbols).toHaveLength(450);
+      expect(loaded?.symbols[0]).toBe('HDFCBANK');
+      expect(loaded?.symbols[1]).toBe('M&M');
+      expect(loaded?.symbols).toEqual([...loaded!.symbols].sort());
+
+      // Returns null when below minCount or unconstrained
+      expect(
+        await loadUniverseConstituentSymbols(db, {
+          prompt: 'Pick 20 Nifty Smallcap 250 stocks',
+          market: 'IN',
+        })
+      ).toBeNull();
+      expect(
+        await loadUniverseConstituentSymbols(db, {
+          prompt: 'Pick 20 quality Indian equities',
+          market: 'IN',
+        })
+      ).toBeNull();
     } finally {
       await client.close();
     }

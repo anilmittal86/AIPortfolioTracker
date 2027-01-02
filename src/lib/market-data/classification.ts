@@ -1,5 +1,6 @@
 import type { AmfiCategory } from '@/db/schema';
 import type { MarketCode } from '@/lib/markets/registry';
+import { roundPercentagesTo100 } from '@/lib/portfolios/rounding';
 
 export type MarketCapBucket = AmfiCategory | 'Unclassified';
 
@@ -78,10 +79,6 @@ export interface PortfolioCompositionSummary {
 
 function isValidAmfiCategory(value: unknown): value is AmfiCategory {
   return value === 'Large Cap' || value === 'Mid Cap' || value === 'Small Cap';
-}
-
-function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 /** Formats an AMFI period label cleanly without duplicating the "AMFI " prefix. */
@@ -292,30 +289,59 @@ export function buildPortfolioComposition(
     sectorBuckets.set(sector, secEntry);
   }
 
-  const marketCapList: CompositionBucket[] = [];
+  const visibleCapEntries: Array<{
+    label: MarketCapBucket;
+    weight: number;
+    count: number;
+    symbols: string[];
+  }> = [];
   for (const label of MARKET_CAP_BUCKET_ORDER) {
     const entry = capBuckets.get(label)!;
     if (label === 'Unclassified' && entry.count === 0) continue;
-    marketCapList.push({
+    visibleCapEntries.push({
       label,
-      weight_pct: round2(entry.weight),
+      weight: entry.weight,
       count: entry.count,
       symbols: entry.symbols,
     });
   }
+  const roundedCapWeights = roundPercentagesTo100(
+    visibleCapEntries.map((e) => e.weight),
+    1
+  );
+  const marketCapList: CompositionBucket[] = visibleCapEntries.map(
+    (entry, idx) => ({
+      label: entry.label,
+      weight_pct: roundedCapWeights[idx] ?? 0,
+      count: entry.count,
+      symbols: entry.symbols,
+    })
+  );
 
-  const sectorList: CompositionBucket[] = Array.from(sectorBuckets.entries())
+  const sortedSectorEntries = Array.from(sectorBuckets.entries())
     .map(([label, entry]) => ({
       label,
-      weight_pct: round2(entry.weight),
+      weight: entry.weight,
       count: entry.count,
       symbols: entry.symbols,
     }))
     .sort((a, b) => {
-      if (b.weight_pct !== a.weight_pct) return b.weight_pct - a.weight_pct;
+      if (b.weight !== a.weight) return b.weight - a.weight;
       if (b.count !== a.count) return b.count - a.count;
       return a.label.localeCompare(b.label);
     });
+  const roundedSectorWeights = roundPercentagesTo100(
+    sortedSectorEntries.map((e) => e.weight),
+    1
+  );
+  const sectorList: CompositionBucket[] = sortedSectorEntries.map(
+    (entry, idx) => ({
+      label: entry.label,
+      weight_pct: roundedSectorWeights[idx] ?? 0,
+      count: entry.count,
+      symbols: entry.symbols,
+    })
+  );
 
   const amfiPeriod = pickMostFrequentAmfiPeriod(amfiPeriods);
   const amfiLabel = amfiPeriod

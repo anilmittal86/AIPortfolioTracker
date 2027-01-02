@@ -7,6 +7,7 @@ import {
   formatProviderErrorMessage,
   generatePortfolioWithLlm,
 } from '@/lib/llm/router';
+import { loadUniverseConstituentSymbols } from '@/lib/market/index-constituents';
 import { SUPPORTED_MARKETS } from '@/lib/markets/registry';
 import { cachePreviewMarketData } from '@/lib/portfolios/service';
 import {
@@ -118,6 +119,27 @@ async function runApiModelPreview(
       message: 'Thinking & generating picks...',
     });
 
+    let allowedUniverse: Awaited<
+      ReturnType<typeof loadUniverseConstituentSymbols>
+    > = null;
+    try {
+      allowedUniverse = await loadUniverseConstituentSymbols(db, {
+        universeLabel: null,
+        benchmarkIndex: null,
+        prompt: payload.prompt_text,
+        market: payload.market,
+      });
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          event: 'preview_universe_roster_load_error',
+          modelId,
+          error: formatProviderErrorMessage(err),
+        })
+      );
+      allowedUniverse = null;
+    }
+
     const llmStart = Date.now();
     const llmRes = await generatePortfolioWithLlm({
       promptText: payload.prompt_text,
@@ -126,6 +148,7 @@ async function runApiModelPreview(
       provider: payload.providers?.[modelId],
       apiModel: payload.api_models?.[modelId],
       webSearchEnabled: payload.web_search_enabled,
+      allowedUniverse,
       signal,
       onStage: (stage, message) => {
         emit?.({ type: 'stage', model_id: modelId, stage, message });

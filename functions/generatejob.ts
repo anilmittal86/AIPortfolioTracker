@@ -7,12 +7,14 @@ import { z } from 'zod';
 import * as schema from '../src/db/schema';
 import {
   generationJobs,
+  promptGroups,
   type CitedSourceItem,
   type ExcludedCandidateItem,
   type GenerationJobRow,
   type ReasoningType,
 } from '../src/db/schema';
 import { getDecryptedUserOpenRouterKey } from '../src/lib/byok/openrouter';
+import { loadUniverseConstituentSymbols } from '../src/lib/market/index-constituents';
 import { normalizeCitedSources } from '../src/lib/llm/dossier';
 import type { LlmProvider } from '../src/lib/llm/models';
 import {
@@ -331,6 +333,36 @@ async function runGenerationJobPipeline(
     // Stage 1: running_llm (skipped on retry_from_stage when raw_llm_output is already saved)
     if (!startFromSavedRaw || !rawLlmOutput?.trim()) {
       currentProgressStage = 'Thinking & generating picks...';
+      let allowedUniverse: Awaited<
+        ReturnType<typeof loadUniverseConstituentSymbols>
+      > = null;
+      try {
+        let groupUniverseLabel: string | null = null;
+        if (job.prompt_group_id) {
+          const [groupRow] = await db
+            .select({ universe_label: promptGroups.universe_label })
+            .from(promptGroups)
+            .where(eq(promptGroups.id, job.prompt_group_id))
+            .limit(1);
+          groupUniverseLabel = groupRow?.universe_label ?? null;
+        }
+        allowedUniverse = await loadUniverseConstituentSymbols(db, {
+          universeLabel: groupUniverseLabel,
+          benchmarkIndex: null,
+          prompt: job.prompt_text,
+          market,
+        });
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: 'stage1_universe_roster_load_error',
+            jobId,
+            error: formatProviderErrorMessage(err),
+          })
+        );
+        allowedUniverse = null;
+      }
+
       const llmOut = await defaultProviderCaller({
         provider,
         apiModel: job.api_model,
@@ -339,7 +371,8 @@ async function runGenerationJobPipeline(
           maxRationaleWords,
           getCurrentDateIsoForMarket(market),
           job.web_search_enabled,
-          market
+          market,
+          allowedUniverse
         ),
         userPrompt: [
           `Investment Prompt: ${job.prompt_text.trim()}`,

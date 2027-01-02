@@ -752,4 +752,26 @@ describe('LLM Router, Streaming & Fast JSON Repair', () => {
     // Top-level capturedSources array remains untouched for universe verification
     expect(capturedSources).toHaveLength(2);
   });
+
+  it('injects AUTHORITATIVE INDEX UNIVERSE roster and anti-CSV-search instruction only when allowedUniverse is provided', () => {
+    const withoutUniverse = buildSystemPrompt(22, '2027-01-02', true, 'IN', null);
+    expect(withoutUniverse).not.toContain('AUTHORITATIVE INDEX UNIVERSE');
+    expect(withoutUniverse).not.toContain('do NOT waste web searches looking up index constituent CSVs');
+
+    const withUniverse = buildSystemPrompt(22, '2027-01-02', true, 'IN', {
+      indexKey: 'NIFTY_SMALLCAP_250',
+      indexLabel: 'Nifty Smallcap 250',
+      symbols: ['ACE', 'ACUTAAS', 'CDSL'],
+    });
+    expect(withUniverse).toContain(
+      'AUTHORITATIVE INDEX UNIVERSE: Nifty Smallcap 250 (3 verified constituents)'
+    );
+    expect(withUniverse).toContain('ACE, ACUTAAS, CDSL');
+    expect(withUniverse).toContain(
+      'Every ticker in `holdings` MUST match a symbol verbatim from the list above.'
+    );
+    expect(withUniverse).toContain(
+      'do NOT waste web searches looking up index constituent CSVs'
+    );
+  });
 });

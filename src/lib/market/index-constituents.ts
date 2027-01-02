@@ -595,6 +595,62 @@ export async function validateHoldingsUniverse(
   };
 }
 
+export async function loadUniverseConstituentSymbols(
+  db: AnyPgDb,
+  input: {
+    universeLabel?: string | null;
+    benchmarkIndex?: string | null;
+    prompt?: string | null;
+    market: MarketCode;
+  }
+): Promise<{
+  indexKey: IndexKey;
+  indexLabel: string;
+  symbols: string[];
+  updatedAt: string | null;
+} | null> {
+  const indexKey = resolveUniverseIndexKey(input);
+  if (!indexKey) return null;
+
+  const cfg = INDEX_UNIVERSE_REGISTRY[indexKey];
+  const rows = await db
+    .select({
+      symbol: indexConstituents.symbol,
+      updated_at: indexConstituents.updated_at,
+    })
+    .from(indexConstituents)
+    .where(eq(indexConstituents.index_key, indexKey))
+    .orderBy(sql`${indexConstituents.symbol} asc`);
+
+  if (rows.length < cfg.minCount) {
+    return null;
+  }
+
+  let latestUpdatedMs = 0;
+  let updatedAt: string | null = null;
+  const symbols: string[] = [];
+  for (const r of rows) {
+    const clean = r.symbol.trim().toUpperCase();
+    if (clean) symbols.push(clean);
+    const ms = r.updated_at?.getTime() ?? 0;
+    if (ms > latestUpdatedMs) {
+      latestUpdatedMs = ms;
+      updatedAt = r.updated_at.toISOString();
+    }
+  }
+
+  if (symbols.length < cfg.minCount) {
+    return null;
+  }
+
+  return {
+    indexKey,
+    indexLabel: cfg.label,
+    symbols,
+    updatedAt,
+  };
+}
+
 export async function getIndiaRostersFreshness(
   db: AnyPgDb
 ): Promise<{

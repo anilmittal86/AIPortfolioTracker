@@ -153,6 +153,13 @@ export type ProviderTelemetryEvent =
       actualWebSearchUsed?: boolean;
     };
 
+export interface AllowedUniversePromptInput {
+  indexKey: string;
+  indexLabel: string;
+  symbols: string[];
+  updatedAt?: string | Date | null;
+}
+
 export interface LlmGenerationRequest {
   promptText: string;
   modelId: string;
@@ -160,6 +167,7 @@ export interface LlmGenerationRequest {
   provider?: LlmProvider;
   apiModel?: string;
   webSearchEnabled?: boolean;
+  allowedUniverse?: AllowedUniversePromptInput | null;
   maxRetries?: number;
   signal?: AbortSignal;
   onStage?: (stage: 'llm_generating' | 'llm_repair', message: string) => void;
@@ -351,11 +359,31 @@ export function buildActiveListingGuardrail(
   return lines.join('\n');
 }
 
+export function buildAllowedUniversePromptBlock(
+  allowedUniverse?: AllowedUniversePromptInput | null
+): string | null {
+  if (
+    !allowedUniverse ||
+    !Array.isArray(allowedUniverse.symbols) ||
+    allowedUniverse.symbols.length === 0
+  ) {
+    return null;
+  }
+  const symbolsText = allowedUniverse.symbols.join(', ');
+  return [
+    `AUTHORITATIVE INDEX UNIVERSE: ${allowedUniverse.indexLabel} (${allowedUniverse.symbols.length} verified constituents)`,
+    symbolsText,
+    '1. Every ticker in `holdings` MUST match a symbol verbatim from the list above. Do NOT select stocks outside this list.',
+    '2. This list is already verified against official index records—do NOT waste web searches looking up index constituent CSVs or membership rosters; use web search strictly for company fundamentals, earnings, valuation, and qualitative checks.',
+  ].join('\n');
+}
+
 export function buildSystemPrompt(
   maxRationaleWords: number,
   todayLocal?: string,
   webSearchEnabled = true,
-  market: MarketCode = 'IN'
+  market: MarketCode = 'IN',
+  allowedUniverse?: AllowedUniversePromptInput | null
 ): string {
   const isUs = market === 'US';
   const effectiveDate = todayLocal ?? getCurrentDateIsoForMarket(market);
@@ -381,6 +409,8 @@ export function buildSystemPrompt(
         schemaLine,
       ];
 
+  const universeBlock = buildAllowedUniversePromptBlock(allowedUniverse);
+
   return [
     isUs
       ? 'You are a US equity portfolio research assistant.'
@@ -389,6 +419,7 @@ export function buildSystemPrompt(
     isUs
       ? 'Select NYSE/NASDAQ-listed US equities only (use exact bare Yahoo Finance ticker symbols such as AAPL, MSFT, NVDA, and hyphenated share classes like BRK-B or BF-B; NEVER append .NS or .US suffixes).'
       : 'Select NSE-listed Indian equities only (use exact NSE ticker symbols such as RELIANCE, TCS, CDSL without .NS suffixes).',
+    ...(universeBlock ? [universeBlock] : []),
     'Portfolio weights (weight_pct) must be positive numbers summing to exactly 100.00.',
     rationaleRule,
     ...outputInstruction,
@@ -2165,7 +2196,8 @@ export async function generatePortfolioWithLlm(
       maxRationaleWords,
       getCurrentDateIsoForMarket(market),
       webSearchEnabled,
-      market
+      market,
+      req.allowedUniverse
     ),
     primaryUserPrompt: [
       `Investment Prompt: ${req.promptText.trim()}`,
